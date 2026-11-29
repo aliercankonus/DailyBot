@@ -6,6 +6,7 @@
 import pg from "pg";
 import { deviations, EXPECTATIONS, paperStats, POST_MORTEM_EVERY, type PaperStats } from "../report/paperStats.js";
 import { distinctReasons, tagCounts } from "../report/decisions.js";
+import { briefLines, type LatestDecision, type LiqSum } from "../report/brief.js";
 
 const pct = (x: number | null, d = 1) => (x === null ? "n/a" : `${(x * 100).toFixed(d)}%`);
 const num = (x: number | null, d = 2) => (x === null ? "n/a" : Number.isFinite(x) ? x.toFixed(d) : "inf");
@@ -17,6 +18,7 @@ const dbs = Object.entries(process.env)
 if (!dbs.length) throw new Error("set REPORT_DB_<BOT>=<postgres url> for each engine database");
 
 let total = { start: 0, end: 0 };
+const latest: LatestDecision[] = [];
 for (const { bot, url } of dbs) {
   const pool = new pg.Pool({ connectionString: url, max: 2 });
   pool.on("error", () => {});
@@ -52,6 +54,8 @@ for (const { bot, url } of dbs) {
     const tags = Object.entries(tagCounts(sig)).map(([k, v]) => `${k} ${v}`).join(", ");
     console.log(`decisions without an order: ${sig.length} candles, ${groups.length} distinct reasons | taken ${taken} | ${tags}`);
     for (const g of groups) console.log(`  DECISION ${g.symbol} ${g.gate} x${g.count} [${t(g.firstCandle)} .. ${t(g.lastCandle)}] | ${g.example}`);
+    const last = (await pool.query("SELECT DISTINCT ON (symbol) symbol, detail, candle_open_time FROM signals WHERE gate = 'NO_SIGNAL' ORDER BY symbol, candle_open_time DESC")).rows;
+    for (const r of last) latest.push({ bot, symbol: String(r.symbol), candleOpenTime: Number(r.candle_open_time), detail: String(r.detail) });
     if (s.trades >= POST_MORTEM_EVERY) console.log(`POST-MORTEM: ${s.trades} closed trades (one every ${POST_MORTEM_EVERY}); compare with the backtest before changing anything, one versioned change at a time`);
   } catch (e) {
     // One unreachable database must not hide the other engines' reports.
@@ -65,3 +69,19 @@ if (dbs.length > 1 && total.start > 0) {
   console.log(`==================== portfolio (sum of ${dbs.length} paper accounts) ====================`);
   console.log(`equity ${total.start.toFixed(2)} -> ${total.end.toFixed(2)} (${pct(total.end / total.start - 1, 2)})`);
 }
+// Market brief: next trigger per engine/symbol + 24 h liquidations (REPORT_LIQ_DB = collector database).
+let liq: LiqSum[] = [];
+if (process.env.REPORT_LIQ_DB) {
+  const lp = new pg.Pool({ connectionString: process.env.REPORT_LIQ_DB, max: 1 });
+  lp.on("error", () => {});
+  try {
+    liq = (await lp.query("SELECT symbol, side, sum(notional)::float8 AS notional, count(*)::int AS n FROM liquidations WHERE trade_time > $1 GROUP BY symbol, side", [Date.now() - 86_400_000])).rows
+      .map((r) => ({ symbol: String(r.symbol), side: String(r.side), notional: Number(r.notional), count: Number(r.n) }));
+  } catch (e) {
+    console.log(`liquidations query failed: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await lp.end();
+  }
+}
+console.log("==================== market brief (report only, no trading effect) ====================");
+for (const line of briefLines(latest, liq, Date.now())) console.log(line);

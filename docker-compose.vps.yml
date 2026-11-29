@@ -278,6 +278,7 @@ services:
       REPORT_DB_A: *db_a
       REPORT_DB_GC: *db_gc
       REPORT_DB_TS: *db_ts
+      REPORT_LIQ_DB: *dburl
     command:
       - sh
       - -c
