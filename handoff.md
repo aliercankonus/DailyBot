@@ -157,3 +157,11 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 - Where are the deploy secrets? (On the server: `vps_docker_get` returns them in `environment`; never in the repo or chat.)
 - Why are TP1/TP2 and stepped stops not used? (Given-back profit is −37R vs +364R from big winners; every early-profit exit lowered OOS PF, rounds 4-7.)
 - Can parameters be tuned now? (No, frozen until the paper post-mortems.)
+
+## Daily review 2026-11-29 08:44 UTC
+- All 9 services healthy, Up 8h since the b13c6b9 deploy (no restarts). Kill switch off on all three. No action running.
+- A: 3 closed trades, equity 5038.59 (+0.77%), DD 1.6%, no open position. GC/TS: 0 trades, 575.00 each. Portfolio 6188.59 (+0.63%).
+- A triggers now close: BTC short below 58535 (-1.4%), ETH short below 1626 (-1.3%); the 20-bar lows rose to 58750 / 1632.88 as older lows rolled out.
+- Liquidations collector fine (forceOrder 140/125 per hour-window, stored 265). 24h: BTC longs 26.0M / shorts 3.6M, ETH 8.9M / 2.5M.
+- Issue: BALANCE_ERROR "fetch failed" 03:14 (second in 2 days). Cause: network-level fetch error to the Binance demo; GETs retry only on 429/5xx, not on network errors. Impact none: reconcile still runs in the same tick, and onCandle is keyed on lastProcessed, so a skipped tick is processed one minute later. No fix needed; revisit if it starts to cluster near candle closes.
+- Research (no engine change): rounds 36-37 TimesFM all FAIL (see PROGRESS.md).
