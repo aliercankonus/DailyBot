@@ -662,7 +662,7 @@ Portfolios: Base = A, GC, TS at 1/3 of capital each (each engine's own backtest 
 Decision table, per half and per cost level: net return, max drawdown, worst calendar week, return/maxDD, and the candidate's PnL earned during idle bars; plus the share of calendar months with positive idle-period contribution.
 Pass (all must hold): in BOTH halves at BOTH cost levels, (1) candidate idle-period contribution > 0 and (2) the portfolio with the candidate has return/maxDD >= Base; (3) the 21d neighbour's idle-period contribution >= 0 in both halves at 1x cost; (4) idle contribution positive in >= 50% of months in 2025-26 at 1x cost. Evaluated separately for (C) and (I).
 Result (research/round39: r39.py, export_engines.mts, results.json). Idle bars (no A/GC/TS position overlapping the 4h bar): 10.4% of 2020-24, 9.2% of 2025-26. Mark sources: API markPrice 0 (not in the archive), 1h mark-kline open 43 098, candle open 135 (always-on 7d run).
-Portfolios (Base = A/GC/TS 1/3 each; +cand = 1/4 each). Base: 2020-24 +161.6%, maxDD 13.3%, worst week -4.2%, ret/DD 12.18 | 2025-26 +45.0%, 13.3%->12.4%, -2.6%, 3.62.
+Portfolios (Base = A/GC/TS 1/3 each; +cand = 1/4 each). Base: 2020-24 +161.6%, maxDD 13.3%, worst week -4.2%, ret/DD 12.18 | 2025-26 +45.0%, maxDD 12.4%, worst week -2.6%, ret/DD 3.62.
 - 7d always-on (C), 1x cost: +190.5%, DD 12.8%, wk -6.1%, ret/DD 14.87, idle contribution +3.73%, months+ 43% | +41.8%, DD 8.9%, wk -1.9%, ret/DD 4.70, idle +0.01%, months+ 48%.
 - 7d C, 2x cost: +175.5%, 13.1%, ret/DD 13.38, idle +3.10% | +38.7%, 9.2%, ret/DD 4.22, idle -0.17%.
 - 7d idle-only (I), 1x: +104.4%, ret/DD 9.39, idle +1.17% | +29.0%, ret/DD 3.00, idle -1.34% (2x: idle -1.94% | -2.86%).
