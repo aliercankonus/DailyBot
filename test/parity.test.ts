@@ -1,8 +1,8 @@
 // Backtest vs live engine parity (A, GC, TS): same closed candles, balance, fees, slippage and
 // exchange filters; the live fill is placed at the price the backtest models (next open + slippage),
-// so only the engines' own entry logic differs. Decision parity is asserted. Sizing/stop parity is
-// a KNOWN gap (2026-11-30 review): `it.fails` documents it with numbers until it is fixed, and
-// will start failing (i.e. must be flipped to `it`) the moment the engines agree.
+// so only the engines' own entry logic differs. Decision, quantity and initial-stop parity are
+// asserted (sizing/stop gap fixed 2026-11-30). The one inherent difference (quantity after a gap)
+// is documented with `it.fails`.
 import { describe, expect, it } from "vitest";
 import type { Candle } from "../src/core/types.js";
 import { DEFAULT_BACKTEST, runBacktest, type BacktestTrade } from "../src/backtest/engine.js";
@@ -23,7 +23,7 @@ function fixture(bot: string, iv: number): Candle[] {
   return candlesFromCloses(closes, Date.UTC(2024, 0, 1), iv);
 }
 
-interface Run { signalIdx: number; bt: BacktestTrade | undefined; live: PositionRow | undefined }
+interface Run { signalIdx: number; gapCandleOpenTime: number; bt: BacktestTrade | undefined; live: PositionRow | undefined }
 
 async function run(bot: string, name: string, gap: number): Promise<Run> {
   const strat = getStrategy(name).create();
@@ -50,9 +50,9 @@ async function run(bot: string, name: string, gap: number): Promise<Run> {
   await new Engine({
     exchange: ex, repo, strategy: getStrategy(name).create(), notifier: { send: async () => {} }, sleep: async () => {}, now: () => ex.now,
     cfg: { symbols: ["BTCUSDT"], interval: strat.interval, intervalMs: iv, riskPerTrade: 0.01, maxLeverage: 3, maxOpenPositions: 3,
-      dailyLossLimit: 0.03, maxDrawdown: 0.15, maxCandleDelayMs: 15 * 60_000, roundTripCostPct: 2 * (FEE + SLIP) },
+      dailyLossLimit: 0.03, maxDrawdown: 0.15, maxCandleDelayMs: 15 * 60_000, roundTripCostPct: 2 * (FEE + SLIP), slippage: SLIP },
   }).tick();
-  return { signalIdx: sig, bt, live: repo.positions[0] };
+  return { signalIdx: sig, gapCandleOpenTime: candles[sig + 1]!.openTime, bt, live: repo.positions[0] };
 }
 
 describe.each(BOTS)("parity %s (%s)", (bot, name) => {
@@ -65,15 +65,31 @@ describe.each(BOTS)("parity %s (%s)", (bot, name) => {
     expect(r.live!.entryPrice).toBeCloseTo(r.bt!.entryPrice, 9);
   });
 
-  it.fails("KNOWN GAP: same quantity and initial stop without a price gap", async () => {
+  it("same quantity and initial stop without a price gap (fixed 2026-11-30)", async () => {
     const r = await run(bot, name, 0);
     expect(Math.abs(r.live!.quantity / r.bt!.quantity - 1)).toBeLessThan(0.002);
     expect(r.live!.initialStop).toBeCloseTo(r.bt!.initialStop, 6);
   });
 
-  it.fails("KNOWN GAP: same quantity and initial stop after a +2% gap at the next open", async () => {
+  it("same initial stop after a +2% gap at the next open (the strategy's stop is never moved)", async () => {
+    const r = await run(bot, name, 0.02);
+    expect(r.live!.initialStop).toBeCloseTo(r.bt!.initialStop, 6);
+  });
+
+  // Inherent, not a bug: the live order is sized before its fill price is known, so after a gap the
+  // quantity is sized at the expected fill (close + slippage) while the backtest sizes at the gapped
+  // open. Real Binance 4h opens deviate > 0.2% from the previous close in 0-3 of 15 107 candles.
+  it.fails("INHERENT: same quantity after a +2% gap (live sizes before it knows the fill)", async () => {
     const r = await run(bot, name, 0.02);
     expect(Math.abs(r.live!.quantity / r.bt!.quantity - 1)).toBeLessThan(0.002);
-    expect(r.live!.initialStop).toBeCloseTo(r.bt!.initialStop, 6);
+  });
+
+  it("a fill beyond the strategy's stop is not kept (the backtest skips it; live closes at once)", async () => {
+    const r = await run(bot, name, -0.2);
+    // The backtest skips the gapped candle (a later signal may still enter on a later candle).
+    expect(r.bt?.entryTime).not.toBe(r.gapCandleOpenTime);
+    expect(r.live).toBeDefined();
+    expect(r.live!.status).toBe("CLOSED");
+    expect(r.live!.exitReason).toBe("FILLED_THROUGH_STOP");
   });
 });

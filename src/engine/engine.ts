@@ -25,6 +25,12 @@ export interface EngineConfig {
   maxCandleDelayMs: number;
   /** Expected fees + slippage for entry and exit, as a fraction of price. Counted as risk when sizing. */
   roundTripCostPct: number;
+  /**
+   * Expected slippage per fill (fraction of price), the same value the backtest models. The entry is
+   * sized at the expected fill price (signal close +/- slippage), as the backtest sizes at its fill.
+   * Default 0.
+   */
+  slippage?: number;
 }
 
 export interface EngineDeps {
@@ -73,7 +79,10 @@ export interface PendingEntry {
   side: Side;
   clientOrderId: string;
   candleOpenTime: number;
+  /** Close-to-stop distance of the signal; used only for pending entries saved before `stop` existed. */
   stopDistance: number;
+  /** The strategy's stop price. Kept as is, exactly as the backtest keeps it (parity, 2026-11-30). */
+  stop?: number;
   leverage: number;
   startedAt: number;
   reason: string;
@@ -632,8 +641,11 @@ export class Engine {
     // Fresh balance: an earlier entry in this tick may already use margin.
     const balance = await ex.getBalance();
     const filters = await ex.getFilters(signal.symbol);
+    // Parity with the backtest: size at the expected fill price against the strategy's stop.
+    const slip = cfg.slippage ?? 0;
+    const expectedFill = signal.side === "LONG" ? signal.refPrice * (1 + slip) : signal.refPrice * (1 - slip);
     const size = sizePosition({
-      equity: balance.equity, availableBalance: balance.available, entryPrice: signal.refPrice,
+      equity: balance.equity, availableBalance: balance.available, entryPrice: expectedFill,
       stopPrice: signal.stop, riskPerTrade: cfg.riskPerTrade, maxLeverage: cfg.maxLeverage, filters,
       roundTripCostPct: cfg.roundTripCostPct,
     });
@@ -649,6 +661,7 @@ export class Engine {
       clientOrderId: this.cid(signal.symbol, candle.openTime, "E"),
       candleOpenTime: candle.openTime,
       stopDistance: Math.abs(signal.refPrice - signal.stop),
+      stop: signal.stop,
       leverage: size.leverage,
       startedAt: this.now(),
       reason: signal.reason,
@@ -725,13 +738,14 @@ export class Engine {
   }
 
   private buildRow(symbol: string, p: PendingEntry, entryPrice: number, quantity: number): PositionRow {
-    // Keep the planned risk distance relative to the actual fill price.
-    const stop = p.side === "LONG" ? entryPrice - p.stopDistance : entryPrice + p.stopDistance;
+    // The strategy's stop is kept where the strategy put it (as in the backtest). Pending entries saved
+    // before that rule existed fall back to the old close-to-stop distance.
+    const stop = p.stop !== undefined && p.stop > 0 ? p.stop : p.side === "LONG" ? entryPrice - p.stopDistance : entryPrice + p.stopDistance;
     return {
       id: this.newId(), symbol, side: p.side, status: "OPEN",
       // The fill happens during the candle after the signal candle, as in the backtest.
       quantity, entryPrice, entryTime: p.startedAt, entryCandleOpenTime: p.candleOpenTime + this.d.cfg.intervalMs,
-      initialStop: stop, stop, stopOrderId: null, leverage: p.leverage, riskAmount: p.stopDistance * quantity,
+      initialStop: stop, stop, stopOrderId: null, leverage: p.leverage, riskAmount: Math.abs(entryPrice - stop) * quantity,
       exitPrice: null, exitTime: null, exitReason: null, realizedPnl: null, fees: null, strategy: this.d.strategy.name,
     };
   }
@@ -744,6 +758,19 @@ export class Engine {
    */
   private async openPosition(symbol: string, p: PendingEntry, entryPrice: number, quantity: number): Promise<void> {
     const row = this.buildRow(symbol, p, entryPrice, quantity);
+    // The fill is already beyond the strategy's stop (the backtest skips such an entry): flatten now.
+    if (p.side === "LONG" ? entryPrice <= row.stop : entryPrice >= row.stop) {
+      await this.event("warn", "FILLED_THROUGH_STOP", symbol, `${p.side} filled @ ${entryPrice}, beyond the strategy stop ${row.stop}; closing at market`);
+      const r = await this.closeCore(row, "FILLED_THROUGH_STOP", { emergency: true });
+      if (!r.flat) this.known.set(symbol, { ...row });
+      try {
+        await this.d.repo.insertPosition(r.flat && r.patch ? { ...row, ...r.patch } : row);
+      } catch (e) {
+        await this.persistFailure(symbol, `${p.side} ${quantity} filled through its stop ${r.flat ? "and closed" : "and NOT closed"}; row not stored`, e);
+        if (!r.flat) throw e;
+      }
+      return;
+    }
     const placed = await this.placeProtection(row, row.stop, "S0");
     if (!placed) {
       const r = await this.closeCore(row, "STOP_PLACEMENT_FAILED", { emergency: true });
