@@ -836,7 +836,7 @@ export class Engine {
       });
       row.quantity = Number((row.quantity - fill.executedQty).toFixed(12));
       row.riskAmount = row.quantity * dist;
-      if (fill.executedQty < excess - QTY_EPS) throw new Error(`reduced ${fill.executedQty} of ${excess}`);
+      if (!(fill.executedQty > 0)) throw new Error(`reduction not filled (${fill.status})`);
       // The S0 stop was sized for the full fill. A reduce-only stop larger than the position may be
       // cancelled by the exchange, so place one for the reduced size FIRST, then cancel the old one.
       const old = row.stopOrderId;
@@ -849,6 +849,8 @@ export class Engine {
         // Keep the old stop (it may still stand); reconcile verifies protection on the next tick.
         this.issues.set(row.symbol, "stop not resized after the risk reduction");
       }
+      // Resized for what is actually held; a partly filled reduction is reported after that.
+      if (fill.executedQty < excess - QTY_EPS) throw new Error(`reduced ${fill.executedQty} of ${excess}`);
     } catch (e) {
       // Still protected by its stop; only the size is above plan. Reconcile adopts the real quantity.
       this.issues.set(row.symbol, `risk above plan, reduction failed: ${errMsg(e)}`);
