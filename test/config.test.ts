@@ -42,3 +42,35 @@ describe("config", () => {
     expect(loadConfig({ API_PORT: "8081" }).API_PORT).toBe(8081);
   });
 });
+
+describe("environment isolation (2026-11-30)", () => {
+  const keys = { BINANCE_API_KEY: "k", BINANCE_API_SECRET: "s", ALLOW_UNREGISTERED_ACCOUNT: "1" };
+  it("bug: testnet refuses the production trading endpoint", () => {
+    expect(() => loadConfig({ MODE: "testnet", ...keys, BINANCE_BASE_URL: "https://fapi.binance.com" })).toThrow(/testnet/);
+  });
+  it("checks the parsed origin, not a substring", () => {
+    for (const u of [
+      "https://demo-fapi.binance.com.evil.example", "https://evil.example/demo-fapi.binance.com",
+      "https://user:pw@demo-fapi.binance.com", "http://demo-fapi.binance.com", "https://demo-fapi.binance.com:8443",
+      "https://demo-fapi.binance.com/fapi", "https://demo-fapi.binance.com/?x=1",
+    ]) expect(() => loadConfig({ MODE: "testnet", ...keys, BINANCE_BASE_URL: u }), u).toThrow();
+    expect(loadConfig({ MODE: "testnet", ...keys, BINANCE_BASE_URL: "https://demo-fapi.binance.com" }).baseUrl).toBe("https://demo-fapi.binance.com");
+    expect(loadConfig({ MODE: "testnet", ...keys, BINANCE_BASE_URL: "https://demo-fapi.binance.com/" }).baseUrl).toBe("https://demo-fapi.binance.com");
+    expect(loadConfig({ MODE: "testnet", ...keys }).baseUrl).toBe("https://demo-fapi.binance.com");
+  });
+  it("live trades only on the production endpoint and still needs the explicit confirmation", () => {
+    const live = { MODE: "live", ...keys, CONFIRM_LIVE: "I_UNDERSTAND_REAL_MONEY" };
+    expect(loadConfig(live).baseUrl).toBe("https://fapi.binance.com");
+    expect(() => loadConfig({ ...live, BINANCE_BASE_URL: "https://demo-fapi.binance.com" })).toThrow(/live/);
+    expect(() => loadConfig({ ...live, BINANCE_BASE_URL: "https://example.com" })).toThrow();
+    expect(() => loadConfig({ ...live, CONFIRM_LIVE: "yes" })).toThrow(/CONFIRM_LIVE/);
+  });
+  it("paper never trades: a trading endpoint setting is refused rather than silently ignored", () => {
+    expect(() => loadConfig({ MODE: "paper", BINANCE_BASE_URL: "https://demo-fapi.binance.com" })).toThrow(/paper/);
+  });
+  it("market data for testnet must be a known Binance origin over https", () => {
+    expect(loadConfig({ MODE: "testnet", ...keys, MARKET_DATA_BASE_URL: "https://fapi.binance.com" }).MARKET_DATA_BASE_URL).toBe("https://fapi.binance.com");
+    expect(() => loadConfig({ MODE: "testnet", ...keys, MARKET_DATA_BASE_URL: "https://fapi.binance.com.evil.example" })).toThrow();
+    expect(() => loadConfig({ MODE: "testnet", ...keys, MARKET_DATA_BASE_URL: "http://fapi.binance.com" })).toThrow();
+  });
+});

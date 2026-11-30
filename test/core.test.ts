@@ -105,8 +105,15 @@ describe("gates", () => {
   const ok: GateContext = {
     killSwitch: false, dataFresh: true, hasSignal: true, symbolHasPosition: false, openPositions: 0,
     maxOpenPositions: 3, dayPnlPct: 0, dailyLossLimit: 0.03, drawdownPct: 0, maxDrawdown: 0.15,
+    executionIssue: null,
   };
   it("passes a clean context", () => expect(evaluateGates(ok).ok).toBe(true));
+  it("blocks entries while execution state is inconsistent, failing closed on a missing value", () => {
+    const r = evaluateGates({ ...ok, executionIssue: "BTCUSDT: reconcile failed" });
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.gate).toBe("EXECUTION_UNSAFE");
+    expect(evaluateGates({ ...ok, executionIssue: undefined as unknown as null }).ok).toBe(false);
+  });
   it("fails closed on NaN inputs", () => {
     expect(evaluateGates({ ...ok, drawdownPct: NaN }).ok).toBe(false);
     expect(evaluateGates({ ...ok, dayPnlPct: NaN }).ok).toBe(false);

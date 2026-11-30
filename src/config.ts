@@ -7,6 +7,33 @@ const INTERVAL_MS: Record<string, number> = {
 
 const pct = z.coerce.number().gt(0).lt(1);
 
+/**
+ * Trading endpoints per mode, compared as exact parsed origins (scheme + host + port), never as
+ * substrings. Testnet can never reach the production trading API, live never a demo one, and paper
+ * places no orders at all.
+ */
+export const TRADING_ORIGINS = {
+  testnet: ["https://demo-fapi.binance.com", "https://testnet.binancefuture.com"],
+  live: ["https://fapi.binance.com"],
+} as const;
+/** Public market data (no API key is ever sent there). */
+const MARKET_DATA_ORIGINS = ["https://fapi.binance.com", "https://demo-fapi.binance.com", "https://testnet.binancefuture.com"];
+
+/** Exact origin of an endpoint URL; throws on anything but a bare https origin from `allowed`. */
+export function checkedOrigin(name: string, raw: string, allowed: readonly string[]): string {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error(`${name} is not a valid URL`);
+  }
+  if (u.protocol !== "https:") throw new Error(`${name} must use https`);
+  if (u.username || u.password) throw new Error(`${name} must not contain credentials`);
+  if ((u.pathname !== "/" && u.pathname !== "") || u.search || u.hash) throw new Error(`${name} must be a bare origin (no path, query or fragment)`);
+  if (!allowed.includes(u.origin)) throw new Error(`${name} origin ${u.origin} is not allowed here (allowed: ${allowed.join(", ")})`);
+  return u.origin;
+}
+
 const Env = z.object({
   MODE: z.enum(["paper", "testnet", "live"]).default("paper"),
   CONFIRM_LIVE: z.string().optional(),
@@ -18,7 +45,7 @@ const Env = z.object({
    * (e.g. https://fapi.binance.com) instead of the demo exchange; orders, stops and the account stay
    * on BINANCE_BASE_URL. Unset = everything from BINANCE_BASE_URL.
    */
-  MARKET_DATA_BASE_URL: z.string().url().refine((u) => u.startsWith("https://"), "MARKET_DATA_BASE_URL must be https").optional(),
+  MARKET_DATA_BASE_URL: z.string().url().optional(),
   BINANCE_STOP_API: z.enum(["algo", "legacy", "auto"]).default("auto"),
   SYMBOLS: z.string().default("BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT"),
   INTERVAL: z.string().refine((v) => Object.hasOwn(INTERVAL_MS, v), "unsupported interval").default("4h"),
@@ -81,11 +108,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, role: ConfigRol
   if (e.MARKET_DATA_BASE_URL && e.MODE !== "testnet") {
     throw new Error("MARKET_DATA_BASE_URL is for MODE=testnet only (paper and live already read real market data)");
   }
+  const marketData = e.MARKET_DATA_BASE_URL ? checkedOrigin("MARKET_DATA_BASE_URL", e.MARKET_DATA_BASE_URL, MARKET_DATA_ORIGINS) : undefined;
   if (role === "api" && !e.API_TOKEN) throw new Error("API_TOKEN is required for the API process");
-  const defaultBase = e.MODE === "testnet" ? "https://demo-fapi.binance.com" : "https://fapi.binance.com";
+  // Paper reads public data from a fixed origin (src/cli/runtime.ts) and never trades: refuse a
+  // trading endpoint instead of silently ignoring it.
+  if (e.MODE === "paper" && e.BINANCE_BASE_URL) throw new Error("BINANCE_BASE_URL is not used in MODE=paper (no orders are sent); remove it");
+  const baseUrl = e.MODE === "paper" ? "https://fapi.binance.com"
+    : e.BINANCE_BASE_URL ? checkedOrigin(`BINANCE_BASE_URL (MODE=${e.MODE})`, e.BINANCE_BASE_URL, TRADING_ORIGINS[e.MODE])
+    : TRADING_ORIGINS[e.MODE][0];
   return {
     ...e,
-    baseUrl: e.BINANCE_BASE_URL ?? defaultBase,
+    MARKET_DATA_BASE_URL: marketData,
+    baseUrl,
     symbols: e.SYMBOLS.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean),
     intervalMs: INTERVAL_MS[e.INTERVAL]!,
   };

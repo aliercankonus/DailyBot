@@ -1,0 +1,305 @@
+// Regression and fault-injection tests for the execution-safety review (2026-11-30):
+// database failures, lost exchange responses, partial fills, process restarts.
+import { beforeEach, describe, expect, it } from "vitest";
+import { MemoryRepo, type PositionRow } from "../src/db/repo.js";
+import { clientId, Engine, type EngineConfig, type KillSwitch, type PendingEntry } from "../src/engine/engine.js";
+import type { Notifier } from "../src/notify/notifier.js";
+import type { StopOrder } from "../src/exchange/types.js";
+import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
+import { candlesFromCloses, FakeExchange, H4, uptrend } from "./helpers.js";
+
+const cfg: EngineConfig = {
+  symbols: ["BTCUSDT"], interval: "4h", intervalMs: H4, riskPerTrade: 0.01, maxLeverage: 3,
+  maxOpenPositions: 3, dailyLossLimit: 0.03, maxDrawdown: 0.15, maxCandleDelayMs: 15 * 60_000,
+  roundTripCostPct: 0.002,
+};
+const strategy = createTrendBreakout();
+const allCandles = candlesFromCloses(uptrend());
+const signalIdx = (() => {
+  for (let i = strategy.warmup; i <= allCandles.length; i++) if (strategy.evaluate("BTCUSDT", allCandles.slice(0, i))) return i - 1;
+  throw new Error("fixture never signals");
+})();
+
+let ex: FakeExchange;
+let repo: MemoryRepo;
+let sent: string[];
+let n = 0;
+const mk = (c: EngineConfig = cfg) => new Engine({
+  exchange: ex, repo, strategy, cfg: c, now: () => ex.now, newId: () => `pos${++n}`,
+  notifier: { send: async (_l, t) => void sent.push(t) } satisfies Notifier,
+});
+let engine: Engine;
+
+function at(i: number) {
+  ex.now = allCandles[i]!.closeTime + 60_000;
+  for (const s of Object.keys(ex.candles)) ex.mark[s] = allCandles[i]!.close;
+}
+const kill = async () => (await repo.getState<KillSwitch>("killSwitch"))?.on ?? false;
+const markets = () => ex.calls.filter((c) => c.startsWith("market"));
+const closes = () => ex.calls.filter((c) => c.startsWith("market") && c.includes("reduce"));
+const stopCalls = () => ex.calls.filter((c) => c.startsWith("stop"));
+
+beforeEach(() => {
+  ex = new FakeExchange();
+  ex.candles.BTCUSDT = allCandles;
+  repo = new MemoryRepo();
+  sent = [];
+  engine = mk();
+});
+
+describe("database failure does not unprotect or close a position", () => {
+  it("bug: a failed stop-id write after a successful stop no longer closes the position", async () => {
+    at(signalIdx);
+    const orig = repo.updatePosition.bind(repo);
+    repo.updatePosition = async (id: string, patch: Partial<PositionRow>) => {
+      if ("stopOrderId" in patch) throw new Error("db down");
+      return orig(id, patch);
+    };
+    await engine.tick();
+    expect(ex.positions.BTCUSDT).toBeDefined();
+    expect(ex.stops).toHaveLength(1);
+    expect(closes()).toHaveLength(0);
+    expect(await kill()).toBe(false);
+    // Database back: the next reconcile adopts the existing stop instead of placing another one.
+    repo.updatePosition = orig;
+    ex.now += 60_000;
+    await engine.tick();
+    expect(ex.stops).toHaveLength(1);
+    expect((await repo.getOpenPosition("BTCUSDT"))!.stopOrderId).toBe(ex.stops[0]!.id);
+  });
+
+  it("bug: the stop is placed before the position row, so an insert failure leaves the fill protected", async () => {
+    at(signalIdx);
+    const orig = repo.insertPosition.bind(repo);
+    let fail = true;
+    repo.insertPosition = async (p: PositionRow) => {
+      if (fail) { fail = false; throw new Error("db down"); }
+      return orig(p);
+    };
+    await engine.tick();
+    expect(ex.positions.BTCUSDT).toBeDefined();
+    expect(ex.stops).toHaveLength(1);            // protected in the same tick
+    expect(closes()).toHaveLength(0);
+    ex.now += 60_000;
+    await engine.tick();                          // database back: adopt, no second stop, no second entry
+    const pos = (await repo.getOpenPosition("BTCUSDT"))!;
+    expect(ex.stops).toHaveLength(1);
+    expect(pos.stopOrderId).toBe(ex.stops[0]!.id);
+    expect(markets()).toHaveLength(1);
+  });
+
+  it("a failed database write after a successful market close does not trip the kill switch; the close is booked later", async () => {
+    at(signalIdx);
+    await engine.tick();
+    const pos = (await repo.getOpenPosition("BTCUSDT"))!;
+    const orig = repo.updatePosition.bind(repo);
+    repo.updatePosition = async (id: string, patch: Partial<PositionRow>) => {
+      if (patch.status === "CLOSED" && patch.exitReason === "TEST") throw new Error("db down");
+      return orig(id, patch);
+    };
+    expect(await engine.closeAtMarket(pos, "TEST")).toBe(true);
+    expect(ex.positions.BTCUSDT).toBeUndefined();
+    expect(await kill()).toBe(false);
+    repo.updatePosition = orig;
+    ex.now += 60_000;
+    await engine.tick();
+    expect(repo.positions[0]!.status).toBe("CLOSED");
+    expect(repo.positions[0]!.exitReason).toBe("EXCHANGE_CLOSE");
+  });
+});
+
+describe("ambiguous exchange responses", () => {
+  it("bug: a stop accepted by the exchange but reported as failed is found, not closed at market", async () => {
+    at(signalIdx);
+    const orig = ex.placeStop.bind(ex);
+    let lose = true;
+    ex.placeStop = async (p) => {
+      const s = await orig(p);
+      if (lose) { lose = false; throw new Error("timeout after 10000ms"); }
+      return s;
+    };
+    await engine.tick();
+    expect(ex.positions.BTCUSDT).toBeDefined();
+    expect(ex.stops).toHaveLength(1);
+    expect(closes()).toHaveLength(0);
+    expect((await repo.getOpenPosition("BTCUSDT"))!.stopOrderId).toBe(ex.stops[0]!.id);
+  });
+
+  it("a market entry that filled but reported a timeout is protected in the same tick, without a second entry", async () => {
+    at(signalIdx);
+    const orig = ex.marketOrder.bind(ex);
+    let lose = true;
+    ex.marketOrder = async (p) => {
+      const f = await orig(p);
+      if (lose && !p.reduceOnly) { lose = false; throw new Error("timeout after 10000ms"); }
+      return f;
+    };
+    await engine.tick();
+    expect(ex.positions.BTCUSDT).toBeDefined();
+    expect(ex.stops).toHaveLength(1);
+    expect(await repo.getOpenPosition("BTCUSDT")).not.toBeNull();
+    ex.now += 60_000;
+    await engine.tick();
+    expect(markets()).toHaveLength(1);
+    expect(ex.stops).toHaveLength(1);
+  });
+});
+
+describe("restart recovery", () => {
+  it("adopts an existing valid stop after a restart instead of placing a duplicate", async () => {
+    at(signalIdx);
+    await engine.tick();
+    const stopId = ex.stops[0]!.id;
+    // The database lost the stop id (e.g. the write after a trailing update failed before the restart).
+    const id = (await repo.getOpenPosition("BTCUSDT"))!.id;
+    await repo.updatePosition(id, { stopOrderId: null });
+    engine = mk(); // process restart
+    ex.now += 60_000;
+    await engine.tick();
+    expect(ex.stops).toHaveLength(1);
+    expect(stopCalls()).toHaveLength(1);
+    expect((await repo.getOpenPosition("BTCUSDT"))!.stopOrderId).toBe(stopId);
+  });
+
+  it("process died after the stop but before the row: the new process adopts both, no duplicate stop or entry", async () => {
+    at(signalIdx);
+    const candle = allCandles[signalIdx]!;
+    const pending: PendingEntry = {
+      side: "LONG", clientOrderId: clientId("BTCUSDT", candle.openTime, "E"), candleOpenTime: candle.openTime,
+      stopDistance: 3, leverage: 2, startedAt: ex.now, reason: "test",
+    };
+    await repo.setState(`pendingEntry:BTCUSDT`, pending);
+    await repo.setState(`lastProcessed:BTCUSDT`, candle.openTime);
+    await ex.marketOrder({ symbol: "BTCUSDT", side: "BUY", quantity: 1, reduceOnly: false, clientOrderId: pending.clientOrderId });
+    const entryCandle = candle.openTime + H4;
+    await ex.placeStop({ symbol: "BTCUSDT", side: "SELL", quantity: 1, stopPrice: ex.mark.BTCUSDT! - 3, clientId: clientId("BTCUSDT", entryCandle, "S0") });
+    ex.calls = [];
+    engine = mk();
+    ex.now += 60_000;
+    await engine.tick();
+    const pos = (await repo.getOpenPosition("BTCUSDT"))!;
+    expect(pos).not.toBeNull();
+    expect(ex.stops).toHaveLength(1);
+    expect(stopCalls()).toHaveLength(0);
+    expect(markets()).toHaveLength(0);
+    expect(pos.stopOrderId).toBe(ex.stops[0]!.id);
+  });
+
+  it("bug: a stale stop at the wrong price does not count as protection", async () => {
+    at(signalIdx);
+    await engine.tick();
+    const pos = (await repo.getOpenPosition("BTCUSDT"))!;
+    // Replace the real stop by one of ours far below the recorded stop (e.g. a leftover).
+    const stale: StopOrder = { ...ex.stops[0]!, id: "STALE", clientId: clientId("BTCUSDT", 1, "Sold"), stopPrice: pos.stop * 0.5 };
+    ex.stops = [stale];
+    ex.now += 60_000;
+    await engine.tick();
+    const good = ex.stops.filter((s) => s.stopPrice >= pos.stop - 0.1);
+    expect(good).toHaveLength(1);
+    expect((await repo.getOpenPosition("BTCUSDT"))!.stopOrderId).toBe(good[0]!.id);
+  });
+});
+
+describe("partial fills", () => {
+  it("protects exactly the filled quantity, then covers the rest when it fills later", async () => {
+    at(signalIdx);
+    const orig = ex.marketOrder.bind(ex);
+    ex.marketOrder = async (p) => {
+      const f = await orig(p);
+      if (p.reduceOnly) return f;
+      const half = Math.round((p.quantity / 2) * 1000) / 1000;
+      ex.positions.BTCUSDT = { ...ex.positions.BTCUSDT!, quantity: half };
+      const pf = { ...f, status: "PARTIALLY_FILLED" as const, executedQty: half };
+      ex.orders.set(p.clientOrderId, pf);
+      return pf;
+    };
+    await engine.tick();
+    const pos = (await repo.getOpenPosition("BTCUSDT"))!;
+    expect(ex.stops).toHaveLength(1);
+    expect(ex.stops[0]!.quantity).toBe(pos.quantity);
+    expect(pos.quantity).toBe(ex.positions.BTCUSDT!.quantity);
+    // The rest fills later: reconcile adopts the quantity and protects all of it.
+    ex.positions.BTCUSDT = { ...ex.positions.BTCUSDT!, quantity: pos.quantity * 2 };
+    ex.now += 60_000;
+    await engine.tick();
+    const total = ex.stops.reduce((a, s) => a + s.quantity, 0);
+    expect(total).toBeGreaterThanOrEqual(pos.quantity * 2 - 1e-9);
+    expect((await repo.getOpenPosition("BTCUSDT"))!.quantity).toBe(pos.quantity * 2);
+  });
+});
+
+describe("entries are blocked while execution state is inconsistent", () => {
+  const two: EngineConfig = { ...cfg, symbols: ["BTCUSDT", "ETHUSDT"] };
+
+  it("a failed reconcile on one symbol blocks entries on all symbols", async () => {
+    ex.candles.ETHUSDT = allCandles;
+    engine = mk(two);
+    at(signalIdx);
+    const orig = ex.getPosition.bind(ex);
+    ex.getPosition = async (s: string) => {
+      if (s === "BTCUSDT") throw new Error("positionRisk timeout");
+      return orig(s);
+    };
+    await engine.tick();
+    expect(markets()).toHaveLength(0);
+    const eth = repo.signals.find((s) => s.symbol === "ETHUSDT" && s.side !== null);
+    expect(eth?.gate).toBe("EXECUTION_UNSAFE");
+    ex.getPosition = orig; // recovered: the next candle can trade again
+  });
+
+  it("an unpersisted fill on one symbol blocks a second entry in the same tick", async () => {
+    ex.candles.ETHUSDT = allCandles;
+    engine = mk(two);
+    at(signalIdx);
+    const orig = repo.insertPosition.bind(repo);
+    repo.insertPosition = async (p: PositionRow) => {
+      if (p.symbol === "BTCUSDT") throw new Error("db down");
+      return orig(p);
+    };
+    await engine.tick();
+    expect(markets()).toHaveLength(1);          // BTC only
+    expect(ex.stops).toHaveLength(1);           // and it is protected
+    expect(ex.positions.ETHUSDT).toBeUndefined();
+  });
+});
+
+describe("bounded recovery and critical alerts", () => {
+  it("tries the stop and the emergency close a bounded number of times, then alerts and halts", async () => {
+    at(signalIdx);
+    ex.failPlaceStop = true;
+    const orig = ex.marketOrder.bind(ex);
+    let closeAttempts = 0;
+    ex.marketOrder = async (p) => {
+      if (p.reduceOnly) { closeAttempts++; throw new Error("exchange down"); }
+      return orig(p);
+    };
+    const placeAttempts = { n: 0 };
+    const origStop = ex.placeStop.bind(ex);
+    ex.placeStop = async (p) => { placeAttempts.n++; return origStop(p); };
+    await engine.tick();
+    expect(placeAttempts.n).toBe(2);
+    expect(closeAttempts).toBe(2);
+    expect(await kill()).toBe(true);
+    expect(sent.some((t) => /CRITICAL/.test(t))).toBe(true);
+  });
+
+  it("alerts and blocks entries even when the kill switch cannot be stored", async () => {
+    ex.candles.ETHUSDT = allCandles;
+    engine = mk({ ...cfg, symbols: ["BTCUSDT", "ETHUSDT"] });
+    at(signalIdx);
+    ex.failPlaceStop = true;
+    const orig = ex.marketOrder.bind(ex);
+    ex.marketOrder = async (p) => {
+      if (p.reduceOnly) throw new Error("exchange down");
+      return orig(p);
+    };
+    const origSet = repo.setState.bind(repo);
+    repo.setState = async (k: string, v: unknown) => {
+      if (k === "killSwitch") throw new Error("db down");
+      return origSet(k, v as never);
+    };
+    await engine.tick();
+    expect(sent.some((t) => /CRITICAL/.test(t))).toBe(true);
+    expect(ex.positions.ETHUSDT).toBeUndefined(); // no second entry while halted
+  });
+});

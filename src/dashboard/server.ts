@@ -1,5 +1,5 @@
 // Operations dashboard: one read-only page over all engine databases. HTTP Basic auth on every
-// route except /health when a password is set (an empty password = open, owner's choice for now);
+// route except /health; a password of at least 16 characters is mandatory (no open mode);
 // no write endpoints (the kill switch stays on the per-engine API).
 import { timingSafeEqual } from "node:crypto";
 import Fastify from "fastify";
@@ -21,8 +21,9 @@ const safeEqual = (a: string, b: string) => {
 };
 
 export function buildDashboard(opts: DashboardOptions) {
-  const open = opts.password === "";
-  if (!open && opts.password.length < 12) throw new Error("DASHBOARD_PASSWORD must be at least 12 characters (or empty for no login)");
+  // The dashboard is reachable from the internet (traefik): login is mandatory, no open mode.
+  if (!opts.password) throw new Error("DASHBOARD_PASSWORD is required (the dashboard never runs without login)");
+  if (opts.password.length < 16) throw new Error("DASHBOARD_PASSWORD must be at least 16 characters (use a random one)");
   const now = opts.now ?? Date.now;
   // One trusted hop (traefik): req.ip is the address traefik appended, not a client-supplied
   // X-Forwarded-For entry, so the failed-auth lockout cannot be dodged by spoofing the header.
@@ -31,7 +32,7 @@ export function buildDashboard(opts: DashboardOptions) {
   const expected = `Basic ${Buffer.from(`${opts.user}:${opts.password}`).toString("base64")}`;
 
   app.addHook("onRequest", async (req, reply) => {
-    if (open || req.url.split("?")[0] === "/health") return;
+    if (req.url.split("?")[0] === "/health") return;
     if (limiter.blocked(req.ip)) return reply.code(429).send({ error: "too many failed attempts" });
     if (!safeEqual(req.headers.authorization ?? "", expected)) {
       if (req.headers.authorization) limiter.fail(req.ip);

@@ -5,6 +5,7 @@ import pg from "pg";
 import { BinanceFutures } from "../exchange/binanceFutures.js";
 import { PgRepo } from "../db/pgRepo.js";
 import { needsRepair, repairFromFills } from "../report/repairTrades.js";
+import { checkedOrigin, TRADING_ORIGINS } from "../config.js";
 
 const mode = process.env.REPAIR;
 if (mode !== "dry" && mode !== "apply") {
@@ -16,7 +17,9 @@ if (!DATABASE_URL || !BINANCE_API_KEY || !BINANCE_API_SECRET) {
   console.error("repair: DATABASE_URL, BINANCE_API_KEY and BINANCE_API_SECRET are required");
   process.exit(1);
 }
-const baseUrl = process.env.BINANCE_BASE_URL || (process.env.MODE === "live" ? "https://fapi.binance.com" : "https://demo-fapi.binance.com");
+// Same endpoint isolation as the engine: testnet keys only ever go to a demo origin, live keys to production.
+const env = process.env.MODE === "live" ? "live" : "testnet";
+const baseUrl = process.env.BINANCE_BASE_URL ? checkedOrigin(`BINANCE_BASE_URL (MODE=${env})`, process.env.BINANCE_BASE_URL, TRADING_ORIGINS[env]) : TRADING_ORIGINS[env][0];
 const pool = new pg.Pool({ connectionString: DATABASE_URL, max: 1 });
 const repo = new PgRepo(pool);
 const ex = new BinanceFutures({ apiKey: BINANCE_API_KEY, apiSecret: BINANCE_API_SECRET, baseUrl, stopOrderApi: "legacy" });

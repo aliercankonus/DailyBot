@@ -5,7 +5,7 @@
 // STRATEGY_WINDOW closed candles.
 import type { Candle, OpenPositionView, Side, Signal } from "../core/types.js";
 import type { PositionRow, Repo } from "../db/repo.js";
-import { closingSide, openingSide, type AccountBalance, type Exchange, type StopOrder } from "../exchange/types.js";
+import { closingSide, openingSide, type AccountBalance, type Exchange, type Fill, type StopOrder } from "../exchange/types.js";
 import { evaluateGates } from "../risk/gates.js";
 import { sizePosition } from "../risk/sizing.js";
 import { STRATEGY_WINDOW, type Strategy } from "../strategy/types.js";
@@ -61,6 +61,11 @@ const PENDING_ENTRY_TTL_MS = 60 * 60_000;
 const EXIT_FILLS_GRACE_MS = 10 * 60_000;
 /** A stop-breach sighting older than this is stale (engine or API was down) and starts a new count. */
 const BREACH_MAX_AGE_MS = 5 * 60_000;
+/** Bounded recovery: stop placements per protection attempt, market-close attempts per emergency close. */
+const MAX_STOP_ATTEMPTS = 2;
+const MAX_CLOSE_ATTEMPTS = 2;
+/** The same alert is re-sent at most this often while a problem persists. */
+const ALERT_REPEAT_MS = 10 * 60_000;
 
 /** Deterministic Binance client id (max 36 chars, [A-Za-z0-9._:/-]). Times are base36 to stay short. */
 export function clientId(symbol: string, candleOpenTime: number, suffix: string): string {
@@ -75,6 +80,14 @@ const wouldTriggerNow = (e: unknown) => /-2021|immediately trigger/i.test(errMsg
 export class Engine {
   private readonly now: () => number;
   private readonly newId: () => string;
+  /**
+   * Execution problems found in the current tick, by symbol (reconcile failed, a fill or a stop
+   * not recorded, a position not protected). While any is present no new entry is opened.
+   */
+  private issues = new Map<string, string>();
+  /** Protection and the emergency close both failed and the kill switch could not be stored. */
+  private halt: string | null = null;
+  private lastAlert = new Map<string, number>();
   constructor(private readonly d: EngineDeps) {
     this.now = d.now ?? Date.now;
     this.newId = d.newId ?? (() => crypto.randomUUID());
@@ -83,6 +96,16 @@ export class Engine {
   // ---------- public ----------
 
   async tick(): Promise<void> {
+    this.issues = new Map();
+    if (this.halt) {
+      // The kill switch could not be stored earlier: try again; once stored, it governs.
+      try {
+        await this.tripKillSwitch(this.halt);
+        this.halt = null;
+      } catch (e) {
+        console.error(JSON.stringify({ level: "fatal", msg: "kill switch still not stored", reason: this.halt, error: errMsg(e) }));
+      }
+    }
     let balance: AccountBalance | null = null;
     try {
       balance = await this.d.exchange.getBalance();
@@ -90,15 +113,37 @@ export class Engine {
     } catch (e) {
       await this.event("error", "BALANCE_ERROR", null, errMsg(e));
     }
+    // 1) Reconcile every symbol first, even without a balance: protecting positions comes first,
+    //    and an entry on one symbol must not happen while another symbol's state is unknown.
+    const failed = new Set<string>();
     for (const symbol of this.d.cfg.symbols) {
       try {
-        // Reconcile always runs, even without a balance: protecting positions comes first.
-        await this.reconcile(symbol);
-        if (balance) await this.onCandle(symbol, balance);
+        const issue = await this.reconcile(symbol);
+        if (issue) this.issues.set(symbol, issue);
       } catch (e) {
+        failed.add(symbol);
+        this.issues.set(symbol, `reconcile failed: ${errMsg(e)}`);
         await this.event("error", "SYMBOL_ERROR", symbol, errMsg(e));
       }
     }
+    if (!balance) return;
+    // 2) Candle work (exits, trailing stops, entries). Entries are gated on this.issues.
+    for (const symbol of this.d.cfg.symbols) {
+      if (failed.has(symbol)) continue;
+      try {
+        await this.onCandle(symbol, balance);
+      } catch (e) {
+        this.issues.set(symbol, `candle handling failed: ${errMsg(e)}`);
+        await this.event("error", "SYMBOL_ERROR", symbol, errMsg(e));
+      }
+    }
+  }
+
+  /** Why new entries are unsafe right now, or null. */
+  private executionIssue(): string | null {
+    if (this.halt) return `halted: ${this.halt}`;
+    for (const [symbol, issue] of this.issues) return `${symbol}: ${issue}`;
+    return null;
   }
 
   async setKillSwitch(on: boolean, reason: string): Promise<void> {
@@ -116,8 +161,11 @@ export class Engine {
 
   // ---------- reconciliation ----------
 
-  /** Make the database agree with the exchange and make sure every open position has a stop. */
-  async reconcile(symbol: string): Promise<void> {
+  /**
+   * Make the database agree with the exchange and make sure every open position has a valid stop.
+   * Returns null when the symbol's execution state is consistent, otherwise why it is not.
+   */
+  async reconcile(symbol: string): Promise<string | null> {
     const ex = this.d.exchange;
     const { repo } = this.d;
     const [db, live] = await Promise.all([repo.getOpenPosition(symbol), ex.getPosition(symbol)]);
@@ -125,14 +173,16 @@ export class Engine {
 
     if (!db && !live) {
       const pending = await repo.getState<PendingEntry>(pendingKey);
-      if (pending && this.now() - pending.startedAt > 10 * 60_000) await repo.setState(pendingKey, null);
+      const fresh = !!pending && this.now() - pending.startedAt <= 10 * 60_000;
+      if (pending && !fresh) await repo.setState(pendingKey, null);
       await this.cancelOurStops(symbol, await ex.getOpenStops(symbol));
-      return;
+      // An entry was sent but neither a fill nor a rejection is known yet.
+      return fresh ? `entry ${pending!.clientOrderId} outcome unknown` : null;
     }
 
     if (db && !live) {
       await this.recordExchangeClose(db);
-      return;
+      return null;
     }
 
     if (!db && live) {
@@ -141,10 +191,10 @@ export class Engine {
         await this.event("warn", "ENTRY_ADOPTED", symbol, `live ${live.side} ${live.quantity} found without a row; adopting pending entry ${pending.clientOrderId}`);
         await this.openPosition(symbol, pending, live.entryPrice, live.quantity);
         await repo.setState(pendingKey, null);
-        return;
+        return null;
       }
       await this.tripKillSwitch(`Unknown ${live.side} position on ${symbol} (qty ${live.quantity}). Not opened by the bot; manual action required.`);
-      return;
+      return `unknown ${live.side} position`;
     }
 
     // Both exist.
@@ -152,7 +202,7 @@ export class Engine {
     const lp = live!;
     if (pos.side !== lp.side) {
       await this.tripKillSwitch(`${symbol}: database says ${pos.side}, exchange says ${lp.side}.`);
-      return;
+      return `side mismatch (db ${pos.side}, exchange ${lp.side})`;
     }
     if (Math.abs(pos.quantity - lp.quantity) > 1e-12) {
       await this.event("warn", "QTY_MISMATCH", symbol, `db ${pos.quantity} vs exchange ${lp.quantity}; adopting exchange quantity`);
@@ -175,19 +225,43 @@ export class Engine {
         await this.event("error", "STOP_NOT_TRIGGERED", symbol, `mark ${lp.markPrice} still through the stop ${pos.stop}; closing at market`);
         await repo.setState(breachKey, null);
         // The stop may fill right now: re-read, and if the position is gone let the next reconcile book it.
-        if (!(await ex.getPosition(symbol))) return;
-        await this.closeAtMarket(pos, "STOP_NOT_TRIGGERED", { recheckOnFailure: true });
-        return;
+        if (!(await ex.getPosition(symbol))) return null;
+        const closed = await this.closeAtMarket(pos, "STOP_NOT_TRIGGERED", { recheckOnFailure: true });
+        return closed ? null : "backstop close failed";
       }
     } else if ((await repo.getState<number>(breachKey)) != null) {
       await repo.setState(breachKey, null);
     }
-    const stops = (await ex.getOpenStops(symbol)).filter((s) => s.side === closingSide(pos.side));
-    const covered = stops.reduce((a, s) => a + s.quantity, 0) >= pos.quantity - 1e-12;
-    if (!covered) {
-      await this.event("warn", "STOP_MISSING", symbol, `no stop covers the position; placing one at ${pos.stop}`);
-      await this.protectOrClose(pos, pos.stop, `R${this.now().toString(36)}`);
+    // Protection check: one of OUR stops on the closing side must cover the whole quantity at a
+    // trigger price at least as protective as the recorded stop. Quantity alone is not enough
+    // (a leftover stop far away would otherwise count). A valid stop is adopted, never duplicated.
+    const tick = (await ex.getFilters(symbol)).tickSize;
+    const open = await ex.getOpenStops(symbol);
+    const valid = validStops(open, pos, pos.stop, tick);
+    if (valid.length) {
+      const best = valid[0]!;
+      if (pos.stopOrderId !== best.id || Math.abs(pos.stop - best.stopPrice) > tick / 2) {
+        try {
+          await repo.updatePosition(pos.id, { stop: best.stopPrice, stopOrderId: best.id });
+        } catch (e) {
+          await this.persistFailure(symbol, `stop ${best.id} protects the position but could not be recorded`, e);
+          return `stop ${best.id} not recorded`;
+        }
+        await this.event("info", "STOP_ADOPTED", symbol, `adopted existing stop ${best.id} @ ${best.stopPrice} (recorded ${pos.stopOrderId ?? "none"} @ ${pos.stop})`);
+        pos.stop = best.stopPrice;
+        pos.stopOrderId = best.id;
+      }
+      return null;
     }
+    const ours = open.filter((s) => s.clientId.startsWith(CLIENT_PREFIX));
+    await this.event("warn", "STOP_MISSING", symbol,
+      `no valid stop covers the position (${ours.length} of ours open, none covering ${pos.quantity} at or inside ${pos.stop}); placing one`);
+    const issue = await this.protectOrClose(pos, pos.stop, `R${this.now().toString(36)}`);
+    // Superseded stops of ours (wrong price or too small) are cancelled only once a valid one exists.
+    if (issue === null && pos.status === "OPEN") {
+      await this.cancelOurStops(symbol, ours.filter((s) => s.id !== pos.stopOrderId));
+    }
+    return issue;
   }
 
   /** The exchange no longer has the position: book the exit from the account's fills. */
@@ -279,6 +353,7 @@ export class Engine {
     const day = await repo.getState<DayStart>("dayStart");
     const gate = evaluateGates({
       killSwitch: kill,
+      executionIssue: this.executionIssue(),
       dataFresh: candles.length >= strategy.warmup && this.now() - last.closeTime <= cfg.maxCandleDelayMs,
       hasSignal: signal !== null,
       symbolHasPosition: false,
@@ -365,6 +440,15 @@ export class Engine {
         await this.event("warn", "ENTRY_NOT_FILLED", signal.symbol, errMsg(e));
         return;
       }
+      // Ambiguous (timeout, 5xx, lost response): the order may have filled. If the exchange shows
+      // the position (reconcile found none before this entry), protect it now instead of a tick later.
+      const live = await ex.getPosition(signal.symbol).catch(() => null);
+      if (live && live.side === signal.side) {
+        await this.event("warn", "ENTRY_ADOPTED", signal.symbol, `entry response lost (${errMsg(e)}); exchange shows ${live.side} ${live.quantity}; protecting it now`);
+        await this.openPosition(signal.symbol, pending, live.entryPrice, live.quantity);
+        await repo.setState(pendingKey, null);
+        return;
+      }
       throw e; // pending stays: reconcile adopts the position if the order did fill
     }
     if (!(fill.executedQty > 0)) {
@@ -385,7 +469,12 @@ export class Engine {
     await repo.setState(pendingKey, null);
   }
 
-  /** Insert the position row and protect it immediately; notifications come last. */
+  /**
+   * A confirmed fill: protect it on the exchange FIRST (independent of the database), then record
+   * it. A protected fill whose row cannot be stored stays protected: the pending entry is kept and
+   * reconcile adopts the position and its stop later. An unprotectable fill is closed at market.
+   * Notifications come last.
+   */
   private async openPosition(symbol: string, p: PendingEntry, entryPrice: number, quantity: number): Promise<void> {
     // Keep the planned risk distance relative to the actual fill price.
     const stop = p.side === "LONG" ? entryPrice - p.stopDistance : entryPrice + p.stopDistance;
@@ -396,9 +485,26 @@ export class Engine {
       initialStop: stop, stop, stopOrderId: null, leverage: p.leverage, riskAmount: p.stopDistance * quantity,
       exitPrice: null, exitTime: null, exitReason: null, realizedPnl: null, fees: null, strategy: this.d.strategy.name,
     };
-    await this.d.repo.insertPosition(row);
-    const placed = await this.protectOrClose(row, stop, "S0");
-    if (!placed) return;
+    const placed = await this.placeProtection(row, stop, "S0");
+    if (placed) {
+      row.stop = placed.stopPrice;
+      row.stopOrderId = placed.id;
+    }
+    try {
+      await this.d.repo.insertPosition(row);
+    } catch (e) {
+      if (placed) {
+        await this.persistFailure(symbol, `${p.side} ${quantity} @ ${entryPrice} is protected by stop ${placed.id} but its row could not be stored; reconcile adopts it`, e);
+      } else {
+        // Neither protected nor recorded: flatten now. The exchange keeps the fills.
+        await this.closeAtMarket(row, "STOP_PLACEMENT_FAILED", { emergency: true, persist: false });
+      }
+      throw e;
+    }
+    if (!placed) {
+      await this.closeAtMarket(row, "STOP_PLACEMENT_FAILED", { emergency: true });
+      return;
+    }
     const msg = `${symbol} ${p.side} ${quantity} @ ${entryPrice} | stop ${row.stop.toFixed(4)} | ${p.leverage}x | risk ${row.riskAmount.toFixed(2)} USDT`;
     await this.event("info", "POSITION_OPENED", symbol, msg, { reason: p.reason });
     await this.notify("info", `Opened ${msg}`);
@@ -444,26 +550,86 @@ export class Engine {
   }
 
   /**
-   * Place a reduce-only stop for the position. If that is impossible (price already
-   * through the stop, exchange error), close the position at market instead. A position
-   * is never left without protection.
+   * Make sure the position is protected by a reduce-only stop at `stopPrice`. If that is impossible
+   * (price already through the stop, exchange error), close it at market instead; if that fails too,
+   * raise a critical alert and halt entries. A database failure after the stop was placed never
+   * closes the position. Returns null when the position is protected or flat, else why not.
    */
-  private async protectOrClose(pos: PositionRow, stopPrice: number, suffix: string): Promise<StopOrder | null> {
-    const ex = this.d.exchange;
-    try {
-      const s = await ex.placeStop({
-        symbol: pos.symbol, side: closingSide(pos.side), quantity: pos.quantity, stopPrice,
-        clientId: clientId(pos.symbol, pos.entryCandleOpenTime, suffix),
-      });
-      await this.d.repo.updatePosition(pos.id, { stop: s.stopPrice, stopOrderId: s.id });
-      pos.stop = s.stopPrice;
-      pos.stopOrderId = s.id;
-      return s;
-    } catch (e) {
-      await this.event("error", "STOP_FAILED", pos.symbol, `stop @ ${stopPrice} failed: ${errMsg(e)}; closing at market`);
-      await this.closeAtMarket(pos, "STOP_PLACEMENT_FAILED");
+  private async protectOrClose(pos: PositionRow, stopPrice: number, suffix: string): Promise<string | null> {
+    const placed = await this.placeProtection(pos, stopPrice, suffix);
+    if (placed) {
+      pos.stop = placed.stopPrice;
+      pos.stopOrderId = placed.id;
+      try {
+        await this.d.repo.updatePosition(pos.id, { stop: placed.stopPrice, stopOrderId: placed.id });
+      } catch (e) {
+        await this.persistFailure(pos.symbol, `stop ${placed.id} placed @ ${placed.stopPrice} but not recorded; the next reconcile adopts it`, e);
+        return `stop ${placed.id} not recorded`;
+      }
       return null;
     }
+    const closed = await this.closeAtMarket(pos, "STOP_PLACEMENT_FAILED", { emergency: true });
+    return closed ? null : "position unprotected and the emergency close failed";
+  }
+
+  /**
+   * Exchange part of protection, no database access. An order with this client id that already
+   * exists (lost response, process restart) is reused. Each failed placement is followed by a
+   * query, because the exchange may have accepted it. At most MAX_STOP_ATTEMPTS placements.
+   */
+  private async placeProtection(pos: PositionRow, stopPrice: number, suffix: string): Promise<StopOrder | null> {
+    const ex = this.d.exchange;
+    const id = clientId(pos.symbol, pos.entryCandleOpenTime, suffix);
+    const byId = async () => (await ex.getOpenStops(pos.symbol).catch(() => [] as StopOrder[]))
+      .find((s) => s.clientId === id && s.side === closingSide(pos.side) && s.quantity >= pos.quantity - QTY_EPS);
+    const existing = await byId();
+    if (existing) return existing;
+    for (let attempt = 1; attempt <= MAX_STOP_ATTEMPTS; attempt++) {
+      try {
+        return await ex.placeStop({ symbol: pos.symbol, side: closingSide(pos.side), quantity: pos.quantity, stopPrice, clientId: id });
+      } catch (e) {
+        await this.event("error", "STOP_FAILED", pos.symbol, `stop @ ${stopPrice} attempt ${attempt}/${MAX_STOP_ATTEMPTS} failed: ${errMsg(e)}`);
+        const found = await byId();
+        if (found) {
+          await this.event("warn", "STOP_FOUND_AFTER_ERROR", pos.symbol, `stop ${found.id} exists despite the error; using it`);
+          return found;
+        }
+        if (wouldTriggerNow(e)) break; // price is already through the stop: retrying cannot help
+      }
+    }
+    return null;
+  }
+
+  /** A database write failed while the exchange side is fine: log loudly, alert, block entries. */
+  private async persistFailure(symbol: string, what: string, e: unknown): Promise<void> {
+    const text = `DB_WRITE_FAILED ${symbol}: ${what}: ${errMsg(e)}`;
+    console.error(JSON.stringify({ level: "error", msg: text, time: new Date(this.now()).toISOString() }));
+    this.issues.set(symbol, text);
+    await this.event("error", "DB_WRITE_FAILED", symbol, text);
+    await this.alert(`db:${symbol}`, "error", text);
+  }
+
+  /** Protection and the emergency close both failed. Alert first: the database may be down too. */
+  private async criticalFailure(symbol: string, what: string): Promise<void> {
+    const text = `CRITICAL ${symbol}: ${what}. The position may be unprotected; manual action required.`;
+    console.error(JSON.stringify({ level: "fatal", msg: text, time: new Date(this.now()).toISOString() }));
+    this.issues.set(symbol, text);
+    await this.alert(`critical:${symbol}`, "error", text);
+    try {
+      await this.tripKillSwitch(text);
+    } catch (e) {
+      // Kill switch not stored: hold entries in memory and retry storing it every tick.
+      this.halt = text;
+      console.error(JSON.stringify({ level: "fatal", msg: "kill switch could not be stored; entries halted in memory", error: errMsg(e) }));
+    }
+  }
+
+  /** Notify, repeating the same key at most every ALERT_REPEAT_MS. */
+  private async alert(key: string, level: "warn" | "error", text: string): Promise<void> {
+    const last = this.lastAlert.get(key);
+    if (last !== undefined && this.now() - last < ALERT_REPEAT_MS) return;
+    this.lastAlert.set(key, this.now());
+    await this.notify(level, text);
   }
 
   /** Volume-weighted price of the account fills of one order (last 5 minutes), or null. Never mixes in other orders. */
@@ -473,41 +639,78 @@ export class Engine {
     return qty > 0 ? fills.reduce((a, f) => a + f.price * f.qty, 0) / qty : null;
   }
 
-  async closeAtMarket(pos: PositionRow, reason: string, opts: { recheckOnFailure?: boolean } = {}): Promise<void> {
+  /**
+   * Close the position at market. Returns true when the position is flat afterwards.
+   * - emergency: the position is (or may be) unprotected: up to MAX_CLOSE_ATTEMPTS attempts, the
+   *   remainder of a partial fill is retried, and total failure raises a critical alert.
+   * - persist=false: there is no row to update (the fill was never recorded).
+   * A database failure after a successful close never turns it into a "close failed": the next
+   * reconcile books the exit from the account's fills.
+   */
+  async closeAtMarket(pos: PositionRow, reason: string, opts: { recheckOnFailure?: boolean; emergency?: boolean; persist?: boolean } = {}): Promise<boolean> {
     const ex = this.d.exchange;
-    try {
-      const fill = await ex.marketOrder({
-        symbol: pos.symbol, side: closingSide(pos.side), quantity: pos.quantity, reduceOnly: true,
-        // Unique per attempt: a spent id from an earlier failed close must not block this one.
-        clientOrderId: clientId(pos.symbol, pos.entryCandleOpenTime, `X${this.now().toString(36)}`),
-      });
-      if (fill.executedQty < pos.quantity - 1e-12) {
-        // Partially closed: keep the row open; reconcile adopts the remaining quantity and re-protects it.
-        await this.event("error", "PARTIAL_CLOSE", pos.symbol, `closed ${fill.executedQty} of ${pos.quantity}`);
-        return;
+    const attempts = opts.emergency ? MAX_CLOSE_ATTEMPTS : 1;
+    let lastErr: unknown = null;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      let fill: Fill;
+      try {
+        fill = await ex.marketOrder({
+          symbol: pos.symbol, side: closingSide(pos.side), quantity: pos.quantity, reduceOnly: true,
+          // Unique per attempt: a spent id from an earlier failed close must not block this one.
+          clientOrderId: clientId(pos.symbol, pos.entryCandleOpenTime, `X${this.now().toString(36)}${attempt > 1 ? attempt : ""}`),
+        });
+      } catch (e) {
+        lastErr = e;
+        await this.event("error", "CLOSE_FAILED", pos.symbol, `market close (${reason}) attempt ${attempt}/${attempts} failed: ${errMsg(e)}`);
+        if (opts.recheckOnFailure || opts.emergency) {
+          // E.g. the exchange stop filled first and the reduce-only order was rejected: nothing to do.
+          const still = await ex.getPosition(pos.symbol).catch(() => undefined);
+          if (still === null) {
+            await this.event("warn", "CLOSE_RACED", pos.symbol, `market close (${reason}) rejected but the position is already gone: ${errMsg(e)}`);
+            return true;
+          }
+        }
+        continue;
       }
-      await this.cancelOurStops(pos.symbol, await ex.getOpenStops(pos.symbol));
-      let exitPrice: number | null = fill.avgPrice > 0 ? fill.avgPrice : await this.orderFillPrice(pos.symbol, closingSide(pos.side), fill.orderId);
+      if (fill.executedQty < pos.quantity - QTY_EPS) {
+        await this.event("error", "PARTIAL_CLOSE", pos.symbol, `closed ${fill.executedQty} of ${pos.quantity}`);
+        if (opts.emergency && fill.executedQty > 0 && attempt < attempts) {
+          pos.quantity -= fill.executedQty; // retry the unprotected remainder
+          continue;
+        }
+        // Keep the row open; reconcile adopts the remaining quantity and re-protects it.
+        this.issues.set(pos.symbol, `partial close ${fill.executedQty} of ${pos.quantity}`);
+        if (opts.emergency) await this.criticalFailure(pos.symbol, `emergency close (${reason}) only partly filled`);
+        return false;
+      }
+      await this.cancelOurStops(pos.symbol, await ex.getOpenStops(pos.symbol).catch(() => [] as StopOrder[]));
+      const exitPrice: number | null = fill.avgPrice > 0 ? fill.avgPrice : await this.orderFillPrice(pos.symbol, closingSide(pos.side), fill.orderId);
       if (exitPrice === null) {
         await this.event("error", "FILL_PRICE_MISSING", pos.symbol, `market close (${reason}) filled without a price; PnL unknown, check the exchange trade history`);
       }
       const gross = exitPrice === null ? null : (pos.side === "LONG" ? exitPrice - pos.entryPrice : pos.entryPrice - exitPrice) * fill.executedQty;
-      await this.d.repo.updatePosition(pos.id, {
-        status: "CLOSED", exitPrice, exitTime: this.now(), exitReason: reason, realizedPnl: gross,
-      });
-      await this.notify("warn", `${pos.symbol} closed at market (${reason}) @ ${exitPrice ?? "unknown price"}`);
-    } catch (e) {
-      if (opts.recheckOnFailure) {
-        // E.g. the exchange stop filled first and the reduce-only order was rejected: nothing to do.
-        const still = await ex.getPosition(pos.symbol).catch(() => undefined);
-        if (still === null) {
-          await this.event("warn", "CLOSE_RACED", pos.symbol, `market close (${reason}) rejected but the position is already gone: ${errMsg(e)}`);
-          return;
+      pos.status = "CLOSED";
+      if (opts.persist !== false) {
+        try {
+          await this.d.repo.updatePosition(pos.id, {
+            status: "CLOSED", exitPrice, exitTime: this.now(), exitReason: reason, realizedPnl: gross,
+          });
+        } catch (e) {
+          await this.persistFailure(pos.symbol, `closed on the exchange (${reason}) but not recorded; reconcile books it from the fills`, e);
         }
+      } else {
+        await this.event("error", "CLOSED_UNRECORDED", pos.symbol, `${pos.side} ${fill.executedQty} closed at market (${reason}) @ ${exitPrice ?? "unknown"}; no position row exists`);
       }
-      // Could not close and could not protect: stop all trading and alert a human.
-      await this.tripKillSwitch(`${pos.symbol}: market close failed (${reason}): ${errMsg(e)}`);
+      await this.notify("warn", `${pos.symbol} closed at market (${reason}) @ ${exitPrice ?? "unknown price"}`);
+      return true;
     }
+    if (opts.emergency) {
+      await this.criticalFailure(pos.symbol, `stop placement and ${attempts} market close attempts failed (${reason}): ${errMsg(lastErr)}`);
+    } else {
+      // Could not close and could not protect: stop all trading and alert a human.
+      await this.tripKillSwitch(`${pos.symbol}: market close failed (${reason}): ${errMsg(lastErr)}`);
+    }
+    return false;
   }
 
   private async cancelOurStops(symbol: string, stops: StopOrder[]): Promise<void> {
@@ -558,3 +761,20 @@ export class Engine {
 }
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+const QTY_EPS = 1e-9;
+
+/**
+ * Stops that really protect `pos`: placed by this bot (client id prefix), on the closing side,
+ * covering the whole quantity, with a trigger at least as protective as `wanted` (one tick of
+ * rounding allowed). Tightest first.
+ */
+export function validStops(stops: StopOrder[], pos: Pick<PositionRow, "side" | "quantity">, wanted: number, tick: number): StopOrder[] {
+  const side = closingSide(pos.side);
+  const tol = tick * 1.01;
+  return stops
+    .filter((s) => s.clientId.startsWith(CLIENT_PREFIX) && s.side === side && s.quantity >= pos.quantity - QTY_EPS
+      && Number.isFinite(s.stopPrice) && s.stopPrice > 0
+      && (pos.side === "LONG" ? s.stopPrice >= wanted - tol : s.stopPrice <= wanted + tol))
+    .sort((a, b) => (pos.side === "LONG" ? b.stopPrice - a.stopPrice : a.stopPrice - b.stopPrice));
+}

@@ -13,12 +13,18 @@ export interface GateContext {
   /** Current drawdown from equity peak as a positive fraction. */
   drawdownPct: number;
   maxDrawdown: number; // positive fraction, e.g. 0.15
+  /**
+   * Why execution state cannot be trusted right now (a reconcile failed, a fill is not recorded,
+   * a position could not be protected), or null when it is consistent. Not a market filter.
+   */
+  executionIssue: string | null;
 }
 
 export type GateResult = { ok: true } | { ok: false; gate: GateName; detail: string };
 
 export type GateName =
   | "KILL_SWITCH"
+  | "EXECUTION_UNSAFE"
   | "DATA_STALE"
   | "NO_SIGNAL"
   | "ALREADY_IN_POSITION"
@@ -30,6 +36,8 @@ export type GateName =
 // the entry instead of silently passing (fail closed).
 export function evaluateGates(c: GateContext): GateResult {
   if (c.killSwitch) return { ok: false, gate: "KILL_SWITCH", detail: "kill switch is on" };
+  // Fail closed: anything but an explicit null (e.g. undefined) blocks.
+  if (c.executionIssue !== null) return { ok: false, gate: "EXECUTION_UNSAFE", detail: String(c.executionIssue) };
   if (!c.dataFresh) return { ok: false, gate: "DATA_STALE", detail: "latest closed candle is missing or late" };
   if (!(c.drawdownPct < c.maxDrawdown))
     return { ok: false, gate: "MAX_DRAWDOWN", detail: `drawdown ${(c.drawdownPct * 100).toFixed(2)}% >= ${(c.maxDrawdown * 100).toFixed(2)}%` };

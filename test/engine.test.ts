@@ -284,7 +284,7 @@ describe("engine hardening (review fixes)", () => {
     };
     await engine.tick();
     expect(ex.positions.BTCUSDT).toBeDefined(); // filled on the exchange
-    expect(ex.stops).toHaveLength(0);           // not yet protected
+    expect(ex.stops).toHaveLength(1);           // protected before the row is written (2026-11-30 fix)
     ex.now += 60_000;
     await engine.tick();
     const pos = await repo.getOpenPosition("BTCUSDT");

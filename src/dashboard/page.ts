@@ -72,7 +72,7 @@ const cls=(n)=>n>0?"up":n<0?"down":"";
 const modeBadge=(m)=>el("span",{class:"badge "+(m||"")},m==="live"?"CANLI":m==="testnet"?"TESTNET":"PAPER");
 const sideBadge=(s)=>el("span",{class:"badge "+(s==="LONG"?"long":"short")},s==="LONG"?"LONG":"SHORT");
 const REASONS={STOP_NOT_TRIGGERED:"Stop tetiklenmedi, piyasadan kapatıldı",STRATEGY_EXIT:"Strateji çıkışı",EXCHANGE_CLOSE:"Borsada stop",TRAIL_STOP_CROSSED:"Takip stopu aşıldı",STOP_PLACEMENT_FAILED:"Stop konamadı",EXCHANGE_CLOSE_NO_FILLS:"Borsada kapandı (dolum yok)"};
-const GATES={NO_SIGNAL:"Sinyal yok",KILL_SWITCH:"Kill switch açık",DATA_STALE:"Veri gecikmeli",MAX_DRAWDOWN:"Düşüş limiti",DAILY_LOSS_LIMIT:"Günlük zarar limiti",ALREADY_IN_POSITION:"Zaten pozisyonda",MAX_OPEN_POSITIONS:"Maks. pozisyon"};
+const GATES={NO_SIGNAL:"Sinyal yok",KILL_SWITCH:"Kill switch açık",EXECUTION_UNSAFE:"Emir durumu tutarsız",DATA_STALE:"Veri gecikmeli",MAX_DRAWDOWN:"Düşüş limiti",DAILY_LOSS_LIMIT:"Günlük zarar limiti",ALREADY_IN_POSITION:"Zaten pozisyonda",MAX_OPEN_POSITIONS:"Maks. pozisyon"};
 let data=null,filter="ALL",symFilter="ALL",shown=40;
 function trWhy(d){const x=d.detail,n=(r)=>{const m=x.match(r);return m?Number(m[1]):null};
   if(d.gate!=="NO_SIGNAL")return d.accepted?"Giriş koşulları sağlandı, işlem açıldı.":"Sinyal vardı ama risk kuralı engelledi: "+(GATES[d.gate]||d.gate);
