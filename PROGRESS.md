@@ -684,3 +684,12 @@ Base (A/GC/TS): +161.6% DD 13.3% ret/DD 12.18 | +45.0% DD 12.4% ret/DD 3.62. Row
 - P2 cash-and-carry: +69.1%, DD 1.3%, corr +0.12 -> port +136.6%, DD 8.5%, 16.06 | +2.7%, 1.4%, +0.05 -> +33.5%, 9.7%, 3.45. 2x: +55.6% | -0.5%. Neighbour: +60.9% | -0.6%. FAIL: 2025-26 ret/DD 3.45 < 3.62 and return 33.5% < 0.9 x 45.0%; also 2020-24 return 136.6% < 0.9 x 161.6%. Uncorrelated, but funding income in 2025-26 is too small to carry a quarter of the capital.
 - P3 funding ranking (frozen, reference only): -0.05 | -0.06 correlation; port ret/DD 14.87 | 4.70 (1x), 13.38 | 4.22 (2x); return 190.5% | 41.8% (1x), 175.5% | 38.7% (2x, below 0.9 x Base).
 Conclusion: no new candidate passes. All three are weakly correlated with Base (|corr| <= 0.3); only P3 adds return/DD in both halves, and it was already seen on this history. A quarter of the capital is expensive against a base that already returns 45% in 2025-26.
+
+### 2026-11-30 — Round 41: small diversifier sleeve (10%), standalone positive required, PRE-REGISTERED before any result
+Lesson from round 40: low correlation is not enough; a sleeve must earn on its own and must not take too much capital from a base that returned 45% in 2025-26.
+Portfolio: Base = A/GC/TS 1/3 each. With sleeve = A/GC/TS 30% each + candidate 10% (constant mix per 4h bar). Same data, grid, cost levels (1x / 2x) as rounds 39-40.
+Candidates (new):
+- D1 A on alts as a sleeve: the live A strategy (trendlvfcd+timestop+befee, unchanged) backtested with the repo engine on ADA, AVAX, BNB, DOGE, LINK, LTC, SOL, XRP (4h, real funding), max 4 open positions, risk per trade as A's default. Neighbour: max 2 open positions.
+- D2 low-volatility factor: every Monday 00:00 UTC rank the 10 coins (BTC, ETH + the 8 alts, 60 days of data required) by the standard deviation of 4h log returns over the last 28 days; long the 3 lowest-vol, short the 3 highest-vol, equal notional, gross 1.0, held one week; costs 0.1%/side (2x: 0.2%), funding at real settlements. Neighbour: 56-day vol.
+References at 10% (already seen; cannot pass): P3 funding ranking (round 39 rule), P2 cash-and-carry (round 40).
+Pass (D1, D2 each): in BOTH halves at BOTH cost levels (1) the candidate's own net return > 0, (2) portfolio return/maxDD >= Base, (3) portfolio return >= 0.97 x Base return, (4) daily-return correlation with Base < 0.5; and (5) the neighbour satisfies (1) and (2) in both halves at 1x. A pass qualifies only for a frozen-rule forward paper test.
