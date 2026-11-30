@@ -266,7 +266,7 @@ export class BinanceFutures implements Exchange {
   async marketOrder(p: { symbol: string; side: "BUY" | "SELL"; quantity: number; reduceOnly: boolean; clientOrderId: string }): Promise<Fill> {
     const existing = await this.findOrder(p.symbol, p.clientOrderId);
     if (existing) {
-      if (LIVE_STATUSES.has(existing.status)) return existing;
+      if (LIVE_STATUSES.has(existing.status)) return { ...existing, reused: true };
       throw new BinanceApiError(0, undefined,
         `CLIENT_ID_SPENT: order ${p.clientOrderId} already exists with status ${existing.status} (executedQty=${existing.executedQty})`,
         "/fapi/v1/order");

@@ -30,7 +30,7 @@ describe("paper exchange", () => {
     await ex.prepareSymbol("BTCUSDT", 2);
     const a = await ex.marketOrder({ symbol: "BTCUSDT", side: "BUY", quantity: 1, reduceOnly: false, clientOrderId: "x" });
     const b = await ex.marketOrder({ symbol: "BTCUSDT", side: "BUY", quantity: 1, reduceOnly: false, clientOrderId: "x" });
-    expect(b).toEqual(a);
+    expect(b).toEqual({ ...a, reused: true }); // the existing order, flagged as reused
     expect((await ex.getPosition("BTCUSDT"))?.quantity).toBe(1);
     expect(ex.state.wallet).toBeCloseTo(1000 - 0.1);
   });
@@ -223,5 +223,55 @@ describe("paper exchange", () => {
     at(T0 + 130_000);
     expect(await ex.getPosition(S)).toBeNull();
     expect((await ex.getFills(S, 0)).at(-1)!.price).toBe(92);
+  });
+});
+
+describe("paper funding (B01)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const H8 = 8 * 3600_000;
+  const withFunding = (mark: { v: number }, pts: { time: number; rate: number }[]): MarketData => ({
+    ...md(mark, []),
+    getFundingHistory: async (_s: string, start: number) => pts.filter((p) => p.time >= start),
+  });
+
+  it("bug: a long pays and a short receives funding at each settlement, once", async () => {
+    const mark = { v: 100 };
+    const pts = [{ time: T0 + H8, rate: 0.0001 }, { time: T0 + 2 * H8, rate: 0.0002 }];
+    at(T0 + 60_000);
+    const long = new PaperExchange(withFunding(mark, pts), newPaperState(1000), { takerFee: 0, slippage: 0 });
+    await order(long, "BUY", 2, "L");
+    const short = new PaperExchange(withFunding(mark, pts), newPaperState(1000), { takerFee: 0, slippage: 0 });
+    await order(short, "SELL", 2, "S");
+    at(T0 + 2 * H8 + 60_000);
+    await long.getOpenStops(S);
+    await short.getOpenStops(S);
+    const due = (0.0001 + 0.0002) * 2 * 100;
+    expect(long.state.wallet).toBeCloseTo(1000 - due, 9);
+    expect(short.state.wallet).toBeCloseTo(1000 + due, 9);
+    at(T0 + 2 * H8 + 20 * 60_000);
+    await long.getOpenStops(S); // idempotent: nothing new is due
+    expect(long.state.wallet).toBeCloseTo(1000 - due, 9);
+    expect(long.state.fundingPaid).toBeCloseTo(due, 9);
+  });
+
+  it("charges nothing for settlements before the position opened or after it closed", async () => {
+    const mark = { v: 100 };
+    const pts = [{ time: T0 - H8, rate: 0.01 }, { time: T0 + H8, rate: 0.0001 }, { time: T0 + 3 * H8, rate: 0.01 }];
+    at(T0);
+    const ex = new PaperExchange(withFunding(mark, pts), newPaperState(1000), { takerFee: 0, slippage: 0 });
+    await order(ex, "BUY", 1, "o");
+    at(T0 + 2 * H8);
+    await order(ex, "SELL", 1, "c", true); // settles T0+8h first, then closes
+    at(T0 + 4 * H8);
+    await ex.getOpenStops(S);
+    expect(ex.state.wallet).toBeCloseTo(1000 - 0.0001 * 100, 9);
+  });
+
+  it("a funding fetch failure never blocks orders", async () => {
+    at(T0);
+    const ex = new PaperExchange({ ...md({ v: 100 }, []), getFundingHistory: async () => { throw new Error("down"); } }, newPaperState(1000), { takerFee: 0, slippage: 0 });
+    await order(ex, "BUY", 1, "o");
+    at(T0 + 2 * H8);
+    expect((await order(ex, "SELL", 1, "c", true)).status).toBe("FILLED");
   });
 });

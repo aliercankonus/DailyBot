@@ -49,6 +49,8 @@ export class FakeExchange implements Exchange {
   /** Binance demo quirk: FILLED market orders reported with avgPrice 0. */
   zeroFillPrice = false;
   failBalance = false;
+  /** Commission charged on market fills as a fraction of notional (0 = none, the default). */
+  commissionRate = 0;
   lastCandleLimit = 0;
   leverage: Record<string, number> = {};
   private seq = 1;
@@ -67,7 +69,7 @@ export class FakeExchange implements Exchange {
   async prepareSymbol(symbol: string, leverage: number) { this.leverage[symbol] = leverage; this.calls.push(`prepare ${symbol} ${leverage}`); }
   async marketOrder(p: { symbol: string; side: "BUY" | "SELL"; quantity: number; reduceOnly: boolean; clientOrderId: string }) {
     const prev = this.orders.get(p.clientOrderId);
-    if (prev) return prev;
+    if (prev) return { ...prev, reused: true };
     if (this.failMarket) throw new Error("market order failed");
     this.calls.push(`market ${p.side} ${p.quantity} ${p.reduceOnly ? "reduce" : "open"} ${p.clientOrderId}`);
     const px = this.mark[p.symbol]!;
@@ -78,7 +80,7 @@ export class FakeExchange implements Exchange {
       this.positions[p.symbol] = { symbol: p.symbol, side: p.side === "BUY" ? "LONG" : "SHORT", quantity: p.quantity, entryPrice: px };
     }
     const orderId = `O${this.seq++}`;
-    (this.fills[p.symbol] ??= []).push({ time: this.now, price: px, qty: p.quantity, side: p.side, realizedPnl: 0, commission: 0, orderId });
+    (this.fills[p.symbol] ??= []).push({ time: this.now, price: px, qty: p.quantity, side: p.side, realizedPnl: 0, commission: px * p.quantity * this.commissionRate, orderId });
     const f: Fill = { orderId, clientOrderId: p.clientOrderId, status: "FILLED", executedQty: p.quantity, avgPrice: this.zeroFillPrice ? 0 : px };
     this.orders.set(p.clientOrderId, f);
     return f;

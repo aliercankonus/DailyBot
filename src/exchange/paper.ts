@@ -36,6 +36,10 @@ export interface PaperState {
   leverage: Record<string, number>;
   lastStopCheck: Record<string, number>;
   seq: number;
+  /** Last funding settlement applied per open position's symbol (or its open time). Optional: older saved states lack it. */
+  lastFunding?: Record<string, number>;
+  /** Net funding paid by this account so far (negative = received), for reporting. */
+  fundingPaid?: number;
 }
 
 export const MAINT_MARGIN_RATE = 0.005;
@@ -60,6 +64,43 @@ export class PaperExchange implements Exchange {
   ) {
     // State saved before stopCreatedAt existed: missing entries mean "no lower bound".
     this.state.stopCreatedAt ??= {};
+    this.state.lastFunding ??= {};
+  }
+
+  private fundingCheckedAt: Record<string, number> = {};
+
+  /**
+   * Futures funding, as Binance settles it: at each settlement while a position is open the account
+   * pays (long, positive rate) or receives rate x quantity x mark price. Applied once per settlement
+   * (idempotent via state.lastFunding), to the wallet only: like the live account, trade PnL rows
+   * exclude funding while equity includes it. A failed funding fetch is retried later and never
+   * blocks stops or orders. The mark price at processing time stands in for the settlement mark.
+   */
+  private async settleFunding(symbol: string, force = false): Promise<void> {
+    const pos = this.state.positions[symbol];
+    if (!pos) return;
+    const last = this.state.lastFunding!;
+    const now = Date.now();
+    // A position saved before funding existed: charge from now on.
+    if (last[symbol] === undefined) { last[symbol] = now; return; }
+    if (!force && now - (this.fundingCheckedAt[symbol] ?? 0) < 5 * MINUTE) return;
+    this.fundingCheckedAt[symbol] = now;
+    let points: FundingPoint[];
+    try {
+      points = await this.md.getFundingHistory(symbol, last[symbol] + 1);
+    } catch {
+      return;
+    }
+    const since = last[symbol];
+    const due = points.filter((f) => f.time > since && f.time <= now && Number.isFinite(f.rate)).sort((a, b) => a.time - b.time);
+    if (!due.length) return;
+    const mark = await this.md.getMarkPrice(symbol);
+    for (const f of due) {
+      const paid = f.rate * pos.quantity * mark * (pos.side === "LONG" ? 1 : -1);
+      this.state.wallet -= paid;
+      this.state.fundingPaid = (this.state.fundingPaid ?? 0) + paid;
+    }
+    last[symbol] = due.at(-1)!.time;
   }
 
   getServerTime() { return this.md.getServerTime(); }
@@ -89,8 +130,9 @@ export class PaperExchange implements Exchange {
 
   async marketOrder(p: { symbol: string; side: "BUY" | "SELL"; quantity: number; reduceOnly: boolean; clientOrderId: string }): Promise<Fill> {
     const prev = this.state.orders[p.clientOrderId];
-    if (prev) return prev;
+    if (prev) return { ...prev, reused: true };
     await this.checkStops(p.symbol);
+    await this.settleFunding(p.symbol, true); // settle what is due before the position changes
     const f = await this.md.getFilters(p.symbol);
     const mark = await this.md.getMarkPrice(p.symbol);
     const px = p.side === "BUY" ? mark * (1 + this.cfg.slippage) : mark * (1 - this.cfg.slippage);
@@ -160,6 +202,7 @@ export class PaperExchange implements Exchange {
    * approximate isolated liquidation, whichever price level is reached first.
    */
   async checkStops(symbol: string): Promise<void> {
+    await this.settleFunding(symbol);
     this.dropInvalidStops(symbol);
     if (!this.state.positions[symbol]) {
       // Nothing to protect: start fresh so a later stop never replays old bars.
@@ -220,6 +263,7 @@ export class PaperExchange implements Exchange {
     const fee = Math.max(0, Math.min(px * pos.quantity * this.cfg.takerFee, margin + realized));
     const side = closingSide(pos.side);
     delete this.state.positions[symbol];
+    delete this.state.lastFunding![symbol];
     this.removeStops((s) => s.symbol === symbol);
     this.state.wallet += realized - fee;
     (this.state.fills[symbol] ??= []).push({ time, price: px, qty: pos.quantity, side, realizedPnl: realized, commission: fee });
@@ -236,6 +280,7 @@ export class PaperExchange implements Exchange {
       pos.quantity = Number((pos.quantity - closeQty).toFixed(12));
       if (pos.quantity <= 0) {
         delete this.state.positions[symbol];
+        delete this.state.lastFunding![symbol];
         this.removeStops((s) => s.symbol === symbol);
       }
       qty = Number((qty - closeQty).toFixed(12));
@@ -245,6 +290,7 @@ export class PaperExchange implements Exchange {
     if (!cur) {
       const lev = this.state.leverage[symbol] ?? 1;
       this.state.positions[symbol] = { side: side === "BUY" ? "LONG" : "SHORT", quantity: qty, entryPrice: px, leverage: lev };
+      this.state.lastFunding![symbol] = time; // funding accrues from the opening fill
       this.state.lastStopCheck[symbol] = minuteStart(time);
     } else {
       const q = cur.quantity + qty;

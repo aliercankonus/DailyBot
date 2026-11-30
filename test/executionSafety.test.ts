@@ -2,7 +2,7 @@
 // database failures, lost exchange responses, partial fills, process restarts.
 import { beforeEach, describe, expect, it } from "vitest";
 import { MemoryRepo, type PositionRow } from "../src/db/repo.js";
-import { clientId, Engine, type EngineConfig, type KillSwitch, type PendingEntry } from "../src/engine/engine.js";
+import { clientId, clientPrefixFor, Engine, longestClientId, type EngineConfig, type KillSwitch, type PendingEntry } from "../src/engine/engine.js";
 import type { Notifier } from "../src/notify/notifier.js";
 import type { StopOrder } from "../src/exchange/types.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
@@ -360,5 +360,103 @@ describe("bounded recovery and critical alerts", () => {
     await engine.tick();
     expect(sent.some((t) => /CRITICAL/.test(t))).toBe(true);
     expect(ex.positions.ETHUSDT).toBeUndefined(); // no second entry while halted
+  });
+});
+
+describe("tick health (#5)", () => {
+  it("reports healthy on a normal tick", async () => {
+    at(signalIdx);
+    const r = await engine.tick();
+    expect(r.healthy).toBe(true);
+    expect(r.problems).toEqual([]);
+  });
+
+  it("bug: a tick whose reconcile failed for every symbol is not reported healthy", async () => {
+    at(signalIdx);
+    ex.getPosition = async () => { throw new Error("positionRisk timeout"); };
+    const r = await engine.tick();
+    expect(r.healthy).toBe(false);
+    expect(r.problems.join(" ")).toMatch(/reconcile failed/);
+  });
+
+  it("a failed balance read or an unrecorded fill makes the tick unhealthy", async () => {
+    at(signalIdx);
+    ex.failBalance = true;
+    expect((await engine.tick()).healthy).toBe(false);
+    ex.failBalance = false;
+    repo.insertPosition = async () => { throw new Error("db down"); };
+    ex.now += 60_000;
+    const r = await engine.tick();
+    expect(r.healthy).toBe(false);
+    expect(r.problems.join(" ")).toMatch(/DB_WRITE_FAILED|candle handling failed/);
+  });
+});
+
+describe("market-close accounting (B04)", () => {
+  it("bug: a market close records fees and net PnL, not the gross price difference", async () => {
+    at(signalIdx);
+    ex.commissionRate = 0.0004;
+    await engine.tick();
+    const pos = (await repo.getOpenPosition("BTCUSDT"))!;
+    ex.mark.BTCUSDT = pos.entryPrice * 1.02;
+    expect(await engine.closeAtMarket(pos, "TEST")).toBe(true);
+    const row = repo.positions.find((p) => p.id === pos.id)!;
+    const entryFee = pos.entryPrice * pos.quantity * 0.0004;
+    const exitFee = ex.mark.BTCUSDT * pos.quantity * 0.0004;
+    const gross = (ex.mark.BTCUSDT - pos.entryPrice) * pos.quantity;
+    expect(row.fees!).toBeCloseTo(entryFee + exitFee, 6);
+    expect(row.realizedPnl!).toBeCloseTo(gross - entryFee - exitFee, 6);
+  });
+
+  it("keeps the gross PnL and flags the fees when the account's fills are unavailable", async () => {
+    at(signalIdx);
+    ex.commissionRate = 0.0004;
+    await engine.tick();
+    const pos = (await repo.getOpenPosition("BTCUSDT"))!;
+    ex.getFills = async () => { throw new Error("userTrades timeout"); };
+    expect(await engine.closeAtMarket(pos, "TEST")).toBe(true);
+    const row = repo.positions.find((p) => p.id === pos.id)!;
+    expect(row.fees).toBeNull();
+    expect(repo.events.some((e) => e.kind === "FEES_UNKNOWN")).toBe(true);
+  });
+});
+
+describe("engines sharing an account do not touch each other's orders", () => {
+  it("uses a per-engine prefix and leaves another engine's stops alone", async () => {
+    expect(clientPrefixFor("GC")).toBe("tGC-");
+    expect(clientPrefixFor("toolong")).toBe("te-");
+    expect(clientPrefixFor(undefined)).toBe("te-");
+    for (const p of ["tA-", "tGC-", "tTS-"]) expect(longestClientId("BTCUSDT", p)).toBeLessThanOrEqual(36);
+    expect(longestClientId("1000000MOGUSDT", "tGC-")).toBeGreaterThan(36); // refused at startup
+    engine = new Engine({
+      exchange: ex, repo, strategy, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {}, clientPrefix: "tA-",
+      notifier: { send: async () => {} },
+    });
+    // Another engine's stop on the same (flat) symbol must survive our flat-state cleanup.
+    ex.stops.push({ id: "OTHER", clientId: clientId("BTCUSDT", 1, "S0", "tGC-"), symbol: "BTCUSDT", side: "SELL", stopPrice: 50, quantity: 1 });
+    at(signalIdx - 1);
+    await engine.tick();
+    expect(ex.stops.some((s) => s.id === "OTHER")).toBe(true);
+    at(signalIdx);
+    await engine.tick();
+    const ours = ex.stops.filter((s) => s.clientId.startsWith("tA-"));
+    expect(ours).toHaveLength(1);
+    expect(ex.stops.some((s) => s.id === "OTHER")).toBe(true);
+    expect(markets()[0]).toContain("tA-BTCUSDT-");
+  });
+});
+
+describe("fresh fills are protected without waiting for the position endpoint", () => {
+  it("a fresh fill whose position is not visible yet is still protected at once", async () => {
+    at(signalIdx);
+    const orig = ex.getPosition.bind(ex);
+    let hidden = 0; // the position endpoint lags: the new position stays invisible for 5 reads
+    ex.getPosition = async (s: string) => {
+      if (s === "BTCUSDT" && ex.positions[s] && (await repo.getOpenPosition(s)) === null && hidden < 5) { hidden++; return null; }
+      return orig(s);
+    };
+    await engine.tick();
+    expect(ex.stops).toHaveLength(1);
+    expect(await repo.getOpenPosition("BTCUSDT")).not.toBeNull();
   });
 });

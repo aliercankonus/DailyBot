@@ -8,6 +8,8 @@ import { INTERVAL_MS } from "../config.js";
 import { getStrategy } from "../strategy/registry.js";
 import { STRATEGY_WINDOW } from "../strategy/types.js";
 import { DEFAULT_WEIGHTS_ENGINE, WeightsEngine } from "../engine/weightsEngine.js";
+import { assessTick, HealthTracker } from "../engine/health.js";
+import { clientPrefixFor, longestClientId, type TickResult } from "../engine/engine.js";
 import { isWeightStrategy, validateEngineStrategy, WEIGHT_STRATEGIES } from "../strategy/weightRegistry.js";
 import { makeExchange, makeNotifier, makePool } from "./runtime.js";
 import { registerEngineAccount } from "../db/accountRegistry.js";
@@ -71,7 +73,7 @@ if (!rows[0]?.ok) {
 
 let running = false;
 let stopping = false;
-let consecutiveFailures = 0;
+const health = new HealthTracker(5);
 let interval: NodeJS.Timeout | undefined;
 let persist: () => Promise<void> = async () => {};
 
@@ -119,7 +121,7 @@ async function pingHealthcheck() {
   }
 }
 
-async function tick(engine: { tick(): Promise<void> }) {
+async function tick(engine: { tick(): Promise<TickResult | void> }) {
   if (running || stopping) return;
   running = true;
   const t0 = Date.now();
@@ -133,16 +135,20 @@ async function tick(engine: { tick(): Promise<void> }) {
       await notifier.send("error", `Engine exiting: lock connection check failed (${errMsg(e)})`);
       process.exit(1);
     }
-    await engine.tick();
-    ok = true;
-    consecutiveFailures = 0;
+    const verdict = assessTick(await engine.tick());
+    ok = verdict.healthy;
+    const h = health.record(verdict);
+    if (!ok) log("error", "tick unhealthy", { problems: verdict.problems, consecutive: h.consecutive });
+    if (h.alert === "unhealthy") await notifier.send("error", `Engine unhealthy for ${h.consecutive} ticks: ${verdict.problems.join("; ").slice(0, 500)}`);
+    if (h.alert === "recovered") await notifier.send("info", "Engine healthy again");
   } catch (e) {
-    consecutiveFailures++;
     const msg = errMsg(e);
-    log("error", "tick failed", { error: msg, consecutiveFailures });
-    if (consecutiveFailures === 5) await notifier.send("error", `Engine: 5 consecutive tick failures. Last: ${msg}`);
+    const h = health.record({ healthy: false, problems: [msg] });
+    log("error", "tick failed", { error: msg, consecutive: h.consecutive });
+    if (h.alert === "unhealthy") await notifier.send("error", `Engine: ${h.consecutive} consecutive tick failures. Last: ${msg}`);
   } finally {
-    // Paper fills already happened in memory, so persist even after a failed tick.
+    // Paper fills already happened in memory, so persist even after a failed tick. The heartbeat
+    // and the external ping are written only for a HEALTHY tick (see src/engine/health.ts).
     const persisted = await persistSafely(ok ? "tick" : "failed tick");
     if (ok && persisted) {
       await writeFile(HEARTBEAT_FILE, String(Date.now())).catch((e) => log("error", "heartbeat write failed", { error: errMsg(e) }));
@@ -159,6 +165,9 @@ try {
   persist = ex.persist;
   if (isWeightStrategy(cfg.STRATEGY)) {
     // Weight strategy (e.g. G-LS): daily rebalance to target weights, catastrophic stop per position.
+    // Its stop handling has not had the 2026-11-30 execution-safety rework (it cancels the old stop
+    // before placing the new one and protects only after the whole rebalance): paper only until it has.
+    if (cfg.MODE !== "paper") throw new Error(`weight strategy ${cfg.STRATEGY} is allowed in MODE=paper only until WeightsEngine gets the execution-safety rework`);
     const strategy = WEIGHT_STRATEGIES[cfg.STRATEGY]!();
     const engine = new WeightsEngine({
       exchange: ex.exchange, repo, notifier, strategy,
@@ -177,8 +186,13 @@ try {
   if (strategy.window !== undefined && strategy.window > STRATEGY_WINDOW) throw new Error(`strategy ${cfg.STRATEGY} needs ${strategy.window} candles (backtest-only research strategy)`);
   if (strategy.takeProfit) throw new Error(`strategy ${cfg.STRATEGY} uses partial take-profits, which the live engine does not support yet`);
   if (strategy.interval !== cfg.INTERVAL) log("info", `INTERVAL=${cfg.INTERVAL} ignored; strategy ${cfg.STRATEGY} uses ${strategy.interval}`);
+  // Per-engine client-id prefix, so engines that might share an account never touch each other's orders.
+  const clientPrefix = clientPrefixFor(cfg.BOT_NAME);
+  for (const s of cfg.symbols) {
+    if (longestClientId(s, clientPrefix) > 36) throw new Error(`symbol ${s} is too long for Binance client ids with prefix ${clientPrefix}`);
+  }
   const engine = new Engine({
-    exchange: ex.exchange, repo, notifier, strategy,
+    exchange: ex.exchange, repo, notifier, strategy, clientPrefix,
     cfg: {
       symbols: cfg.symbols, interval: strategy.interval, intervalMs, riskPerTrade: cfg.RISK_PER_TRADE,
       maxLeverage: cfg.MAX_LEVERAGE, maxOpenPositions: cfg.MAX_OPEN_POSITIONS, dailyLossLimit: cfg.DAILY_LOSS_LIMIT,

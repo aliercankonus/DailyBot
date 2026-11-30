@@ -35,6 +35,11 @@ export interface Fill {
   status: "FILLED" | "PARTIALLY_FILLED" | "NEW" | "CANCELED" | "REJECTED" | "EXPIRED";
   executedQty: number;
   avgPrice: number;
+  /**
+   * True when the client id already had an order and that EXISTING order is returned instead of a
+   * new one being sent (idempotent retry). Such a fill may be old: the engine re-checks the position.
+   */
+  reused?: boolean;
 }
 
 export interface StopOrder {

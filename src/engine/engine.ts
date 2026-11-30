@@ -35,9 +35,18 @@ export interface EngineDeps {
   cfg: EngineConfig;
   now?: () => number;
   newId?: () => string;
+  /**
+   * Client-id prefix of this engine's orders (default "te-"). Engines that could share a Binance
+   * account use distinct prefixes (src/cli/engine.ts: "t<BOT_NAME>-") so none adopts or cancels
+   * another engine's stops. Legacy "te-" orders are still recognised as this engine's own.
+   */
+  clientPrefix?: string;
   /** Short waits while re-checking a fresh fill (tests pass an instant one). */
   sleep?: (ms: number) => Promise<void>;
 }
+
+/** What one tick achieved. Healthy only when every symbol was reconciled and nothing is pending repair. */
+export interface TickResult { healthy: boolean; problems: string[] }
 
 export interface KillSwitch { on: boolean; reason: string; at: number; source?: "engine" | "manual" }
 interface DayStart { day: string; equity: number }
@@ -70,10 +79,21 @@ const MAX_CLOSE_ATTEMPTS = 2;
 const ALERT_REPEAT_MS = 10 * 60_000;
 
 /** Deterministic Binance client id (max 36 chars, [A-Za-z0-9._:/-]). Times are base36 to stay short. */
-export function clientId(symbol: string, candleOpenTime: number, suffix: string): string {
-  const id = `${CLIENT_PREFIX}${symbol}-${candleOpenTime.toString(36)}-${suffix}`;
+export function clientId(symbol: string, candleOpenTime: number, suffix: string, prefix = CLIENT_PREFIX): string {
+  const id = `${prefix}${symbol}-${candleOpenTime.toString(36)}-${suffix}`;
   if (id.length > 36) throw new Error(`client id too long: ${id}`);
   return id;
+}
+
+/** Per-engine prefix "t<tag>-" for a 1-2 character alphanumeric bot tag, else the legacy "te-". */
+export function clientPrefixFor(botName: string | undefined): string {
+  return botName && /^[A-Za-z0-9]{1,2}$/.test(botName) ? `t${botName}-` : CLIENT_PREFIX;
+}
+
+/** Longest client id this engine can build for `symbol` (emergency close: X/Y + base36 ms time). */
+export function longestClientId(symbol: string, prefix: string): number {
+  const far = Date.UTC(2099, 0, 1);
+  return `${prefix}${symbol}-${far.toString(36)}-X${far.toString(36)}`.length; // same layout as clientId()
 }
 
 /** Binance -2021 / paper: a stop that would trigger immediately, i.e. price is already through it. */
@@ -83,6 +103,10 @@ export class Engine {
   private readonly now: () => number;
   private readonly newId: () => string;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly prefix: string;
+  /** Orders placed by this engine: its own prefix, plus legacy "te-" ids from before per-engine prefixes. */
+  private readonly isOurs = (id: string) => id.startsWith(this.prefix) || id.startsWith(CLIENT_PREFIX);
+  private cid(symbol: string, t: number, suffix: string) { return clientId(symbol, t, suffix, this.prefix); }
   /**
    * Execution problems found in the current tick, by symbol (reconcile failed, a fill or a stop
    * not recorded, a position not protected). While any is present no new entry is opened.
@@ -95,11 +119,12 @@ export class Engine {
     this.now = d.now ?? Date.now;
     this.newId = d.newId ?? (() => crypto.randomUUID());
     this.sleep = d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.prefix = d.clientPrefix ?? CLIENT_PREFIX;
   }
 
   // ---------- public ----------
 
-  async tick(): Promise<void> {
+  async tick(): Promise<TickResult> {
     this.issues = new Map();
     if (this.halt) {
       // The kill switch could not be stored earlier: try again; once stored, it governs.
@@ -130,17 +155,28 @@ export class Engine {
         await this.event("error", "SYMBOL_ERROR", symbol, errMsg(e));
       }
     }
-    if (!balance) return;
+    if (!balance) return this.tickResult(false);
     // 2) Candle work (exits, trailing stops, entries). Entries are gated on this.issues.
     for (const symbol of this.d.cfg.symbols) {
       if (failed.has(symbol)) continue;
       try {
         await this.onCandle(symbol, balance);
       } catch (e) {
-        this.issues.set(symbol, `candle handling failed: ${errMsg(e)}`);
+        // Keep a more specific issue (e.g. DB_WRITE_FAILED) if one was recorded on the way.
+        if (!this.issues.has(symbol)) this.issues.set(symbol, `candle handling failed: ${errMsg(e)}`);
         await this.event("error", "SYMBOL_ERROR", symbol, errMsg(e));
       }
     }
+    return this.tickResult(true);
+  }
+
+  /** A tick is healthy only if the balance was read, every symbol reconciled, and nothing needs repair. */
+  private tickResult(balanceOk: boolean): TickResult {
+    const problems: string[] = [];
+    if (!balanceOk) problems.push("balance unavailable");
+    if (this.halt) problems.push(`halted: ${this.halt}`);
+    for (const [symbol, issue] of this.issues) problems.push(`${symbol}: ${issue}`);
+    return { healthy: problems.length === 0, problems };
   }
 
   /** Why new entries are unsafe right now, or null. */
@@ -242,7 +278,7 @@ export class Engine {
     // (a leftover stop far away would otherwise count). A valid stop is adopted, never duplicated.
     const tick = (await ex.getFilters(symbol)).tickSize;
     const open = await ex.getOpenStops(symbol);
-    const valid = validStops(open, pos, pos.stop, tick);
+    const valid = validStops(open, pos, pos.stop, tick, this.isOurs);
     if (valid.length) {
       const best = valid[0]!;
       if (pos.stopOrderId !== best.id || Math.abs(pos.stop - best.stopPrice) > tick / 2) {
@@ -261,7 +297,7 @@ export class Engine {
       await this.cancelOurStops(symbol, open.filter((s) => s.id !== best.id));
       return null;
     }
-    const ours = open.filter((s) => s.clientId.startsWith(CLIENT_PREFIX));
+    const ours = open.filter((s) => this.isOurs(s.clientId));
     await this.event("warn", "STOP_MISSING", symbol,
       `no valid stop covers the position (${ours.length} of ours open, none covering ${pos.quantity} at or inside ${pos.stop}); placing one`);
     const issue = await this.protectOrClose(pos, pos.stop, `R${this.now().toString(36)}`);
@@ -440,7 +476,7 @@ export class Engine {
     const pendingKey = `pendingEntry:${signal.symbol}`;
     const pending: PendingEntry = {
       side: signal.side,
-      clientOrderId: clientId(signal.symbol, candle.openTime, "E"),
+      clientOrderId: this.cid(signal.symbol, candle.openTime, "E"),
       candleOpenTime: candle.openTime,
       stopDistance: Math.abs(signal.refPrice - signal.stop),
       leverage: size.leverage,
@@ -478,10 +514,10 @@ export class Engine {
       await this.event("warn", "ENTRY_NOT_FILLED", signal.symbol, `status ${fill.status}`);
       return;
     }
-    // The client id may return an OLD fill (e.g. a retry after an emergency flatten whose row could
-    // not be stored). Only a position the exchange shows now is protected and recorded; if none is
-    // visible, keep the pending entry so reconcile adopts the fill if it appears late.
-    let visible = await ex.getPosition(signal.symbol);
+    // A REUSED client id returns the existing order, which may be an OLD fill (e.g. a retry after an
+    // emergency flatten whose row could not be stored). Only then is the position re-checked: a
+    // fresh fill is protected at once, without waiting for the position endpoint to catch up.
+    let visible = fill.reused ? await ex.getPosition(signal.symbol) : true;
     for (let i = 0; !visible && i < 3; i++) {
       await this.sleep(500); // the position endpoint can lag the order response briefly
       visible = await ex.getPosition(signal.symbol);
@@ -559,7 +595,7 @@ export class Engine {
     try {
       placed = await this.d.exchange.placeStop({
         symbol: pos.symbol, side: closingSide(pos.side), quantity: pos.quantity, stopPrice: next,
-        clientId: clientId(pos.symbol, pos.entryCandleOpenTime, `S${candles.at(-1)!.openTime.toString(36)}`),
+        clientId: this.cid(pos.symbol, pos.entryCandleOpenTime, `S${candles.at(-1)!.openTime.toString(36)}`),
       });
     } catch (e) {
       if (wouldTriggerNow(e)) {
@@ -614,7 +650,7 @@ export class Engine {
    */
   private async placeProtection(pos: PositionRow, stopPrice: number, suffix: string): Promise<StopOrder | null> {
     const ex = this.d.exchange;
-    const id = clientId(pos.symbol, pos.entryCandleOpenTime, suffix);
+    const id = this.cid(pos.symbol, pos.entryCandleOpenTime, suffix);
     const byId = async () => (await ex.getOpenStops(pos.symbol).catch(() => [] as StopOrder[]))
       .find((s) => s.clientId === id && s.side === closingSide(pos.side) && s.quantity >= pos.quantity - QTY_EPS);
     const existing = await byId();
@@ -695,7 +731,7 @@ export class Engine {
           symbol: pos.symbol, side: closingSide(pos.side), quantity: pos.quantity, reduceOnly: true,
           // Unique per attempt: a spent id from an earlier failed close must not block this one.
           // Same length for every attempt (36-char limit): X for the first, Y for the retry.
-          clientOrderId: clientId(pos.symbol, pos.entryCandleOpenTime, `${attempt > 1 ? "Y" : "X"}${this.now().toString(36)}`),
+          clientOrderId: this.cid(pos.symbol, pos.entryCandleOpenTime, `${attempt > 1 ? "Y" : "X"}${this.now().toString(36)}`),
         });
       } catch (e) {
         lastErr = e;
@@ -731,11 +767,15 @@ export class Engine {
         await this.event("error", "FILL_PRICE_MISSING", pos.symbol, `market close (${reason}) filled without a price; PnL unknown, check the exchange trade history`);
       }
       const gross = exitPrice === null ? null : (pos.side === "LONG" ? exitPrice - pos.entryPrice : pos.entryPrice - exitPrice) * doneQty;
+      // Same accounting as an exchange-side close (recordExchangeClose): commissions of all the
+      // position's fills since just before the entry order, entry and exit, are subtracted.
+      const fees = await this.positionFees(pos, doneQty);
+      const realizedPnl = gross === null ? null : fees === null ? gross : gross - fees;
       pos.status = "CLOSED";
       if (opts.persist !== false) {
         try {
           await this.d.repo.updatePosition(pos.id, {
-            status: "CLOSED", exitPrice, exitTime: this.now(), exitReason: reason, realizedPnl: gross,
+            status: "CLOSED", exitPrice, exitTime: this.now(), exitReason: reason, realizedPnl, fees,
           });
         } catch (e) {
           await this.persistFailure(pos.symbol, `closed on the exchange (${reason}) but not recorded; reconcile books it from the fills`, e);
@@ -755,8 +795,27 @@ export class Engine {
     return false;
   }
 
+  /**
+   * Commissions of the position's fills (entry and exit), or null when the account's fills cannot
+   * be read. An exit not yet visible in the fills is flagged; the visible part is still counted.
+   */
+  private async positionFees(pos: PositionRow, exitQty: number): Promise<number | null> {
+    let fills;
+    try {
+      fills = (await this.d.exchange.getFills(pos.symbol, pos.entryTime - 60_000)).filter((f) => f.time >= pos.entryTime - 60_000);
+    } catch (e) {
+      await this.event("warn", "FEES_UNKNOWN", pos.symbol, `fills unavailable, fees not booked (PnL is gross): ${errMsg(e)}`);
+      return null;
+    }
+    const exitSeen = fills.filter((f) => f.side === closingSide(pos.side)).reduce((a, f) => a + f.qty, 0);
+    if (exitSeen < exitQty - QTY_EPS) {
+      await this.event("warn", "FEES_INCOMPLETE", pos.symbol, `exit fills ${exitSeen} of ${exitQty} visible; fees booked for the visible fills only`);
+    }
+    return fills.reduce((a, f) => a + f.commission, 0);
+  }
+
   private async cancelOurStops(symbol: string, stops: StopOrder[]): Promise<void> {
-    for (const s of stops.filter((x) => x.clientId.startsWith(CLIENT_PREFIX))) {
+    for (const s of stops.filter((x) => this.isOurs(x.clientId))) {
       try {
         await this.d.exchange.cancelStop(symbol, s.id);
       } catch (e) {
@@ -811,11 +870,12 @@ const QTY_EPS = 1e-9;
  * covering the whole quantity, with a trigger at least as protective as `wanted` (one tick of
  * rounding allowed). Tightest first.
  */
-export function validStops(stops: StopOrder[], pos: Pick<PositionRow, "side" | "quantity">, wanted: number, tick: number): StopOrder[] {
+export function validStops(stops: StopOrder[], pos: Pick<PositionRow, "side" | "quantity">, wanted: number, tick: number,
+  isOurs: (clientId: string) => boolean = (id) => id.startsWith(CLIENT_PREFIX)): StopOrder[] {
   const side = closingSide(pos.side);
   const tol = tick * 1.01;
   return stops
-    .filter((s) => s.clientId.startsWith(CLIENT_PREFIX) && s.side === side && s.quantity >= pos.quantity - QTY_EPS
+    .filter((s) => isOurs(s.clientId) && s.side === side && s.quantity >= pos.quantity - QTY_EPS
       && Number.isFinite(s.stopPrice) && s.stopPrice > 0
       && (pos.side === "LONG" ? s.stopPrice >= wanted - tol : s.stopPrice <= wanted + tol))
     .sort((a, b) => (pos.side === "LONG" ? b.stopPrice - a.stopPrice : a.stopPrice - b.stopPrice));
