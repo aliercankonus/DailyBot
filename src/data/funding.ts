@@ -14,9 +14,12 @@ export async function downloadFunding(
     const url = `${baseUrl}/fapi/v1/fundingRate?symbol=${symbol}&startTime=${cursor}&endTime=${endMs}&limit=1000`;
     const res = await fetchImpl(url);
     if (!res.ok) throw new Error(`fundingRate ${symbol} ${res.status}: ${await res.text()}`);
-    const rows = (await res.json()) as { fundingTime: number | string; fundingRate: string }[];
+    const rows = (await res.json()) as { fundingTime: number | string; fundingRate: string; markPrice?: string }[];
     if (!rows.length) break;
-    for (const r of rows) out.push({ time: Number(r.fundingTime), rate: Number(r.fundingRate) });
+    for (const r of rows) {
+      const mark = Number(r.markPrice);
+      out.push({ time: Number(r.fundingTime), rate: Number(r.fundingRate), ...(mark > 0 ? { markPrice: mark } : {}) });
+    }
     const next = out.at(-1)!.time + 1;
     if (next <= cursor || rows.length < 1000) break;
     cursor = next;
@@ -30,14 +33,16 @@ export const fundingCsvPath = (dir: string, symbol: string) => `${dir}/${symbol}
 
 export async function saveFundingCsv(path: string, pts: FundingPoint[]): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `time,rate\n${pts.map((p) => `${p.time},${p.rate}`).join("\n")}\n`);
+  // markPrice: the settlement's mark price (empty when the source did not report it).
+  await writeFile(path, `time,rate,markPrice\n${pts.map((p) => `${p.time},${p.rate},${p.markPrice ?? ""}`).join("\n")}\n`);
 }
 
 export async function loadFundingCsv(path: string): Promise<FundingPoint[]> {
   const text = await readFile(path, "utf8");
   return text.trim().split("\n").slice(1).map((l) => {
-    const [time, rate] = l.split(",").map(Number);
-    return { time: time!, rate: rate! };
+    const [t, r, m] = l.split(",");
+    const mark = Number(m);
+    return { time: Number(t), rate: Number(r), ...(m !== undefined && m !== "" && mark > 0 ? { markPrice: mark } : {}) };
   });
 }
 

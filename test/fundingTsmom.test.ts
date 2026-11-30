@@ -178,3 +178,39 @@ describe("engine with a funding strategy", () => {
     expect(seen.at(-1)!.fundingRate).toBe(0.0002);
   });
 });
+
+describe("backtest funding at real settlements (2026-11-30)", () => {
+  const mkLong = (): Strategy => ({
+    name: "f", interval: "1h", warmup: 1,
+    evaluate: (symbol, cs) => cs.length === 2
+      ? { symbol, side: "LONG", refPrice: 100, stop: 50, candleOpenTime: cs.at(-1)!.openTime, reason: "t" } as Signal
+      : null,
+    updateStop: (p) => p.stop,
+  });
+  const candles = candlesFromCloses(new Array(30).fill(100), T0, H1, 0);
+  const base = { ...DEFAULT_BACKTEST, takerFee: 0, slippage: 0 };
+
+  it("charges each real settlement time (a 4h interval is not rounded onto the 8h grid)", () => {
+    const H4 = 4 * H1;
+    const fundingRates = { X: Array.from({ length: 8 }, (_, k) => ({ time: T0 + k * H4, rate: 0.001, markPrice: 100 })) };
+    const r = runBacktest(mkLong(), { X: candles }, { ...base, fundingRates });
+    const t = r.trades[0]!;
+    // Entry at T0+1h, end at T0+29h: settlements at 4h, 8h, ..., 28h = 7 of them.
+    expect(r.fundingStats!.settlements).toBe(7);
+    expect(t.funding).toBeCloseTo(7 * 0.001 * 100 * t.quantity, 9);
+  });
+
+  it("uses the settlement's mark price, not the candle open, and counts missing marks", () => {
+    const fundingRates = { X: [{ time: T0 + H8, rate: 0.001, markPrice: 120 }, { time: T0 + 2 * H8, rate: 0.001 }] };
+    const r = runBacktest(mkLong(), { X: candles }, { ...base, fundingRates });
+    const t = r.trades[0]!;
+    expect(t.funding).toBeCloseTo(0.001 * 120 * t.quantity + 0.001 * 100 * t.quantity, 9);
+    expect(r.fundingStats).toEqual({ settlements: 2, markFallbacks: 1 });
+  });
+
+  it("a settlement stamped a few ms late still counts at its minute", () => {
+    const fundingRates = { X: [{ time: T0 + H8 + 4, rate: 0.001, markPrice: 100 }] };
+    const r = runBacktest(mkLong(), { X: candles }, { ...base, fundingRates });
+    expect(r.fundingStats!.settlements).toBe(1);
+  });
+});

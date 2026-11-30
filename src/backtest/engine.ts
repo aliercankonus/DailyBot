@@ -49,8 +49,11 @@ export interface BacktestConfig {
   maxSameDirection?: number;
   reentryCooldownBars?: number;
   /**
-   * Historical funding per symbol. When present, each settlement charges the real signed rate
-   * (longs pay positive funding, shorts receive it) instead of the flat fundingPer8h cost.
+   * Historical funding per symbol. When present, each REAL settlement (its own timestamp, so 4h or
+   * 1h funding intervals are honoured; no 8h grid) charges its signed rate (longs pay positive
+   * funding, shorts receive it) on the notional at the settlement's mark price (FundingPoint.markPrice;
+   * the candle open only when the mark is missing, counted in fundingStats.markFallbacks).
+   * Without data the flat fundingPer8h cost on the 8h grid applies.
    */
   fundingRates?: Record<string, FundingPoint[]>;
 }
@@ -88,6 +91,8 @@ export interface BacktestTrade {
 }
 
 export interface BacktestResult {
+  /** Present when historical funding was used: settlements charged, and how many lacked a mark price. */
+  fundingStats?: { settlements: number; markFallbacks: number };
   trades: BacktestTrade[];
   equityCurve: { time: number; equity: number }[];
   finalEquity: number;
@@ -133,11 +138,15 @@ export function runBacktest(strategy: Strategy, data: Record<string, Candle[]>, 
     for (const c of data[s]!) times.add(c.openTime);
   }
   const timeline = [...times].sort((a, b) => a - b);
-  // Settlement times are snapped to the 8h grid (Binance fundingTime can be a few ms late).
-  const rateLookup = new Map<string, Map<number, number>>();
+  // Real settlements per symbol, sorted. Times are floored to the minute: Binance stamps them a few
+  // ms after the settlement instant, which must still count for a position closed at that open.
+  const settlements = new Map<string, { time: number; rate: number; mark: number | undefined }[]>();
   for (const [sym, pts] of Object.entries(cfg.fundingRates ?? {})) {
-    rateLookup.set(sym, new Map(pts.map((f) => [Math.round(f.time / EIGHT_HOURS) * EIGHT_HOURS, f.rate])));
+    settlements.set(sym, pts.filter((f) => Number.isFinite(f.rate))
+      .map((f) => ({ time: Math.floor(f.time / 60_000) * 60_000, rate: f.rate, mark: f.markPrice }))
+      .sort((a, b) => a.time - b.time));
   }
+  const fundingStats = { settlements: 0, markFallbacks: 0 };
 
   let cash = cfg.initialEquity; // realized equity
   let equityPeak = cfg.initialEquity;
@@ -281,7 +290,7 @@ export function runBacktest(strategy: Strategy, data: Record<string, Candle[]>, 
     const endTime = Math.max(timeline.at(-1)!, ...symbols.map((s) => data[s]!.at(-1)?.closeTime ?? -Infinity));
     equityCurve.push({ time: endTime, equity: cash });
   }
-  return { trades, equityCurve, finalEquity: cash };
+  return { trades, equityCurve, finalEquity: cash, ...(settlements.size ? { fundingStats } : {}) };
 
   /** Fill every take-profit level this candle reached; then apply the break-even rule. */
   function takeProfits(p: OpenPos, c: Candle, plan: TakeProfitPlan) {
@@ -319,14 +328,24 @@ export function runBacktest(strategy: Strategy, data: Record<string, Candle[]>, 
     }
   }
 
-  /** Funding paid (positive) or received (negative) for settlements in [from, to] after entry. */
+  /**
+   * Funding paid (positive) or received (negative) for settlements in [from, to] after entry.
+   * `price` (the candle open) is used only when a settlement has no mark price, or without data.
+   */
   function fundingCost(p: OpenPos, from: number, to: number, price: number): number {
-    const rates = rateLookup.get(p.symbol);
+    const pts = settlements.get(p.symbol);
+    if (!pts) {
+      // No data: flat rate on the 8h grid, charged to both sides (conservative).
+      return settlementTimes(from, to, p.entryTime).length * cfg.fundingPer8h * price * p.quantity;
+    }
+    const lo = Math.max(from, p.entryTime + 1);
     let cost = 0;
-    for (const t of settlementTimes(from, to, p.entryTime)) {
-      const rate = rates ? (rates.get(t) ?? 0) : cfg.fundingPer8h;
-      // Without data the flat rate is charged to both sides (conservative); with data it is signed.
-      cost += rates ? (p.side === "LONG" ? rate : -rate) * price * p.quantity : rate * price * p.quantity;
+    for (let i = firstAtOrAfter(pts, lo); i < pts.length && pts[i]!.time <= to; i++) {
+      const f = pts[i]!;
+      const px = f.mark !== undefined && f.mark > 0 ? f.mark : price;
+      if (px === price && !(f.mark! > 0)) fundingStats.markFallbacks++;
+      fundingStats.settlements++;
+      cost += (p.side === "LONG" ? f.rate : -f.rate) * px * p.quantity;
     }
     return cost;
   }
@@ -339,6 +358,16 @@ export function runBacktest(strategy: Strategy, data: Record<string, Candle[]>, 
     }
     return eq;
   }
+}
+
+/** Index of the first point with time >= t (binary search on a time-sorted array). */
+function firstAtOrAfter(pts: { time: number }[], t: number): number {
+  let lo = 0, hi = pts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (pts[mid]!.time < t) lo = mid + 1; else hi = mid;
+  }
+  return lo;
 }
 
 /** Number of 8h UTC funding settlements t (t % 8h == 0) with fromMs <= t <= toMs and t > afterMs. */
