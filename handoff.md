@@ -194,3 +194,8 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 - Pre-deploy: no positions (A/GC/TS), kill switch off, GC 11:00 no signal; deployed 11:06; post-deploy all 9 healthy, engines log status=healthy.
 - Rollback: IMAGE_TAG=f0701d283607b6c193bc30ba18437be8a59b816c (previous), same procedure.
 - Next: backtest/paper/live parity (not started), dashboard external login check (owner).
+
+## Parity release 2026-11-30 11:36 UTC
+- main = 4974c05 (CI green). IMAGE_TAG 21fc316 -> 4974c05b85096342d6e34d237fc1d6f1c589e3fb, env unchanged. No positions open before; all 9 services healthy 3 min after.
+- Live entry now matches the backtest: strategy stop kept, size at expected fill (close +/- SLIPPAGE, CLI passes cfg.SLIPPAGE), fill beyond stop closed (FILLED_THROUGH_STOP), risk above 1.25x plan reduced (RISK_ABOVE_PLAN) with the stop resized first.
+- Rollback: IMAGE_TAG=21fc3165e8019b32c9178a7779b4fc6effa6fa54.
