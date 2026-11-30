@@ -7,6 +7,8 @@ import pg from "pg";
 import { deviations, EXPECTATIONS, paperStats, POST_MORTEM_EVERY, type PaperStats } from "../report/paperStats.js";
 import { distinctReasons, tagCounts } from "../report/decisions.js";
 import { briefLines, type LatestDecision, type LiqSum } from "../report/brief.js";
+import { BinanceFutures } from "../exchange/binanceFutures.js";
+import { p3Report, pgP3Store } from "../report/p3Report.js";
 
 const pct = (x: number | null, d = 1) => (x === null ? "n/a" : `${(x * 100).toFixed(d)}%`);
 const num = (x: number | null, d = 2) => (x === null ? "n/a" : Number.isFinite(x) ? x.toFixed(d) : "inf");
@@ -85,3 +87,19 @@ if (process.env.REPORT_LIQ_DB) {
 }
 console.log("==================== market brief (report only, no trading effect) ====================");
 for (const line of briefLines(latest, liq, Date.now())) console.log(line);
+
+// P3 forward tracker (report only, public market data; the first basket is persisted in REPORT_LIQ_DB).
+console.log("==================== P3 fonlama sıralaması ileri takip (rapor, işlem yok) ====================");
+{
+  const sp = process.env.REPORT_LIQ_DB ? new pg.Pool({ connectionString: process.env.REPORT_LIQ_DB, max: 1 }) : undefined;
+  sp?.on("error", () => {});
+  try {
+    const md = new BinanceFutures({ apiKey: "", apiSecret: "", baseUrl: "https://fapi.binance.com", stopOrderApi: "legacy" });
+    for (const line of await p3Report(md, sp ? pgP3Store(sp) : undefined, Date.now())) console.log(line);
+  } catch (e) {
+    console.log(`P3 takip başarısız: ${e instanceof Error ? e.message : String(e)}`);
+    process.exitCode = 1;
+  } finally {
+    await sp?.end();
+  }
+}
