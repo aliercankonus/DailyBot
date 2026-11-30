@@ -732,11 +732,11 @@ export class Engine {
       await this.event("error", "FILL_PRICE_MISSING", signal.symbol,
         `entry fill reported without a price; using the ${fromExchange ? "exchange position entry" : "signal price"} ${entryPrice}`);
     }
-    await this.openPosition(signal.symbol, pending, entryPrice, fill.executedQty);
+    const held = await this.openPosition(signal.symbol, pending, entryPrice, fill.executedQty);
     await repo.setState(pendingKey, null);
     // F04: protect the exposure the exchange actually shows, not only what the order reported.
     const after = await ex.getPosition(signal.symbol).catch(() => null);
-    if (after && (after.side !== signal.side || Math.abs(after.quantity - fill.executedQty) > QTY_EPS)) {
+    if (after && (after.side !== signal.side || Math.abs(after.quantity - held) > QTY_EPS)) {
       await this.event("warn", "ENTRY_EXPOSURE_MISMATCH", signal.symbol, `order filled ${fill.executedQty}, exchange shows ${after.side} ${after.quantity}; reconciling now`);
       const issue = await this.reconcile(signal.symbol);
       if (issue) this.issues.set(signal.symbol, issue);
@@ -762,7 +762,8 @@ export class Engine {
    * delays the close. A protected fill whose row cannot be stored stays protected: the pending
    * entry is kept and reconcile adopts the position and its stop. Notifications come last.
    */
-  private async openPosition(symbol: string, p: PendingEntry, entryPrice: number, quantity: number): Promise<void> {
+  /** Returns the quantity finally held (after any risk reduction), 0 when flattened. */
+  private async openPosition(symbol: string, p: PendingEntry, entryPrice: number, quantity: number): Promise<number> {
     const row = this.buildRow(symbol, p, entryPrice, quantity);
     // The fill is already beyond the strategy's stop (the backtest skips such an entry): flatten now.
     if (p.side === "LONG" ? entryPrice <= row.stop : entryPrice >= row.stop) {
@@ -775,7 +776,7 @@ export class Engine {
         await this.persistFailure(symbol, `${p.side} ${quantity} filled through its stop ${r.flat ? "and closed" : "and NOT closed"}; row not stored`, e);
         if (!r.flat) throw e;
       }
-      return;
+      return r.flat ? 0 : quantity;
     }
     const placed = await this.placeProtection(row, row.stop, "S0");
     if (!placed) {
@@ -787,7 +788,7 @@ export class Engine {
         await this.persistFailure(symbol, r.flat ? `${p.side} ${quantity} was closed at market but its row could not be stored` : `unprotected ${p.side} ${quantity} could not be recorded`, e);
         if (!r.flat) throw e; // pending stays: reconcile adopts and retries protection
       }
-      return;
+      return r.flat ? 0 : quantity;
     }
     row.stop = placed.stopPrice;
     row.stopOrderId = placed.id;
@@ -797,7 +798,7 @@ export class Engine {
     await this.capRisk(row, p);
     if (row.status === "CLOSED") {
       try { await this.d.repo.insertPosition(row); } catch (e) { await this.persistFailure(symbol, `${p.side} closed for exceeding its planned risk; row not stored`, e); }
-      return;
+      return 0;
     }
     this.known.set(symbol, { ...row });
     try {
@@ -809,6 +810,7 @@ export class Engine {
     const msg = `${symbol} ${p.side} ${quantity} @ ${entryPrice} | stop ${row.stop.toFixed(4)} | ${p.leverage}x | risk ${row.riskAmount.toFixed(2)} USDT`;
     await this.event("info", "POSITION_OPENED", symbol, msg, { reason: p.reason });
     await this.notify("info", `Opened ${msg}`);
+    return row.quantity;
   }
 
   /** See openPosition. Mutates `row` (quantity, riskAmount, or CLOSED with exit fields). */
@@ -835,6 +837,18 @@ export class Engine {
       row.quantity = Number((row.quantity - fill.executedQty).toFixed(12));
       row.riskAmount = row.quantity * dist;
       if (fill.executedQty < excess - QTY_EPS) throw new Error(`reduced ${fill.executedQty} of ${excess}`);
+      // The S0 stop was sized for the full fill. A reduce-only stop larger than the position may be
+      // cancelled by the exchange, so place one for the reduced size FIRST, then cancel the old one.
+      const old = row.stopOrderId;
+      const resized = await this.placeProtection(row, row.stop, "S1");
+      if (resized) {
+        row.stopOrderId = resized.id;
+        row.stop = resized.stopPrice;
+        if (old && old !== resized.id) await ex.cancelStop(row.symbol, old).catch((e) => this.event("warn", "CANCEL_OLD_STOP_FAILED", row.symbol, errMsg(e)));
+      } else {
+        // Keep the old stop (it may still stand); reconcile verifies protection on the next tick.
+        this.issues.set(row.symbol, "stop not resized after the risk reduction");
+      }
     } catch (e) {
       // Still protected by its stop; only the size is above plan. Reconcile adopts the real quantity.
       this.issues.set(row.symbol, `risk above plan, reduction failed: ${errMsg(e)}`);

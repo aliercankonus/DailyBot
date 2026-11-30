@@ -5,6 +5,7 @@
 // is documented with `it.fails`.
 import { describe, expect, it } from "vitest";
 import type { Candle } from "../src/core/types.js";
+import type { StopOrder } from "../src/exchange/types.js";
 import { DEFAULT_BACKTEST, runBacktest, type BacktestTrade } from "../src/backtest/engine.js";
 import { MemoryRepo, type PositionRow } from "../src/db/repo.js";
 import { Engine } from "../src/engine/engine.js";
@@ -23,7 +24,7 @@ function fixture(bot: string, iv: number): Candle[] {
   return candlesFromCloses(closes, Date.UTC(2024, 0, 1), iv);
 }
 
-interface Run { signalIdx: number; gapCandleOpenTime: number; bt: BacktestTrade | undefined; live: PositionRow | undefined }
+interface Run { signalIdx: number; gapCandleOpenTime: number; bt: BacktestTrade | undefined; live: PositionRow | undefined; stops: StopOrder[] }
 
 async function run(bot: string, name: string, gap: number): Promise<Run> {
   const strat = getStrategy(name).create();
@@ -52,7 +53,7 @@ async function run(bot: string, name: string, gap: number): Promise<Run> {
     cfg: { symbols: ["BTCUSDT"], interval: strat.interval, intervalMs: iv, riskPerTrade: 0.01, maxLeverage: 3, maxOpenPositions: 3,
       dailyLossLimit: 0.03, maxDrawdown: 0.15, maxCandleDelayMs: 15 * 60_000, roundTripCostPct: 2 * (FEE + SLIP), slippage: SLIP },
   }).tick();
-  return { signalIdx: sig, gapCandleOpenTime: candles[sig + 1]!.openTime, bt, live: repo.positions[0] };
+  return { signalIdx: sig, gapCandleOpenTime: candles[sig + 1]!.openTime, bt, live: repo.positions[0], stops: ex.stops };
 }
 
 describe.each(BOTS)("parity %s (%s)", (bot, name) => {
@@ -101,5 +102,10 @@ describe("risk stays within the plan when the fill lands farther from the stop",
     const planned = r.bt!.quantity * Math.abs(r.bt!.entryPrice - r.bt!.initialStop); // backtest sized at this fill
     expect(risk).toBeLessThanOrEqual(planned * 1.25 + 1e-9);
     expect(risk).toBeGreaterThan(planned * 0.5);
+    // Exactly one stop remains and it is sized for the reduced position (an oversized reduce-only
+    // stop may be cancelled by the exchange).
+    expect(r.stops).toHaveLength(1);
+    expect(r.stops[0]!.quantity).toBeCloseTo(r.live!.quantity, 9);
+    expect(r.live!.stopOrderId).toBe(r.stops[0]!.id);
   });
 });
