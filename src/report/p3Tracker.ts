@@ -282,7 +282,10 @@ export function p3Lines(version: P3Version, r: P3Result, s: P3Summary, forwardSt
   else L.push(`  ileri takip ${iso(forwardStart)} UTC'de başlar; şimdiye kadarki sonuçlar geçmiş simülasyondur`);
   for (const sw of s.simulationWeeks) if (sw !== w && sw !== s.lastComplete) L.push(`  [geçmiş simülasyon] ${iso(sw.start).slice(0, 10)}: ${pct(sw.ret)}`);
   const stops = r.weeks.flatMap((x) => x.stops);
-  L.push(`Risk: düşüş ${s.drawdown ? `şu an ${pct(-s.drawdown.current)}, en derin ${pct(-s.drawdown.max)}` : "n/a (ileri takip başlamadı)"} | stop olayı ${version.stop === null ? "yok (stopsuz sürüm)" : stops.length}`);
+  const simStops = r.weeks.filter((x) => x.simulation).reduce((a, x) => a + x.stops.length, 0);
+  const stopText = version.stop === null ? "yok (stopsuz sürüm)"
+    : `${s.sinceStart !== undefined ? `ileri takipte ${stops.length - simStops}` : "ileri takip başlamadı"}${simStops ? `, geçmiş simülasyonda ${simStops}` : ""}`;
+  L.push(`Risk: düşüş ${s.drawdown ? `şu an ${pct(-s.drawdown.current)}, en derin ${pct(-s.drawdown.max)}` : "n/a (ileri takip başlamadı)"} | stop olayı: ${stopText}`);
   for (const e of stops) {
     L.push(`  STOP ${iso(e.time)} ${e.symbol} ${e.side}: stop ${pct(e.stopped)} vs pazartesiye kadar tutulsa ${pct(e.held)}${e.heldComplete ? "" : " (hafta sürüyor)"} | stop sonrası ${e.afterLongs} long / ${e.afterShorts} short${r.weeks.find((x) => x.start === e.weekStart)?.simulation ? " [simülasyon]" : ""}`);
   }

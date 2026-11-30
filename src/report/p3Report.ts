@@ -14,8 +14,10 @@ export interface P3Store {
 
 export type P3MarketData = Pick<Exchange, "getClosedCandles" | "getFundingHistory">;
 
-export async function p3Report(md: P3MarketData, store: P3Store | undefined, now: number): Promise<string[]> {
+/** Returns the report lines; `emit` (if given) receives each line as soon as it is known, so a later failure keeps them. */
+export async function p3Report(md: P3MarketData, store: P3Store | undefined, now: number, emit?: (line: string) => void): Promise<string[]> {
   const L: string[] = [];
+  const out = (...xs: string[]) => { for (const x of xs) { emit?.(x); L.push(x); } };
   const dataFrom = P3_SIM_FROM - 8 * DAY;
   const limit = Math.min(1499, Math.ceil((now - dataFrom) / H4) + 2);
   const candles: Record<string, Awaited<ReturnType<P3MarketData["getClosedCandles"]>>> = {};
@@ -36,18 +38,19 @@ export async function p3Report(md: P3MarketData, store: P3Store | undefined, now
           firstBasket: first.basket.map(({ symbol, side, weight, entry }) => ({ symbol, side, weight, entry })),
         });
         stored = await store.get();
-        if (stored) L.push(`İleri takip başlangıcı ve ilk sepet kaydedildi (${new Date(stored.storedAt).toISOString()}).`);
+        if (stored) out(`İleri takip başlangıcı ve ilk sepet kaydedildi (${new Date(stored.storedAt).toISOString()}).`);
       }
       if (stored) {
-        if (stored.startTime !== P3_FORWARD_START || stored.rules !== P3_RULES) L.push(`UYARI: kayıtlı başlangıç/kurallar koddakiyle farklı (kayıt ${new Date(stored.startTime).toISOString()}, ${stored.rules})`);
-        else if (!first || !sameBasket(stored.firstBasket, first.basket)) L.push("UYARI: kayıtlı ilk sepet yeniden hesaplananla aynı değil (veri revizyonu?); kayıt esas alınır, fark incelenmeli");
-        else L.push(`İlk sepet kaydı doğrulandı (kayıt ${new Date(stored.storedAt).toISOString().slice(0, 16)} UTC).`);
-      } else if (now >= P3_FORWARD_START) L.push("UYARI: ileri takip başladı ama ilk sepet kaydedilemedi (veri eksik veya veritabanı yok)");
+        if (stored.startTime !== P3_FORWARD_START || stored.rules !== P3_RULES) out(`UYARI: kayıtlı başlangıç/kurallar koddakiyle farklı (kayıt ${new Date(stored.startTime).toISOString()}, ${stored.rules})`);
+        else if (!first || !sameBasket(stored.firstBasket, first.basket)) out("UYARI: kayıtlı ilk sepet yeniden hesaplananla aynı değil (veri revizyonu?); kayıt esas alınır, fark incelenmeli");
+        else out(`İlk sepet kaydı doğrulandı (kayıt ${new Date(stored.storedAt).toISOString().slice(0, 16)} UTC).`);
+      } else if (now >= P3_FORWARD_START) out("UYARI: ileri takip başladı ama ilk sepet kaydedilemedi (veri eksik veya veritabanı yok)");
     }
-    L.push(...p3Lines(v, r, summarizeP3(r, P3_FORWARD_START), P3_FORWARD_START));
+    out(...p3Lines(v, r, summarizeP3(r, P3_FORWARD_START), P3_FORWARD_START));
     quality = qualityLines(r.quality, r.end);
   }
-  return [...L, ...quality];
+  out(...quality);
+  return L;
 }
 
 /** bot_state-backed store (key 'p3Forward'); insert uses ON CONFLICT DO NOTHING so the first record wins. */

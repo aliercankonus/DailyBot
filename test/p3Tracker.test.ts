@@ -182,3 +182,13 @@ describe("p3Report persistence", async () => {
     expect((await p3Report(md(t2), st, t2)).join("\n")).toContain("UYARI: kayıtlı ilk sepet");
   });
 });
+
+describe("stop counts", () => {
+  it("separates simulation stops from forward stops", () => {
+    const spike = FROM + 2 * 86_400_000;
+    const s9 = candles(100, 1, (c) => { if (c.openTime === spike) c.high = 140; });
+    const r = simulateP3(input(1, { S9: s9 }, 0.3));
+    const line = p3Lines(P3_VERSIONS[1]!, r, summarizeP3(r, FROM + WEEK), FROM + WEEK).find((l) => l.startsWith("Risk"))!;
+    expect(line).toContain("ileri takip başlamadı, geçmiş simülasyonda 1");
+  });
+});

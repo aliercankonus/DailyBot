@@ -95,10 +95,10 @@ console.log("==================== P3 fonlama sıralaması ileri takip (rapor, i�
   sp?.on("error", () => {});
   try {
     const md = new BinanceFutures({ apiKey: "", apiSecret: "", baseUrl: "https://fapi.binance.com", stopOrderApi: "legacy" });
-    for (const line of await p3Report(md, sp ? pgP3Store(sp) : undefined, Date.now())) console.log(line);
+    await p3Report(md, sp ? pgP3Store(sp) : undefined, Date.now(), (line) => console.log(line));
   } catch (e) {
+    // Report-only section: print the failure, keep the run's exit status for the trading sections.
     console.log(`P3 takip başarısız: ${e instanceof Error ? e.message : String(e)}`);
-    process.exitCode = 1;
   } finally {
     await sp?.end();
   }
