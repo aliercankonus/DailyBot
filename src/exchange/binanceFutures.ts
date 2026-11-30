@@ -97,7 +97,8 @@ export class BinanceFutures implements Exchange {
 
   /**
    * Signed calls resync the clock when the last sync is over 1h old and retry once on -1021.
-   * GET retries up to 2 times on 5xx/429 (honouring Retry-After). POST/DELETE are never
+   * GET retries up to 2 times on 5xx/429 (honouring Retry-After) and on network-level failures
+   * ("fetch failed": no HTTP response at all; timeouts are not retried). POST/DELETE are never
    * auto-retried except on -1021 (request rejected before processing); callers own idempotency.
    */
   private async request<T>(method: Method, path: string, params: Params = {}, signed = false): Promise<T> {
@@ -107,7 +108,12 @@ export class BinanceFutures implements Exchange {
       try {
         return await this.send<T>(method, path, params, signed);
       } catch (e) {
-        if (!(e instanceof BinanceApiError)) throw e;
+        if (!(e instanceof BinanceApiError)) {
+          // No HTTP response (DNS/TCP/TLS reset). Safe to repeat for reads only.
+          if (method !== "GET" || attempt >= GET_MAX_RETRIES) throw e;
+          await this.sleep(500 * 2 ** attempt);
+          continue;
+        }
         if (signed && e.code === -1021 && !resynced) {
           resynced = true;
           await this.syncTime();

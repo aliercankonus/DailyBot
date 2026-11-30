@@ -166,6 +166,29 @@ describe("transport", () => {
     expect(sleeps).toEqual([]);
   });
 
+  it("retries GET on a network-level failure, never POST", async () => {
+    let n = 0;
+    const flaky = (async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path === "/fapi/v1/time") return new Response(JSON.stringify({ serverTime: SERVER_TIME }));
+      n++;
+      if (n === 1) throw new TypeError("fetch failed");
+      return new Response(JSON.stringify(init.method === "POST" ? {} : { markPrice: "5" }));
+    }) as unknown as typeof fetch;
+    expect(await client(flaky).getMarkPrice("BTCUSDT")).toBe(5);
+    expect(n).toBe(2);
+    expect(sleeps).toEqual([500]);
+    n = 0;
+    await expect(client(flaky).prepareSymbol("BTCUSDT", 3)).rejects.toThrow(/fetch failed/);
+    expect(n).toBe(1);
+    const dead = (async (url: string) => {
+      if (new URL(url).pathname === "/fapi/v1/time") return new Response(JSON.stringify({ serverTime: SERVER_TIME }));
+      throw new TypeError("fetch failed");
+    }) as unknown as typeof fetch;
+    await expect(client(dead).getMarkPrice("BTCUSDT")).rejects.toThrow(/fetch failed/);
+    expect(sleeps).toEqual([500, 1000]);
+  });
+
   it("never auto-retries POST on 5xx/429", async () => {
     const { impl, calls } = router({ "POST /fapi/v1/marginType": { status: 503, body: { msg: "busy" } } });
     await expect(client(impl).prepareSymbol("BTCUSDT", 3)).rejects.toThrow(/503/);
