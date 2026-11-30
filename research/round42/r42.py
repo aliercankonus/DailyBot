@@ -1,78 +1,43 @@
-"""Round 42: P3 funding ranking with a per-position stop. See PROGRESS.md round 42."""
-import sys, csv, math, json, bisect
-from collections import defaultdict
-sys.path.insert(0, "/tmp/claude-0/-home-user-DailyBot/7db34d0b-85c0-55ad-8a92-ef983a4d5f7c/scratchpad")
-from r39lib import *
+"""Round 42: P3 funding ranking with and without a 30% per-position stop (rules: PROGRESS.md round 42).
 
-# 4h bar open/high/low by bar open time (repo-format CSVs in bt/ for all 10 coins)
-BAR = {}
-for s in SYMS:
-    d = {}
-    for r in csv.DictReader(open(f"{SC}/bt/{s}-4h.csv")):
-        d[int(r["openTime"])] = (float(r["open"]), float(r["high"]), float(r["low"]))
-    BAR[s] = d
+Reproduce in a fresh environment:
+  python3 -I research/lib/fetch_data.py --out DATA --end 2026-11-01
+  npx tsx research/lib/engines.mts --data DATA --cost 1 --out E1.json
+  npx tsx research/lib/engines.mts --data DATA --cost 2 --out E2.json
+  python3 -I research/round42/r42.py --data DATA --engines1x E1.json --engines2x E2.json --end 2026-11-01 --out results.json
 
-def p3(stop, fee):
-    """stop = None (no stop) or fraction (0.30). Returns bar returns, stats."""
-    eq = 1.0; qty = {s: 0.0 for s in SYMS}; entry = {}; out = {}
-    stops = 0; worst_pos = 0.0; week_pnl = defaultdict(float); week_base = {}
-    for i in range(1, len(grid)):
-        T0, T1 = grid[i - 1], grid[i]
-        e0 = eq; pnl = 0.0
-        if (T0 - START) % W == 0:
-            # close last week's positions' bookkeeping (worst single-position weekly loss as a fraction of equity)
-            for s, v in week_pnl.items():
-                worst_pos = min(worst_pos, v / week_base.get(s, 1))
-            week_pnl = defaultdict(float)
-            sc = {}
-            for s in SYMS:
-                if first[s] > T0 - 60 * D or T0 not in P[s]: continue
-                v = daily_equiv(s, T0, 7)
-                if v is not None: sc[s] = v
-            w = {}
-            if len(sc) >= 6:
-                o = sorted(sc, key=sc.get)
-                for s in o[:3]: w[s] = 1 / 6
-                for s in o[-3:]: w[s] = -1 / 6
-            newq = {s: (w[s] * eq / P[s][T0] if s in w else 0.0) for s in SYMS}
-            for s in SYMS:
-                if newq[s] != qty[s]:
-                    c = abs(newq[s] - qty[s]) * P[s][T0] * fee; pnl -= c; week_pnl[s] -= c
-            qty = newq; entry = {s: P[s][T0] for s in SYMS if qty[s] != 0}
-            week_base = {s: eq for s in SYMS}
-        for s in SYMS:
-            q = qty[s]
-            if q == 0: continue
-            exit_px = None
-            if stop is not None and T0 in BAR[s]:
-                o, h, l = BAR[s][T0]; e = entry[s]
-                if q < 0 and h >= e * (1 + stop): exit_px = max(o, e * (1 + stop))
-                if q > 0 and l <= e * (1 - stop): exit_px = min(o, e * (1 - stop))
-            end_px = exit_px if exit_px is not None else P[s][T1]
-            g = q * (end_px - P[s][T0])
-            lo = bisect.bisect_right(FT[s], T0); hi = bisect.bisect_right(FT[s], T1)
-            for j in range(lo, hi):
-                t, rate, api = F[s][j]; g -= q * rate * settle_mark(s, t, api)
-            if exit_px is not None:
-                g -= abs(q) * exit_px * fee; qty[s] = 0.0; stops += 1
-            pnl += g; week_pnl[s] += g
-        eq = e0 + pnl; out[T1] = pnl / e0
-    return out, {"stops": stops, "worst_position_week": worst_pos}
+At 2x cost every component pays double: A/GC/TS come from the 2x engine export, P3 pays 0.2%/side.
+"""
+import argparse, datetime as dt, json, os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+from common import Data, engine_returns, halves, metrics, p3
 
-HALVES = [("2020-24", START + H4, SPLIT), ("2025-26", SPLIT, END + 1)]
-base = {t: (R["A"][t] + R["GC"][t] + R["TS"][t]) / 3 for t in grid[1:]}
-rows = []
-for fl, fee in (("1x", 0.001), ("2x", 0.002)):
+a = argparse.ArgumentParser()
+for k in ("data", "engines1x", "engines2x", "end", "out"): a.add_argument(f"--{k}", required=True)
+args = a.parse_args()
+end = dt.date.fromisoformat(args.end)
+d = Data(args.data, int(dt.datetime(end.year, end.month, end.day, tzinfo=dt.timezone.utc).timestamp() * 1000))
+
+rows, events_out = [], {}
+for fl, fee, epath in (("1x", 0.001, args.engines1x), ("2x", 0.002, args.engines2x)):
+    R = engine_returns(d, epath)
+    base = {t: (R["A"][t] + R["GC"][t] + R["TS"][t]) / 3 for t in d.grid[1:]}
     for stop in (None, 0.30, 0.20, 0.40):
-        cr, st = p3(stop, fee)
-        port = {t: 0.3 * (R["A"][t] + R["GC"][t] + R["TS"][t]) + 0.1 * cr[t] for t in grid[1:]}
-        for h, lo, hi in HALVES:
-            c = metrics(cr, lo, hi); p = metrics(port, lo, hi); b = metrics(base, lo, hi)
-            nst = None
-            rows.append(dict(stop=stop, fee=fl, half=h, cand_ret=c[0], cand_dd=c[1], cand_wk=c[2],
-                             port_ret=p[0], port_dd=p[1], port_rdd=p[3], base_ret=b[0], base_rdd=b[3],
-                             stops_total=st["stops"], worst_pos_week=st["worst_position_week"]))
-json.dump(rows, open(f"{SC}/r42.json", "w"))
+        d.marks = {"api": 0, "kline1h": 0, "candle": 0}
+        cr, attrib, events = p3(d, stop, fee)
+        port = {t: 0.3 * (R["A"][t] + R["GC"][t] + R["TS"][t]) + 0.1 * cr[t] for t in d.grid[1:]}
+        for h, lo, hi in halves(d):
+            ev = [e for e in events if lo <= e["time"] < hi]
+            rows.append({"stop": stop, "cost": fl, "half": h, "p3": metrics(d, cr, lo, hi), "base": metrics(d, base, lo, hi),
+                         "portfolio_10pct": metrics(d, port, lo, hi), "stops": len(ev),
+                         "stops_reverted": sum(e["reverted"] for e in ev),
+                         "stop_avg_stopped": sum(e["stopped"] for e in ev) / len(ev) if ev else None,
+                         "stop_avg_held": sum(e["held_to_monday"] for e in ev) / len(ev) if ev else None})
+        rows[-1]["attribution_full_sample"] = attrib; rows[-1]["marks"] = dict(d.marks)
+        if stop == 0.30: events_out[fl] = events
+json.dump({"rows": rows, "stop30_events": events_out}, open(args.out, "w"))
 for r in rows:
-    tag = "none" if r["stop"] is None else f"{int(r['stop']*100)}%"
-    print(f"stop {tag:>4} {r['fee']} {r['half']}: P3 {r['cand_ret']:+.1%} dd {r['cand_dd']:.1%} wk {r['cand_wk']:+.1%} | port(10%) {r['port_ret']:+.1%} dd {r['port_dd']:.1%} r/dd {r['port_rdd']:.2f} (base {r['base_ret']:+.1%} r/dd {r['base_rdd']:.2f}) | stops {r['stops_total']} worst pos-week {r['worst_pos_week']:+.1%}")
+    tag = "none" if r["stop"] is None else f"{int(r['stop'] * 100)}%"
+    p, b, q = r["p3"], r["base"], r["portfolio_10pct"]
+    extra = f" | stops {r['stops']}, reverted {r['stops_reverted']}, avg stopped {r['stop_avg_stopped']:+.1%} vs held {r['stop_avg_held']:+.1%}" if r["stops"] else ""
+    print(f"{tag:>4} {r['cost']} {r['half']}: P3 {p['ret']:+.1%} dd {p['dd']:.1%} wk {p['worst_week']:+.1%} | base {b['ret']:+.1%} r/dd {b['ret_dd']:.2f} | port {q['ret']:+.1%} dd {q['dd']:.1%} r/dd {q['ret_dd']:.2f}{extra}")

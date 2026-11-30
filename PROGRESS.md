@@ -710,3 +710,22 @@ Result (research/round42/r42.py, results.json). Standalone P3 (2020-24 | 2025-26
 - 30% stop: +275.4%, 40.3%, -15.9% | +17.5%, 14.1%, -4.7%; 86 stops; worst position-week -5.3%; portfolio ret/DD 16.05 | 3.77. At 2x: 2025-26 P3 +7.5%, portfolio ret/DD 3.62 (= Base).
 - Sensitivity only: 20% stop +229.7% | +7.2% (2x: -2.5% in 2025-26), 207 stops; 40% stop +357.1% | +23.2%, 35 stops.
 Decision (pre-registered rule): the stop version is NOT primary. Its maxDD and worst week are worse in both halves and its 2025-26 return is 61% of the no-stop return (< 80%). The stop does cut the single-position tail (-18.7% -> -5.3% of P3 capital), but stopped shorts are usually the hedge that would have reverted, so the remaining book is less balanced in the weeks that matter. Both versions are frozen for forward tracking; no-stop is primary, 30%-stop tracked alongside.
+
+### 2026-11-30 — Round 42 rerun: reproducible code, full-portfolio 2x, stop counterfactual (owner review)
+Corrections to rounds 39-42 as recorded above:
+- The "2x" rows applied double cost to the candidate only; A/GC/TS kept 1x returns. They were a candidate cost stress, not a 2x portfolio. Now every engine is re-run at 2x fee and slippage (`research/lib/engines.mts --cost 2`) and the candidate pays 0.2%/side.
+- The shared code ran from a scratch directory. It now lives in `research/lib` with data paths as parameters (README there has the fresh-environment commands); this rerun used a freshly downloaded data dir.
+- Funding archive ends 2026-10-31 (complete months only). Earlier runs had November prices without November funding; canonical end is now 2026-11-01. Base 2025-26 therefore reads +38.4% (was +45.0%).
+Result (canonical, 2020-24 | 2025-26). Base A/GC/TS 1/3: 1x +161.6% ret/DD 12.18 | +38.4% 3.09; 2x +106.1% 7.44 | +22.2% 1.78.
+- P3 no stop, standalone 1x: +224.6% DD 34.2% worst week -13.3% | +27.6% 13.9% -3.9%. Portfolio 10%: ret/DD 15.21 | 3.43. Full 2x: P3 +162.6% | +17.1%, portfolio ret/DD 9.84 | 1.98 (Base 7.44 | 1.78).
+- P3 30% stop, 1x: +275.4% 40.3% -15.9% | +16.6% 14.1% -4.7%. Portfolio 16.05 | 3.24. Full 2x: portfolio 10.37 | 1.83.
+- Sensitivity: 20% stop portfolio 16.83 | 3.07 (P3 2x 2025-26 -3.0%); 40% stop 17.21 | 3.37.
+- Return source, whole sample, P3 no stop 1x (sum of weekly contributions / week-start capital): price +152%, funding +44%, cost -30%. Most of P3's return is the price move of the ranked legs, not funding collected.
+- Settlement marks: 43,098 from 1h mark klines, 135 from the 4h price, 0 from an API markPrice (archive has none).
+Stop events (30%, each with the same position held to Monday instead):
+- 2020-24: 77 stops, 47 would have done better held; average stopped -30.1% of notional vs held -31.0%.
+- 2025-26: 9 stops, 7 would have done better held; stopped -30.1% vs held -24.3%.
+- Whole sample 86 stops (61 shorts, 25 longs); median held-minus-stopped +4.1 points; worst held outcomes -113% (BNB short), -109% (XRP short), -95% (DOGE short).
+- Book after a stop (longs, shorts): (3,2) 43 times, (3,1) 13, (2,3) 17; a stop usually leaves the book net long.
+Reading: the claim "the stopped short usually reverted" holds by count (54 of 86) and explains the 2025-26 shortfall (9 stops x ~6 points better held x 1/6 weight is about 9 points of the 11-point gap, the rest is the empty slot's lost funding). In 2020-24 the average held loss was slightly worse than the stop, and the held tail reached -113% of notional: the stop removes that tail.
+Decision unchanged: the pre-registered rule still keeps no-stop primary (30% stop has worse DD and worst week in 2020-24 and 60% of the no-stop 2025-26 return). Both are tracked forward.
