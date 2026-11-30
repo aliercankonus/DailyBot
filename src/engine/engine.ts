@@ -176,8 +176,9 @@ export class Engine {
       const fresh = !!pending && this.now() - pending.startedAt <= 10 * 60_000;
       if (pending && !fresh) await repo.setState(pendingKey, null);
       await this.cancelOurStops(symbol, await ex.getOpenStops(symbol));
-      // An entry was sent but neither a fill nor a rejection is known yet.
-      return fresh ? `entry ${pending!.clientOrderId} outcome unknown` : null;
+      // A fresh pending entry with no position means no exposure: the entry is retried with the same
+      // client id (idempotent), and a late fill is adopted from the pending record. Not an issue.
+      return null;
     }
 
     if (db && !live) {
@@ -251,6 +252,9 @@ export class Engine {
         pos.stop = best.stopPrice;
         pos.stopOrderId = best.id;
       }
+      // Other stops of ours are superseded (looser, too small or stale): remove them, but only now
+      // that the best one is recorded. A failed cancel is retried on the next tick.
+      await this.cancelOurStops(symbol, open.filter((s) => s.id !== best.id));
       return null;
     }
     const ours = open.filter((s) => s.clientId.startsWith(CLIENT_PREFIX));
@@ -365,6 +369,10 @@ export class Engine {
       maxDrawdown: cfg.maxDrawdown,
     });
 
+    // EXECUTION_UNSAFE is temporary (state not yet consistent), not a decision about this candle:
+    // keep the candle open so the entry is retried once state is consistent. DATA_STALE then bounds
+    // how long a retry can happen after the close.
+    const retryLater = !!signal && !gate.ok && gate.gate === "EXECUTION_UNSAFE";
     if (signal) {
       // One signal row per candle, even when the entry is retried on later ticks.
       const sigKey = `signalLogged:${symbol}`;
@@ -373,7 +381,7 @@ export class Engine {
           symbol, candleOpenTime: last.openTime, side: signal.side, accepted: gate.ok,
           gate: gate.ok ? null : gate.gate, detail: gate.ok ? signal.reason : gate.detail, createdAt: this.now(),
         });
-        await repo.setState(sigKey, last.openTime);
+        if (!retryLater) await repo.setState(sigKey, last.openTime);
       }
     }
     if (!signal && strategy.explain) {
@@ -393,6 +401,10 @@ export class Engine {
       // Throws on transient failure: lastProcessed is NOT advanced, so the next tick retries
       // (the deterministic client order id prevents a double entry).
       await this.enter(signal, last);
+    }
+    if (retryLater) {
+      await this.event("warn", "ENTRY_DEFERRED", symbol, `signal held: ${!gate.ok ? gate.detail : ""}`);
+      return;
     }
     await repo.setState(lastKey, last.openTime);
   }
@@ -454,6 +466,14 @@ export class Engine {
     if (!(fill.executedQty > 0)) {
       await repo.setState(pendingKey, null);
       await this.event("warn", "ENTRY_NOT_FILLED", signal.symbol, `status ${fill.status}`);
+      return;
+    }
+    // The client id may return an OLD fill (e.g. a retry after an emergency flatten whose row could
+    // not be stored). Only a position the exchange shows now is protected and recorded; if none is
+    // visible, keep the pending entry so reconcile adopts the fill if it appears late.
+    if (!(await ex.getPosition(signal.symbol))) {
+      await this.event("warn", "ENTRY_FILL_NOT_VISIBLE", signal.symbol, `order ${fill.clientOrderId} reports ${fill.executedQty} filled but the exchange shows no position; not recording it`);
+      this.issues.set(signal.symbol, `fill ${fill.clientOrderId} not visible on the exchange`);
       return;
     }
     let entryPrice = fill.avgPrice;
@@ -651,13 +671,16 @@ export class Engine {
     const ex = this.d.exchange;
     const attempts = opts.emergency ? MAX_CLOSE_ATTEMPTS : 1;
     let lastErr: unknown = null;
+    // Fills across attempts (an emergency retry after a partial fill), for the exit price and PnL.
+    let doneQty = 0, doneValue = 0, unpriced = false;
     for (let attempt = 1; attempt <= attempts; attempt++) {
       let fill: Fill;
       try {
         fill = await ex.marketOrder({
           symbol: pos.symbol, side: closingSide(pos.side), quantity: pos.quantity, reduceOnly: true,
           // Unique per attempt: a spent id from an earlier failed close must not block this one.
-          clientOrderId: clientId(pos.symbol, pos.entryCandleOpenTime, `X${this.now().toString(36)}${attempt > 1 ? attempt : ""}`),
+          // Same length for every attempt (36-char limit): X for the first, Y for the retry.
+          clientOrderId: clientId(pos.symbol, pos.entryCandleOpenTime, `${attempt > 1 ? "Y" : "X"}${this.now().toString(36)}`),
         });
       } catch (e) {
         lastErr = e;
@@ -672,6 +695,10 @@ export class Engine {
         }
         continue;
       }
+      const px = fill.executedQty > 0 ? (fill.avgPrice > 0 ? fill.avgPrice : await this.orderFillPrice(pos.symbol, closingSide(pos.side), fill.orderId)) : null;
+      if (fill.executedQty > 0 && px === null) unpriced = true;
+      doneQty += fill.executedQty;
+      doneValue += (px ?? 0) * fill.executedQty;
       if (fill.executedQty < pos.quantity - QTY_EPS) {
         await this.event("error", "PARTIAL_CLOSE", pos.symbol, `closed ${fill.executedQty} of ${pos.quantity}`);
         if (opts.emergency && fill.executedQty > 0 && attempt < attempts) {
@@ -684,11 +711,11 @@ export class Engine {
         return false;
       }
       await this.cancelOurStops(pos.symbol, await ex.getOpenStops(pos.symbol).catch(() => [] as StopOrder[]));
-      const exitPrice: number | null = fill.avgPrice > 0 ? fill.avgPrice : await this.orderFillPrice(pos.symbol, closingSide(pos.side), fill.orderId);
+      const exitPrice: number | null = unpriced || !(doneQty > 0) ? null : doneValue / doneQty;
       if (exitPrice === null) {
         await this.event("error", "FILL_PRICE_MISSING", pos.symbol, `market close (${reason}) filled without a price; PnL unknown, check the exchange trade history`);
       }
-      const gross = exitPrice === null ? null : (pos.side === "LONG" ? exitPrice - pos.entryPrice : pos.entryPrice - exitPrice) * fill.executedQty;
+      const gross = exitPrice === null ? null : (pos.side === "LONG" ? exitPrice - pos.entryPrice : pos.entryPrice - exitPrice) * doneQty;
       pos.status = "CLOSED";
       if (opts.persist !== false) {
         try {

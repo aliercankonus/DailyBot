@@ -244,7 +244,36 @@ describe("entries are blocked while execution state is inconsistent", () => {
     expect(markets()).toHaveLength(0);
     const eth = repo.signals.find((s) => s.symbol === "ETHUSDT" && s.side !== null);
     expect(eth?.gate).toBe("EXECUTION_UNSAFE");
-    ex.getPosition = orig; // recovered: the next candle can trade again
+    // Recovered one tick later, still within the candle: the held entry is retried, not lost.
+    ex.getPosition = orig;
+    ex.now += 60_000;
+    await engine.tick();
+    expect(markets().length).toBeGreaterThanOrEqual(1);
+    expect(ex.positions.ETHUSDT).toBeDefined();
+    expect(ex.stops.some((s) => s.symbol === "ETHUSDT")).toBe(true);
+  });
+
+  it("a failed entry order with no fill does not block the retry or other symbols", async () => {
+    at(signalIdx);
+    ex.failMarket = true;
+    await engine.tick();
+    expect(ex.positions.BTCUSDT).toBeUndefined();
+    ex.failMarket = false;
+    ex.now += 60_000;
+    await engine.tick();                      // same candle, retried with the same client id
+    expect(ex.positions.BTCUSDT).toBeDefined();
+    expect(ex.stops).toHaveLength(1);
+  });
+
+  it("an old fill returned for a reused client id is not recorded when the exchange shows no position", async () => {
+    at(signalIdx);
+    const candle = allCandles[signalIdx]!;
+    const id = clientId("BTCUSDT", candle.openTime, "E");
+    ex.orders.set(id, { orderId: "OLD", clientOrderId: id, status: "FILLED", executedQty: 1, avgPrice: 100 });
+    await engine.tick();
+    expect(await repo.getOpenPosition("BTCUSDT")).toBeNull();
+    expect(ex.stops).toHaveLength(0);
+    expect(repo.events.some((e) => e.kind === "ENTRY_FILL_NOT_VISIBLE")).toBe(true);
   });
 
   it("an unpersisted fill on one symbol blocks a second entry in the same tick", async () => {
@@ -264,6 +293,32 @@ describe("entries are blocked while execution state is inconsistent", () => {
 });
 
 describe("bounded recovery and critical alerts", () => {
+  it("emergency close client ids stay within 36 characters for long symbols", () => {
+    for (const suffix of ["X", "Y"]) expect(clientId("1000000MOGUSDT", Date.UTC(2030, 0, 1), `${suffix}${Date.UTC(2030, 0, 1).toString(36)}`).length).toBeLessThanOrEqual(36);
+  });
+
+  it("records the full exit of an emergency close filled in two parts", async () => {
+    at(signalIdx);
+    await engine.tick();
+    const pos = (await repo.getOpenPosition("BTCUSDT"))!;
+    const full = pos.quantity;
+    const orig = ex.marketOrder.bind(ex);
+    let first = true;
+    ex.marketOrder = async (p) => {
+      if (p.reduceOnly && first) {
+        first = false;
+        const half = Math.round((full / 2) * 1000) / 1000;
+        ex.positions.BTCUSDT = { ...ex.positions.BTCUSDT!, quantity: full - half };
+        return { orderId: "P1", clientOrderId: p.clientOrderId, status: "PARTIALLY_FILLED" as const, executedQty: half, avgPrice: ex.mark.BTCUSDT! };
+      }
+      return orig(p);
+    };
+    expect(await engine.closeAtMarket(pos, "TEST", { emergency: true })).toBe(true);
+    const row = repo.positions.find((p) => p.id === pos.id)!;
+    expect(row.status).toBe("CLOSED");
+    expect(row.realizedPnl!).toBeCloseTo((ex.mark.BTCUSDT! - pos.entryPrice) * full, 6);
+  });
+
   it("tries the stop and the emergency close a bounded number of times, then alerts and halts", async () => {
     at(signalIdx);
     ex.failPlaceStop = true;
