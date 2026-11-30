@@ -631,3 +631,12 @@ Result (scripts scratchpad r38.py, r38_dec.py, not committed; net, Sharpe, maxDD
 - S2 momentum 28d: +220.6% 0.89 DD 32% | -22.6% -0.78 DD 36%; 14d: +122% 0.65 | -16.5% -0.45. FAIL (worked to 2024, reversed since 2025, like round 34's P3).
 - S3 funding carry 7d: +189.9% 0.76 DD 31% | +18.9% 0.77 DD 15%; nbr 21d: +234% 0.77 DD 44% | -2.3% -0.00. FAIL by the neighbour rule (near miss). Decomposition of the 7d version (simple sums): price +119.5 / funding +39.1 / cost -19.5 | price +22.7 / funding +4.2 / cost -8.0, so the gain is mostly crowded high-funding coins underperforming, not the funding cash itself.
 Conclusion: nothing adopted. S3 is the only market-neutral idea that stayed positive after 2025; it is not robust enough for money. Proposal to the owner: track the S3 weekly ranking in the report (report only, no orders) for 3-6 months as a true forward test before any paper engine.
+
+### 2026-11-30 — Backtest/live parity, first measurement (test/parity.test.ts; no engine change)
+Same closed candles, equity 10 000, fees 0.05%, slippage 0.05%, Binance filters; the live fill is placed at the backtest's modelled fill (next open + slippage).
+- Entry decision: identical for A, GC, TS (same side, same entry candle, same fill price). Asserted.
+- Quantity / initial stop (KNOWN GAP, `it.fails`): the backtest keeps the strategy's stop and sizes on the fill price; the engine sizes on the signal close and moves the stop to keep the close-to-stop distance from the fill.
+  No gap: A qty 71.12 live vs 68.54 backtest (+3.8%), stop 104.33 vs 104.27; GC 34.38 vs 33.65 (+2.2%), 124.81 vs 124.75; TS 43.16 vs 42.06 (+2.6%), 102.04 vs 101.90 (fixture stop distances 1-2%; real A stops are ~3-4%, so ~+1.5% size).
+  +2% gap: A live 71.12 @ stop 106.44 vs backtest 27.98 @ 104.27 (live stop sits above the signal close, much tighter than the strategy's); GC 34.38 @ 127.36 vs 18.09 @ 124.75.
+  Real Binance 4h data 2020-2026: open vs previous close differs by > 0.2% in 0 of 15 107 BTC candles and 3 of 15 107 ETH candles (max 0.13% / 0.61%), so gaps at the open are rare; the live analogue is price moving between the close and the order.
+- Not yet measured: daily-loss / max-drawdown gates (engine only), funding schedule (backtest: fixed 8 h at candle open; paper: real settlement times and marks).
