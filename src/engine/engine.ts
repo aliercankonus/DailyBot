@@ -780,6 +780,8 @@ export class Engine {
       }
       return;
     }
+    // Verified state for DB-less protection follows the exchange immediately (F03).
+    this.known.set(pos.symbol, { ...pos, stop: placed.stopPrice, stopOrderId: placed.id });
     await this.d.repo.updatePosition(pos.id, { stop: placed.stopPrice, stopOrderId: placed.id });
     pos.stop = placed.stopPrice;
     pos.stopOrderId = placed.id;
