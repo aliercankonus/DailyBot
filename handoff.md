@@ -185,3 +185,12 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 - Post-deploy 10:50: all 9 services healthy on f0701d2, engines logging healthy ticks, no positions open (A/GC/TS), report unchanged.
 - Rollback: same procedure with IMAGE_TAG=c87910b4d216e1b51a9fe783b3318e8043f67a0b (or 6b3a6b5 for the state before both releases).
 - Still open (owner decision): gate count 8/8.
+
+## Phase 4-6 release (second external review) 2026-11-30 11:06 UTC
+- Commits 77a9621, c1fb0e0, 21fc316 (main = 21fc316, CI green). IMAGE_TAG f0701d2 -> 21fc3165e8019b32c9178a7779b4fc6effa6fa54, env unchanged.
+- Verified against f0701d2 before fixing: F01-F05 valid; F06 fees already fixed, funding missing; 60 s gap remained only for reused fills; halt in memory only.
+- Fixes: close-before-insert (F01); every engine DB call bounded 5 s + non-blocking events + bounded engine pool (F02); exchange-first reconcile, protection of positions verified earlier in the process when PostgreSQL is down, unverified positions never touched (F03); same-tick exposure check after entry (F04); PRESENT/ABSENT/UNKNOWN stop lookups (F05); provisional S0 stop for unseen reused fills; TickResult status + liveness file /tmp/engine-alive vs readiness /tmp/engine-heartbeat; net PnL = gross - fees + funding (Binance income FUNDING_FEE, 7-day windows); paper funding at settlement mark with income log; EXECUTION_UNSAFE outside the strategy-gate cap (CLAUDE.md).
+- Restart with an unstored halt: exposure re-derived from the exchange on the first tick (tested); halt itself is not durable when PostgreSQL is down.
+- Pre-deploy: no positions (A/GC/TS), kill switch off, GC 11:00 no signal; deployed 11:06; post-deploy all 9 healthy, engines log status=healthy.
+- Rollback: IMAGE_TAG=f0701d283607b6c193bc30ba18437be8a59b816c (previous), same procedure.
+- Next: backtest/paper/live parity (not started), dashboard external login check (owner).
