@@ -199,3 +199,10 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 - main = 4974c05 (CI green). IMAGE_TAG 21fc316 -> 4974c05b85096342d6e34d237fc1d6f1c589e3fb, env unchanged. No positions open before; all 9 services healthy 3 min after.
 - Live entry now matches the backtest: strategy stop kept, size at expected fill (close +/- SLIPPAGE, CLI passes cfg.SLIPPAGE), fill beyond stop closed (FILLED_THROUGH_STOP), risk above 1.25x plan reduced (RISK_ABOVE_PLAN) with the stop resized first.
 - Rollback: IMAGE_TAG=21fc3165e8019b32c9178a7779b4fc6effa6fa54.
+
+## P3 tracker release 2026-11-30 23:11 UTC
+- main = 57b458f (CI green). IMAGE_TAG 4974c05 -> 57b458f8f22f4548b43154c941e891403d9fd7cd, env unchanged. No positions before; all services up, engines status=healthy after.
+- Report now ends with "P3 fonlama sıralaması ileri takip": both versions, live API data (12 settlements with API markPrice, 0 fallback, no missing bars at 23:12). Week of 2026-11-30 labelled GEÇMİŞ SİMÜLASYON; first basket AVAX/ADA/BNB long, ETH/LINK/BTC short.
+- 2026-12-07: first report after 00:00 UTC stores bot_state 'p3Forward' in DB `trader` (line "kaydedildi"); later reports must print "doğrulandı". Check this in the 12-07 daily report.
+- Research: research/lib is the reproducible code (README); round 42 rerun + corrections in PROGRESS.md.
+- Rollback: IMAGE_TAG=4974c05b85096342d6e34d237fc1d6f1c589e3fb.
