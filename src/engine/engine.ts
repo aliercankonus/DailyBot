@@ -38,7 +38,7 @@ export interface EngineDeps {
   /**
    * Client-id prefix of this engine's orders (default "te-"). Engines that could share a Binance
    * account use distinct prefixes (src/cli/engine.ts: "t<BOT_NAME>-") so none adopts or cancels
-   * another engine's stops. Legacy "te-" orders are still recognised as this engine's own.
+   * another engine's stops.
    */
   clientPrefix?: string;
   /** Short waits while re-checking a fresh fill (tests pass an instant one). */
@@ -85,8 +85,12 @@ export function clientId(symbol: string, candleOpenTime: number, suffix: string,
   return id;
 }
 
-/** Per-engine prefix "t<tag>-" for a 1-2 character alphanumeric bot tag, else the legacy "te-". */
+/**
+ * Per-engine prefix "t<tag>-" for a 1-2 character alphanumeric bot tag, else the legacy "te-".
+ * "e" is refused: its prefix would be the legacy one, shared with every untagged engine.
+ */
 export function clientPrefixFor(botName: string | undefined): string {
+  if (botName === "e") throw new Error('BOT_NAME "e" would reuse the legacy client-id prefix "te-"; choose another');
   return botName && /^[A-Za-z0-9]{1,2}$/.test(botName) ? `t${botName}-` : CLIENT_PREFIX;
 }
 
@@ -104,8 +108,11 @@ export class Engine {
   private readonly newId: () => string;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly prefix: string;
-  /** Orders placed by this engine: its own prefix, plus legacy "te-" ids from before per-engine prefixes. */
-  private readonly isOurs = (id: string) => id.startsWith(this.prefix) || id.startsWith(CLIENT_PREFIX);
+  /**
+   * Orders placed by this engine: its own prefix only. Legacy "te-" orders belong to an untagged
+   * engine; a tagged engine never adopts or cancels them (they could be another engine's).
+   */
+  private readonly isOurs = (id: string) => id.startsWith(this.prefix);
   private cid(symbol: string, t: number, suffix: string) { return clientId(symbol, t, suffix, this.prefix); }
   /**
    * Execution problems found in the current tick, by symbol (reconcile failed, a fill or a stop
@@ -312,8 +319,9 @@ export class Engine {
   private async recordExchangeClose(db: PositionRow): Promise<void> {
     const { exchange: ex, repo } = this.d;
     const symbol = db.symbol;
-    // Fills since just before the entry order, so the entry commission is included.
-    const fills = await ex.getFills(symbol, db.entryTime - 60_000);
+    // This position's fills only (from its entry fill on), so the entry commission is included and
+    // an earlier position's exit on the same symbol is not.
+    const fills = positionFills(await ex.getFills(symbol, db.entryTime - FILL_SKEW_MS), db);
     const exits = fills.filter((f) => f.side === closingSide(db.side) && f.time >= db.entryTime);
     const qty = exits.reduce((a, f) => a + f.qty, 0);
     const waitKey = `exitWait:${db.id}`;
@@ -802,7 +810,7 @@ export class Engine {
   private async positionFees(pos: PositionRow, exitQty: number): Promise<number | null> {
     let fills;
     try {
-      fills = (await this.d.exchange.getFills(pos.symbol, pos.entryTime - 60_000)).filter((f) => f.time >= pos.entryTime - 60_000);
+      fills = positionFills(await this.d.exchange.getFills(pos.symbol, pos.entryTime - FILL_SKEW_MS), pos);
     } catch (e) {
       await this.event("warn", "FEES_UNKNOWN", pos.symbol, `fills unavailable, fees not booked (PnL is gross): ${errMsg(e)}`);
       return null;
@@ -864,6 +872,18 @@ export class Engine {
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const QTY_EPS = 1e-9;
+/** Exchange fill times vs the local clock that stamped entryTime (before the entry order was sent). */
+const FILL_SKEW_MS = 5_000;
+
+/**
+ * The fills that belong to `pos`: from its first opening-side fill at or after entryTime (minus the
+ * clock-skew allowance) onwards. Fills of an earlier position on the same symbol are excluded.
+ */
+export function positionFills<F extends { time: number; side: "BUY" | "SELL" }>(fills: F[], pos: Pick<PositionRow, "side" | "entryTime">): F[] {
+  const sorted = fills.filter((f) => f.time >= pos.entryTime - FILL_SKEW_MS).sort((a, b) => a.time - b.time);
+  const first = sorted.findIndex((f) => f.side === openingSide(pos.side));
+  return first < 0 ? sorted.filter((f) => f.time >= pos.entryTime) : sorted.slice(first);
+}
 
 /**
  * Stops that really protect `pos`: placed by this bot (client id prefix), on the closing side,

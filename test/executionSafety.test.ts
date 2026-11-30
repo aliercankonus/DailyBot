@@ -444,6 +444,18 @@ describe("engines sharing an account do not touch each other's orders", () => {
     expect(ex.stops.some((s) => s.id === "OTHER")).toBe(true);
     expect(markets()[0]).toContain("tA-BTCUSDT-");
   });
+
+  it("a tagged engine never adopts or cancels legacy te- orders (they may be another engine's)", async () => {
+    expect(() => clientPrefixFor("e")).toThrow(/legacy/);
+    engine = new Engine({
+      exchange: ex, repo, strategy, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {}, clientPrefix: "tA-",
+      notifier: { send: async () => {} },
+    });
+    ex.stops.push({ id: "LEGACY", clientId: clientId("BTCUSDT", 1, "S0"), symbol: "BTCUSDT", side: "SELL", stopPrice: 50, quantity: 1 });
+    at(signalIdx - 1);
+    await engine.tick();
+    expect(ex.stops.some((s) => s.id === "LEGACY")).toBe(true);
+  });
 });
 
 describe("fresh fills are protected without waiting for the position endpoint", () => {
@@ -458,5 +470,20 @@ describe("fresh fills are protected without waiting for the position endpoint", 
     await engine.tick();
     expect(ex.stops).toHaveLength(1);
     expect(await repo.getOpenPosition("BTCUSDT")).not.toBeNull();
+  });
+});
+
+describe("fees belong to one position only", () => {
+  it("bug: an earlier position's exit just before this entry is not booked as this position's fee", async () => {
+    at(signalIdx);
+    ex.commissionRate = 0.0004;
+    // The previous long on this symbol exited 30 s before this entry (inside the old 60 s window).
+    (ex.fills.BTCUSDT ??= []).push({ time: ex.now - 30_000, price: 100, qty: 50, side: "SELL", realizedPnl: 0, commission: 9.99, orderId: "PREV" });
+    await engine.tick();
+    const pos = (await repo.getOpenPosition("BTCUSDT"))!;
+    expect(await engine.closeAtMarket(pos, "TEST")).toBe(true);
+    const row = repo.positions.find((p) => p.id === pos.id)!;
+    expect(row.fees!).toBeLessThan(9.99);
+    expect(row.fees!).toBeCloseTo(pos.entryPrice * pos.quantity * 0.0004 * 2, 6);
   });
 });

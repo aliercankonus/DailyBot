@@ -275,3 +275,21 @@ describe("paper funding (B01)", () => {
     expect((await order(ex, "SELL", 1, "c", true)).status).toBe("FILLED");
   });
 });
+
+describe("paper funding never blocks stops", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  it("a mark-price failure during funding still lets the stop check run", async () => {
+    at(T0);
+    const mark = { v: 100 };
+    let failMark = false;
+    const base = md(mark, []);
+    const ex = new PaperExchange({ ...base, getMarkPrice: async (s: string) => { if (failMark) throw new Error("mark down"); return base.getMarkPrice(s); },
+      getFundingHistory: async () => [{ time: T0 + 8 * 3600_000, rate: 0.0001 }] }, newPaperState(1000), { takerFee: 0, slippage: 0 });
+    await order(ex, "BUY", 1, "o");
+    await ex.placeStop({ symbol: S, side: "SELL", quantity: 1, stopPrice: 90, clientId: "st" });
+    at(T0 + 9 * 3600_000);
+    failMark = true;
+    await expect(ex.getOpenStops(S)).resolves.toHaveLength(1);
+    expect(ex.state.wallet).toBe(1000); // not charged yet; retried later
+  });
+});

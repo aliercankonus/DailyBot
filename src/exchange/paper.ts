@@ -85,22 +85,23 @@ export class PaperExchange implements Exchange {
     if (last[symbol] === undefined) { last[symbol] = now; return; }
     if (!force && now - (this.fundingCheckedAt[symbol] ?? 0) < 5 * MINUTE) return;
     this.fundingCheckedAt[symbol] = now;
-    let points: FundingPoint[];
+    // Any failure here (funding history or mark price) is retried later: it must never block stops.
     try {
-      points = await this.md.getFundingHistory(symbol, last[symbol] + 1);
+      const points: FundingPoint[] = await this.md.getFundingHistory(symbol, last[symbol] + 1);
+      const since = last[symbol];
+      const due = points.filter((f) => f.time > since && f.time <= now && Number.isFinite(f.rate)).sort((a, b) => a.time - b.time);
+      if (!due.length) return;
+      const mark = await this.md.getMarkPrice(symbol);
+      if (!(mark > 0)) return;
+      for (const f of due) {
+        const paid = f.rate * pos.quantity * mark * (pos.side === "LONG" ? 1 : -1);
+        this.state.wallet -= paid;
+        this.state.fundingPaid = (this.state.fundingPaid ?? 0) + paid;
+      }
+      last[symbol] = due.at(-1)!.time;
     } catch {
-      return;
+      // retried on a later check
     }
-    const since = last[symbol];
-    const due = points.filter((f) => f.time > since && f.time <= now && Number.isFinite(f.rate)).sort((a, b) => a.time - b.time);
-    if (!due.length) return;
-    const mark = await this.md.getMarkPrice(symbol);
-    for (const f of due) {
-      const paid = f.rate * pos.quantity * mark * (pos.side === "LONG" ? 1 : -1);
-      this.state.wallet -= paid;
-      this.state.fundingPaid = (this.state.fundingPaid ?? 0) + paid;
-    }
-    last[symbol] = due.at(-1)!.time;
   }
 
   getServerTime() { return this.md.getServerTime(); }
