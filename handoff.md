@@ -165,3 +165,7 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 - Liquidations collector fine (forceOrder 140/125 per hour-window, stored 265). 24h: BTC longs 26.0M / shorts 3.6M, ETH 8.9M / 2.5M.
 - Issue: BALANCE_ERROR "fetch failed" 03:14 (second in 2 days). Cause: network-level fetch error to the Binance demo; GETs retry only on 429/5xx, not on network errors. Impact none: reconcile still runs in the same tick, and onCandle is keyed on lastProcessed, so a skipped tick is processed one minute later. No fix needed; revisit if it starts to cluster near candle closes.
 - Research (no engine change): rounds 36-37 TimesFM all FAIL (see PROGRESS.md).
+
+## Daily review 2026-11-30 08:44 UTC — NOT RUN (Hostinger connector refused, owner must sign in again)
+- Could not read containers, logs or the report. fapi.binance.com now answers 451 (restricted location) from this container; data.binance.vision still works.
+- From the public 4h archives up to 29.11 20:00: BTC low 58200 (08:00 bar) and ETH low 1601.72 pierced A's triggers (58535 / 1626) intrabar, but every 4h close stayed above them (lowest closes 59071.6 / 1637.41). A decides on closes, so no A entry was expected through 29.11. GC/TS long conditions far away. Live state unverified.
