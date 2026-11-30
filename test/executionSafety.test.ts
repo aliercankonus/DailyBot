@@ -25,7 +25,7 @@ let repo: MemoryRepo;
 let sent: string[];
 let n = 0;
 const mk = (c: EngineConfig = cfg) => new Engine({
-  exchange: ex, repo, strategy, cfg: c, now: () => ex.now, newId: () => `pos${++n}`,
+  exchange: ex, repo, strategy, cfg: c, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {},
   notifier: { send: async (_l, t) => void sent.push(t) } satisfies Notifier,
 });
 let engine: Engine;
@@ -244,6 +244,10 @@ describe("entries are blocked while execution state is inconsistent", () => {
     expect(markets()).toHaveLength(0);
     const eth = repo.signals.find((s) => s.symbol === "ETHUSDT" && s.side !== null);
     expect(eth?.gate).toBe("EXECUTION_UNSAFE");
+    ex.now += 60_000;
+    await engine.tick(); // still failing: no duplicate signal row or event for the same candle
+    expect(repo.signals.filter((s) => s.symbol === "ETHUSDT" && s.side !== null)).toHaveLength(1);
+    expect(repo.events.filter((e) => e.kind === "ENTRY_DEFERRED" && e.symbol === "ETHUSDT")).toHaveLength(1);
     // Recovered one tick later, still within the candle: the held entry is retried, not lost.
     ex.getPosition = orig;
     ex.now += 60_000;

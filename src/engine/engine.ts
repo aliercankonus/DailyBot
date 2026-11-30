@@ -35,6 +35,8 @@ export interface EngineDeps {
   cfg: EngineConfig;
   now?: () => number;
   newId?: () => string;
+  /** Short waits while re-checking a fresh fill (tests pass an instant one). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export interface KillSwitch { on: boolean; reason: string; at: number; source?: "engine" | "manual" }
@@ -80,6 +82,7 @@ const wouldTriggerNow = (e: unknown) => /-2021|immediately trigger/i.test(errMsg
 export class Engine {
   private readonly now: () => number;
   private readonly newId: () => string;
+  private readonly sleep: (ms: number) => Promise<void>;
   /**
    * Execution problems found in the current tick, by symbol (reconcile failed, a fill or a stop
    * not recorded, a position not protected). While any is present no new entry is opened.
@@ -91,6 +94,7 @@ export class Engine {
   constructor(private readonly d: EngineDeps) {
     this.now = d.now ?? Date.now;
     this.newId = d.newId ?? (() => crypto.randomUUID());
+    this.sleep = d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   }
 
   // ---------- public ----------
@@ -376,7 +380,7 @@ export class Engine {
     if (signal) {
       // One signal row per candle, even when the entry is retried on later ticks.
       const sigKey = `signalLogged:${symbol}`;
-      if ((await repo.getState<number>(sigKey)) !== last.openTime) {
+      if ((await repo.getState<number>(sigKey)) !== last.openTime && !(retryLater && (await repo.getState<number>(`signalDeferred:${symbol}`)) === last.openTime)) {
         await repo.recordSignal({
           symbol, candleOpenTime: last.openTime, side: signal.side, accepted: gate.ok,
           gate: gate.ok ? null : gate.gate, detail: gate.ok ? signal.reason : gate.detail, createdAt: this.now(),
@@ -384,6 +388,9 @@ export class Engine {
         if (!retryLater) await repo.setState(sigKey, last.openTime);
       }
     }
+    // A held signal is logged once per candle, not every tick while the issue lasts.
+    const deferKey = `signalDeferred:${symbol}`;
+    const firstDefer = retryLater && (await repo.getState<number>(deferKey)) !== last.openTime;
     if (!signal && strategy.explain) {
       // Diagnostics only: why this closed candle gave no entry (once per candle). Logged and stored
       // in the signals table (gate NO_SIGNAL) for the dashboard; a storage failure must not stop the tick.
@@ -403,7 +410,10 @@ export class Engine {
       await this.enter(signal, last);
     }
     if (retryLater) {
-      await this.event("warn", "ENTRY_DEFERRED", symbol, `signal held: ${!gate.ok ? gate.detail : ""}`);
+      if (firstDefer) {
+        await repo.setState(deferKey, last.openTime);
+        await this.event("warn", "ENTRY_DEFERRED", symbol, `signal held until execution state is consistent: ${!gate.ok ? gate.detail : ""}`);
+      }
       return;
     }
     await repo.setState(lastKey, last.openTime);
@@ -471,7 +481,12 @@ export class Engine {
     // The client id may return an OLD fill (e.g. a retry after an emergency flatten whose row could
     // not be stored). Only a position the exchange shows now is protected and recorded; if none is
     // visible, keep the pending entry so reconcile adopts the fill if it appears late.
-    if (!(await ex.getPosition(signal.symbol))) {
+    let visible = await ex.getPosition(signal.symbol);
+    for (let i = 0; !visible && i < 3; i++) {
+      await this.sleep(500); // the position endpoint can lag the order response briefly
+      visible = await ex.getPosition(signal.symbol);
+    }
+    if (!visible) {
       await this.event("warn", "ENTRY_FILL_NOT_VISIBLE", signal.symbol, `order ${fill.clientOrderId} reports ${fill.executedQty} filled but the exchange shows no position; not recording it`);
       this.issues.set(signal.symbol, `fill ${fill.clientOrderId} not visible on the exchange`);
       return;
