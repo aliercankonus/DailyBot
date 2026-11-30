@@ -109,10 +109,14 @@ export class Engine {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly prefix: string;
   /**
-   * Orders placed by this engine: its own prefix only. Legacy "te-" orders belong to an untagged
-   * engine; a tagged engine never adopts or cancels them (they could be another engine's).
+   * Orders this engine manages: its own prefix, plus legacy "te-" ids (orders placed before
+   * per-engine prefixes existed). Legacy ids are only ever touched where they cannot belong to
+   * another engine: on a symbol the exchange shows FLAT (any reduce-only stop there is stale and
+   * would wrongly close the next position), or for a position this engine holds an OPEN row for
+   * (one-way mode: one position per symbol per account). An exchange position without our row is
+   * an unknown position: the kill switch trips and no stop is touched.
    */
-  private readonly isOurs = (id: string) => id.startsWith(this.prefix);
+  private readonly isOurs = (id: string) => id.startsWith(this.prefix) || id.startsWith(CLIENT_PREFIX);
   private cid(symbol: string, t: number, suffix: string) { return clientId(symbol, t, suffix, this.prefix); }
   /**
    * Execution problems found in the current tick, by symbol (reconcile failed, a fill or a stop
@@ -814,6 +818,9 @@ export class Engine {
     } catch (e) {
       await this.event("warn", "FEES_UNKNOWN", pos.symbol, `fills unavailable, fees not booked (PnL is gross): ${errMsg(e)}`);
       return null;
+    }
+    if (!fills.some((f) => f.side === openingSide(pos.side))) {
+      await this.event("warn", "FEES_INCOMPLETE", pos.symbol, "entry fill not visible; its commission is not booked");
     }
     const exitSeen = fills.filter((f) => f.side === closingSide(pos.side)).reduce((a, f) => a + f.qty, 0);
     if (exitSeen < exitQty - QTY_EPS) {

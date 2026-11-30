@@ -445,7 +445,7 @@ describe("engines sharing an account do not touch each other's orders", () => {
     expect(markets()[0]).toContain("tA-BTCUSDT-");
   });
 
-  it("a tagged engine never adopts or cancels legacy te- orders (they may be another engine's)", async () => {
+  it("after the prefix change, a stale legacy te- stop on a flat symbol is removed (it would close the next position)", async () => {
     expect(() => clientPrefixFor("e")).toThrow(/legacy/);
     engine = new Engine({
       exchange: ex, repo, strategy, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {}, clientPrefix: "tA-",
@@ -454,7 +454,21 @@ describe("engines sharing an account do not touch each other's orders", () => {
     ex.stops.push({ id: "LEGACY", clientId: clientId("BTCUSDT", 1, "S0"), symbol: "BTCUSDT", side: "SELL", stopPrice: 50, quantity: 1 });
     at(signalIdx - 1);
     await engine.tick();
-    expect(ex.stops.some((s) => s.id === "LEGACY")).toBe(true);
+    expect(ex.stops.some((s) => s.id === "LEGACY")).toBe(false);
+  });
+
+  it("after the prefix change, a legacy te- stop protecting this engine's open position is adopted, not duplicated", async () => {
+    at(signalIdx);
+    await engine.tick(); // untagged engine opens the position with a te- stop
+    const legacy = ex.stops[0]!;
+    engine = new Engine({
+      exchange: ex, repo, strategy, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {}, clientPrefix: "tA-",
+      notifier: { send: async () => {} },
+    });
+    ex.now += 60_000;
+    await engine.tick();
+    expect(ex.stops).toHaveLength(1);
+    expect(ex.stops[0]!.id).toBe(legacy.id);
   });
 });
 
