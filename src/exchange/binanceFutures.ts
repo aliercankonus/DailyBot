@@ -454,13 +454,22 @@ export class BinanceFutures implements Exchange {
 
   /** Funding settlements booked on this account (income type FUNDING_FEE), oldest first. */
   async getFundingFees(symbol: string, sinceMs: number): Promise<FundingFee[]> {
+    // Walk explicit windows of at most 7 days (the endpoint's span limit) up to now, paging inside a
+    // window when it is full, so a position held for weeks gets all of its funding.
+    const WEEK = 7 * 86_400_000;
     const out: FundingFee[] = [];
-    let cursor = sinceMs;
-    for (let page = 0; page < 20; page++) {
-      const rows = await this.request<any[]>("GET", "/fapi/v1/income", { symbol, incomeType: "FUNDING_FEE", startTime: cursor, limit: 1000 }, true);
-      for (const r of rows) out.push({ time: Number(r.time), amount: Number(r.income) });
-      if (rows.length < 1000) break;
-      cursor = out.at(-1)!.time + 1;
+    const end = Date.now();
+    for (let from = sinceMs; from <= end; ) {
+      const to = Math.min(from + WEEK - 1, end);
+      let cursor = from;
+      for (let page = 0; ; page++) {
+        if (page >= 50) throw new Error(`funding income for ${symbol} exceeds the page limit`); // never truncate silently
+        const rows = await this.request<any[]>("GET", "/fapi/v1/income", { symbol, incomeType: "FUNDING_FEE", startTime: cursor, endTime: to, limit: 1000 }, true);
+        for (const r of rows) out.push({ time: Number(r.time), amount: Number(r.income) });
+        if (rows.length < 1000) break;
+        cursor = Number(rows.at(-1).time) + 1;
+      }
+      from = to + 1;
     }
     return out;
   }

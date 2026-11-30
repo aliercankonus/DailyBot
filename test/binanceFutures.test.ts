@@ -442,10 +442,25 @@ describe("funding fees (Phase 6)", () => {
       "GET /fapi/v1/fundingRate": { body: [{ symbol: "BTCUSDT", fundingTime: 1700000000000, fundingRate: "0.0001", markPrice: "61000.5" }] },
     });
     const ex = client(impl);
-    expect(await ex.getFundingFees("BTCUSDT", 1)).toEqual([{ time: 1700000000000, amount: -0.0123 }]);
+    expect(await ex.getFundingFees("BTCUSDT", Date.now() - 86_400_000)).toEqual([{ time: 1700000000000, amount: -0.0123 }]); // one window
     const c = calls.find((x) => x.path === "/fapi/v1/income")!;
     expect(c.params.get("incomeType")).toBe("FUNDING_FEE");
     expect(c.params.get("signature")).toBeTruthy();
     expect(await ex.getFundingHistory("BTCUSDT", 1)).toEqual([{ time: 1700000000000, rate: 0.0001, markPrice: 61000.5 }]);
+  });
+});
+
+describe("funding fee windows (review)", () => {
+  it("walks 7-day windows with endTime up to now, so long positions get all their funding", async () => {
+    const now = Date.now();
+    const since = now - 20 * 86_400_000;
+    const { impl, calls } = router({ "GET /fapi/v1/income": (req) => ({ body: [{ income: "-1", time: Number(req.params.get("startTime")) + 1 }] }) });
+    const rows = await client(impl).getFundingFees("BTCUSDT", since);
+    const income = calls.filter((c) => c.path === "/fapi/v1/income");
+    expect(income).toHaveLength(3); // 20 days -> 3 windows
+    for (const c of income) {
+      expect(Number(c.params.get("endTime")) - Number(c.params.get("startTime"))).toBeLessThan(7 * 86_400_000);
+    }
+    expect(rows).toHaveLength(3);
   });
 });

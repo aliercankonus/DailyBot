@@ -105,6 +105,9 @@ export class PaperExchange implements Exchange {
         this.state.fundingPaid = (this.state.fundingPaid ?? 0) + paid;
         log.push({ time: f.time, amount: -paid });
       }
+      // Bounded: keep 180 days of funding income (far longer than any position is held).
+      const keepFrom = now - 180 * 86_400_000;
+      if (log.length && log[0]!.time < keepFrom) this.state.fundingLog![symbol] = log.filter((x) => x.time >= keepFrom);
       last[symbol] = due.at(-1)!.time;
     } catch {
       // retried on a later check

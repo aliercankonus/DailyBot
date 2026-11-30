@@ -19,7 +19,8 @@ export class MarketDataSplit implements Exchange {
   getBalance() { return this.trading.getBalance(); }
   getPosition(symbol: string) { return this.trading.getPosition(symbol); }
   getFundingFees(symbol: string, sinceMs: number) {
-    return this.trading.getFundingFees ? this.trading.getFundingFees(symbol, sinceMs) : Promise.reject(new Error("funding fees not supported"));
+    // The account lives on the trading exchange; an exchange without income history reports so (FUNDING_UNKNOWN).
+    return this.trading.getFundingFees ? this.trading.getFundingFees(symbol, sinceMs) : Promise.reject(new Error("funding fees not supported by the trading exchange"));
   }
   prepareSymbol(symbol: string, leverage: number) { return this.trading.prepareSymbol(symbol, leverage); }
   marketOrder(p: Parameters<Exchange["marketOrder"]>[0]) { return this.trading.marketOrder(p); }

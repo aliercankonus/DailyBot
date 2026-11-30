@@ -296,3 +296,64 @@ describe("Phase 6: net PnL includes fees and attributable funding", () => {
     expect(repo.events.some((e) => e.kind === "FUNDING_UNKNOWN")).toBe(true);
   });
 });
+
+describe("second review round", () => {
+  it("a database failure that surfaces after the tick ended does not mark the next tick", async () => {
+    at(signalIdx - 1);
+    let fail = false;
+    const orig = repo.recordEvent.bind(repo);
+    repo.recordEvent = async (e) => { if (fail) await new Promise((r) => setTimeout(r, DB_MS * 2)); return orig(e); };
+    fail = true;
+    ex.failBalance = true; // makes the tick log an event that will time out after the tick
+    await engine.tick();
+    fail = false;
+    ex.failBalance = false;
+    await new Promise((r) => setTimeout(r, DB_MS * 3)); // the late timeout fires now, between ticks
+    ex.now += 60_000;
+    const r = await engine.tick();
+    expect(r.status).toBe("healthy");
+  });
+
+  it("a funding read failure alone does not make a tick not-ready", async () => {
+    at(signalIdx);
+    await engine.tick();
+    const pos = (await repo.getOpenPosition("BTCUSDT"))!;
+    ex.getFundingFees = async () => { throw new Error("income timeout"); };
+    ex.now += 60_000;
+    await engine.closeAtMarket(pos, "TEST");
+    ex.now += 60_000;
+    const r = await engine.tick();
+    expect(r.ready).toBe(true);
+  });
+
+  it("ownership learned before a close is forgotten once the symbol is flat, even while the database is down", async () => {
+    at(signalIdx);
+    await engine.tick();
+    repo.getOpenPosition = async () => { throw new Error("connection refused"); };
+    ex.now += 60_000;
+    ex.triggerStop("BTCUSDT", ex.stops[0]!.stopPrice); // the engine's stop fills during the outage
+    await engine.tick();
+    // A manual same-side position appears while the database is still down: never treated as ours.
+    ex.positions.BTCUSDT = { symbol: "BTCUSDT", side: "LONG", quantity: 3, entryPrice: 100 };
+    ex.now += 60_000;
+    const r = await engine.tick();
+    expect(ex.stops).toHaveLength(0);
+    expect(closes()).toHaveLength(0);
+    expect(r.status).toBe("execution_unsafe");
+  });
+
+  it("a momentary blank position read does not leave a stale exit-wait marker behind", async () => {
+    at(signalIdx);
+    await engine.tick();
+    const pos = (await repo.getOpenPosition("BTCUSDT"))!;
+    const saved = ex.positions.BTCUSDT!;
+    delete ex.positions.BTCUSDT; // flicker: position invisible, no exit fills
+    ex.now += 60_000;
+    await engine.tick();
+    expect(await repo.getState(`exitWait:${pos.id}`)).not.toBeNull();
+    ex.positions.BTCUSDT = saved; // visible again
+    ex.now += 60_000;
+    await engine.tick();
+    expect(await repo.getState(`exitWait:${pos.id}`)).toBeNull();
+  });
+});

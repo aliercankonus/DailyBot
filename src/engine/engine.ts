@@ -145,6 +145,9 @@ export class Engine {
   /** A database / exchange call failed (or timed out) during this tick. */
   private dbFailed = false;
   private exFailed = false;
+  /** Tick counter: a late failure of a call started in an earlier tick must not mark this one. */
+  private gen = 0;
+  private reconcileFailed = 0;
   /**
    * Last verified state of this engine's open positions (from the database), so an existing
    * position can stay protected while PostgreSQL is unavailable. Lives only as long as the
@@ -162,10 +165,11 @@ export class Engine {
         const v = Reflect.get(target, prop, recv);
         if (typeof v !== "function") return v;
         return (...args: unknown[]) => {
+          const gen = this.gen;
           const p = Promise.resolve().then(() => (v as (...a: unknown[]) => unknown).apply(target, args));
           let timer: ReturnType<typeof setTimeout> | undefined;
           const timeout = new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(`database call ${String(prop)} timed out after ${dbMs} ms`)), dbMs); });
-          return Promise.race([p, timeout]).catch((e) => { this.dbFailed = true; throw e; }).finally(() => clearTimeout(timer));
+          return Promise.race([p, timeout]).catch((e) => { if (gen === this.gen) this.dbFailed = true; throw e; }).finally(() => clearTimeout(timer));
         };
       },
     });
@@ -173,8 +177,13 @@ export class Engine {
       get: (target, prop, recv) => {
         const v = Reflect.get(target, prop, recv);
         if (typeof v !== "function") return v;
-        return (...args: unknown[]) => Promise.resolve().then(() => (v as (...a: unknown[]) => unknown).apply(target, args))
-          .catch((e) => { this.exFailed = true; throw e; });
+        // Funding reads are informational (their failure is handled and flagged where used).
+        const informational = prop === "getFundingHistory" || prop === "getFundingFees";
+        return (...args: unknown[]) => {
+          const gen = this.gen;
+          return Promise.resolve().then(() => (v as (...a: unknown[]) => unknown).apply(target, args))
+            .catch((e) => { if (!informational && gen === this.gen) this.exFailed = true; throw e; });
+        };
       },
     });
     this.d = { ...deps, repo, exchange };
@@ -189,8 +198,10 @@ export class Engine {
   async tick(): Promise<TickResult> {
     this.issues = new Map();
     this.unsafe = new Set();
+    this.gen++;
     this.dbFailed = false;
     this.exFailed = false;
+    this.reconcileFailed = 0;
     if (this.halt) {
       // The kill switch could not be stored earlier: try again; once stored, it governs.
       try {
@@ -216,6 +227,7 @@ export class Engine {
         if (issue) this.issues.set(symbol, issue);
       } catch (e) {
         failed.add(symbol);
+        this.reconcileFailed++;
         this.issues.set(symbol, `reconcile failed: ${errMsg(e)}`);
         await this.event("error", "SYMBOL_ERROR", symbol, errMsg(e));
       }
@@ -243,7 +255,8 @@ export class Engine {
     for (const [symbol, issue] of this.issues) problems.push(`${symbol}: ${issue}`);
     const status: TickStatus = this.halt || this.unsafe.size ? "execution_unsafe"
       : this.dbFailed ? "database_unavailable"
-      : this.exFailed && problems.length ? "exchange_unavailable"
+      // The exchange failed AND left essential work undone (no balance, a symbol not reconciled).
+      : this.exFailed && (!balanceOk || this.reconcileFailed > 0) ? "exchange_unavailable"
       : problems.length || this.exFailed ? "degraded"
       : "healthy";
     return { status, ready: status === "healthy" || status === "degraded", completed: true, healthy: status === "healthy", problems };
@@ -341,8 +354,8 @@ export class Engine {
     this.known.set(symbol, { ...pos });
     // 1) Protection, exchange-side, before anything else that needs the database.
     const protIssue = await this.ensureProtection(pos);
+    if (pos.status === "CLOSED") { this.known.delete(symbol); return protIssue; }
     this.known.set(symbol, { ...pos });
-    if (pos.status === "CLOSED") return protIssue;
     // 2) Backstop. Its bookkeeping lives in the database; if that fails the protection above stands.
     try {
       const r = await this.backstop(pos, lp);
@@ -357,6 +370,10 @@ export class Engine {
   private async backstop(pos: PositionRow, lp: ExchangePosition): Promise<string | null | undefined> {
     const { repo, exchange: ex } = this.d;
     const symbol = pos.symbol;
+    // The position is visible again: a stale "waiting for exit fills" marker from a momentary blank
+    // read must not shorten the grace period of a later real exit.
+    const waitKey = `exitWait:${pos.id}`;
+    if ((await repo.getState<number>(waitKey)) != null) await repo.setState(waitKey, null);
     // Backstop for a stop that did not fire (e.g. Binance priceProtect suppresses STOP_MARKET while
     // mark and last price diverge in a crash, or an exchange glitch): if the mark price is through
     // the stop on two consecutive checks (>= one tick apart, so a stop that is filling right now
@@ -433,7 +450,7 @@ export class Engine {
   private async reconcileWithoutDb(symbol: string, live: ExchangePosition | null, err: unknown): Promise<string> {
     const ex = this.d.exchange;
     const why = `database unavailable (${errMsg(err)})`;
-    if (!live) return why; // nothing exposed on this symbol
+    if (!live) { this.known.delete(symbol); return why; } // nothing exposed: forget any stale ownership
     const known = this.known.get(symbol);
     if (!known || known.side !== live.side) {
       this.unsafe.add(symbol);
