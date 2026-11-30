@@ -178,3 +178,10 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 - Pre-deploy: no open positions in A/GC/TS, kill switch off x3, no pending entry, no errors since the 10:06 deploy; next runs GC 11:00, A 12:00. Post-deploy (10:33): all 9 services healthy on c87910b, engines ticking, dashboard started without the "open without login" warning, collector connected. External HTTPS check of the dashboard not possible from this container (proxy refuses the host): owner to confirm the browser asks for a login.
 - Rollback: vps_docker_get -> vps_docker_create with the same content and environment, IMAGE_TAG=6b3a6b541fb7955f61659cc1de78872cb8cf68f7, and DASHBOARD_PASSWORD may stay (the old image ignores nothing; it simply uses it). Code: git revert c87910b 1fadc3b 0880b2c.
 - Gate count is now 8 of 8 (EXECUTION_UNSAFE added). A new gate now requires removing one.
+
+## Remaining-risk release 2026-11-30 10:46 UTC
+- Commits 6285164, 43f7f81, 9e5ef65, f0701d2 (main = f0701d2, CI green). IMAGE_TAG c87910b -> f0701d283607b6c193bc30ba18437be8a59b816c, environment unchanged.
+- #5 tick health: heartbeat/HEALTHCHECK_URL only for healthy ticks; Telegram after 5 bad ticks and on recovery. B04: market closes book entry+exit commissions. B01: paper funding per settlement (wallet only). Client ids now t<BOT_NAME>- (tA-, tGC-, tTS-); legacy te- stops are removed on flat symbols and adopted for own positions. Fill.reused: only reused/ambiguous fills are re-checked. Weight strategies refused outside paper.
+- Post-deploy 10:50: all 9 services healthy on f0701d2, engines logging healthy ticks, no positions open (A/GC/TS), report unchanged.
+- Rollback: same procedure with IMAGE_TAG=c87910b4d216e1b51a9fe783b3318e8043f67a0b (or 6b3a6b5 for the state before both releases).
+- Still open (owner decision): gate count 8/8.
