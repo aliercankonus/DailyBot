@@ -18,6 +18,9 @@ export class MarketDataSplit implements Exchange {
   getFilters(symbol: string) { return this.trading.getFilters(symbol); }
   getBalance() { return this.trading.getBalance(); }
   getPosition(symbol: string) { return this.trading.getPosition(symbol); }
+  getFundingFees(symbol: string, sinceMs: number) {
+    return this.trading.getFundingFees ? this.trading.getFundingFees(symbol, sinceMs) : Promise.reject(new Error("funding fees not supported"));
+  }
   prepareSymbol(symbol: string, leverage: number) { return this.trading.prepareSymbol(symbol, leverage); }
   marketOrder(p: Parameters<Exchange["marketOrder"]>[0]) { return this.trading.marketOrder(p); }
   placeStop(p: Parameters<Exchange["placeStop"]>[0]) { return this.trading.placeStop(p); }

@@ -5,7 +5,7 @@
 // STRATEGY_WINDOW closed candles.
 import type { Candle, OpenPositionView, Side, Signal } from "../core/types.js";
 import type { PositionRow, Repo } from "../db/repo.js";
-import { closingSide, openingSide, type AccountBalance, type Exchange, type Fill, type StopOrder } from "../exchange/types.js";
+import { closingSide, openingSide, type AccountBalance, type Exchange, type ExchangePosition, type Fill, type StopOrder } from "../exchange/types.js";
 import { evaluateGates } from "../risk/gates.js";
 import { sizePosition } from "../risk/sizing.js";
 import { STRATEGY_WINDOW, type Strategy } from "../strategy/types.js";
@@ -43,10 +43,24 @@ export interface EngineDeps {
   clientPrefix?: string;
   /** Short waits while re-checking a fresh fill (tests pass an instant one). */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Upper bound for any single database call made by the engine (default 5 s). A stalled
+   * PostgreSQL connection then fails fast instead of delaying protection or an emergency close.
+   */
+  dbTimeoutMs?: number;
 }
 
-/** What one tick achieved. Healthy only when every symbol was reconciled and nothing is pending repair. */
-export interface TickResult { healthy: boolean; problems: string[] }
+/**
+ * What one tick achieved. `completed` = the tick ran to the end (process liveness). `ready` = it is
+ * safe to keep trading (healthy or degraded). Status, worst first:
+ * - execution_unsafe: exposure without verified protection or ownership, a halt, a failed close;
+ * - database_unavailable: a database call failed or timed out (protection continued exchange-side);
+ * - exchange_unavailable: an exchange call failed and left work undone;
+ * - degraded: a minor problem that does not threaten open positions;
+ * - healthy.
+ */
+export type TickStatus = "healthy" | "degraded" | "execution_unsafe" | "exchange_unavailable" | "database_unavailable";
+export interface TickResult { status: TickStatus; ready: boolean; completed: true; healthy: boolean; problems: string[] }
 
 export interface KillSwitch { on: boolean; reason: string; at: number; source?: "engine" | "manual" }
 interface DayStart { day: string; equity: number }
@@ -126,7 +140,44 @@ export class Engine {
   /** Protection and the emergency close both failed and the kill switch could not be stored. */
   private halt: string | null = null;
   private lastAlert = new Map<string, number>();
-  constructor(private readonly d: EngineDeps) {
+  /** Symbols with exposure whose protection or ownership could not be verified this tick. */
+  private unsafe = new Set<string>();
+  /** A database / exchange call failed (or timed out) during this tick. */
+  private dbFailed = false;
+  private exFailed = false;
+  /**
+   * Last verified state of this engine's open positions (from the database), so an existing
+   * position can stay protected while PostgreSQL is unavailable. Lives only as long as the
+   * process: after a restart without the database, ownership is unknown and nothing is touched.
+   */
+  private known = new Map<string, PositionRow>();
+  private readonly d: EngineDeps;
+  constructor(deps: EngineDeps) {
+    const d = deps;
+    const dbMs = deps.dbTimeoutMs ?? 5_000;
+    // Every repo call is bounded and every failure recorded; methods are looked up per call so a
+    // repo patched after construction (tests) is still used.
+    const repo = new Proxy(deps.repo, {
+      get: (target, prop, recv) => {
+        const v = Reflect.get(target, prop, recv);
+        if (typeof v !== "function") return v;
+        return (...args: unknown[]) => {
+          const p = Promise.resolve().then(() => (v as (...a: unknown[]) => unknown).apply(target, args));
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const timeout = new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(`database call ${String(prop)} timed out after ${dbMs} ms`)), dbMs); });
+          return Promise.race([p, timeout]).catch((e) => { this.dbFailed = true; throw e; }).finally(() => clearTimeout(timer));
+        };
+      },
+    });
+    const exchange = new Proxy(deps.exchange, {
+      get: (target, prop, recv) => {
+        const v = Reflect.get(target, prop, recv);
+        if (typeof v !== "function") return v;
+        return (...args: unknown[]) => Promise.resolve().then(() => (v as (...a: unknown[]) => unknown).apply(target, args))
+          .catch((e) => { this.exFailed = true; throw e; });
+      },
+    });
+    this.d = { ...deps, repo, exchange };
     this.now = d.now ?? Date.now;
     this.newId = d.newId ?? (() => crypto.randomUUID());
     this.sleep = d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -137,6 +188,9 @@ export class Engine {
 
   async tick(): Promise<TickResult> {
     this.issues = new Map();
+    this.unsafe = new Set();
+    this.dbFailed = false;
+    this.exFailed = false;
     if (this.halt) {
       // The kill switch could not be stored earlier: try again; once stored, it governs.
       try {
@@ -181,13 +235,18 @@ export class Engine {
     return this.tickResult(true);
   }
 
-  /** A tick is healthy only if the balance was read, every symbol reconciled, and nothing needs repair. */
+  /** Classify the tick (see TickResult). */
   private tickResult(balanceOk: boolean): TickResult {
     const problems: string[] = [];
     if (!balanceOk) problems.push("balance unavailable");
     if (this.halt) problems.push(`halted: ${this.halt}`);
     for (const [symbol, issue] of this.issues) problems.push(`${symbol}: ${issue}`);
-    return { healthy: problems.length === 0, problems };
+    const status: TickStatus = this.halt || this.unsafe.size ? "execution_unsafe"
+      : this.dbFailed ? "database_unavailable"
+      : this.exFailed && problems.length ? "exchange_unavailable"
+      : problems.length || this.exFailed ? "degraded"
+      : "healthy";
+    return { status, ready: status === "healthy" || status === "degraded", completed: true, healthy: status === "healthy", problems };
   }
 
   /** Why new entries are unsafe right now, or null. */
@@ -219,10 +278,18 @@ export class Engine {
   async reconcile(symbol: string): Promise<string | null> {
     const ex = this.d.exchange;
     const { repo } = this.d;
-    const [db, live] = await Promise.all([repo.getOpenPosition(symbol), ex.getPosition(symbol)]);
+    // Exchange first: what is exposed must be known even when the database is not (F03).
+    const live = await ex.getPosition(symbol);
+    let db: PositionRow | null;
+    try {
+      db = await repo.getOpenPosition(symbol);
+    } catch (e) {
+      return this.reconcileWithoutDb(symbol, live, e);
+    }
     const pendingKey = `pendingEntry:${symbol}`;
 
     if (!db && !live) {
+      this.known.delete(symbol);
       const pending = await repo.getState<PendingEntry>(pendingKey);
       const fresh = !!pending && this.now() - pending.startedAt <= 10 * 60_000;
       if (pending && !fresh) await repo.setState(pendingKey, null);
@@ -233,6 +300,7 @@ export class Engine {
     }
 
     if (db && !live) {
+      this.known.delete(symbol);
       await this.recordExchangeClose(db);
       return null;
     }
@@ -245,6 +313,7 @@ export class Engine {
         await repo.setState(pendingKey, null);
         return null;
       }
+      this.unsafe.add(symbol);
       await this.tripKillSwitch(`Unknown ${live.side} position on ${symbol} (qty ${live.quantity}). Not opened by the bot; manual action required.`);
       return `unknown ${live.side} position`;
     }
@@ -253,14 +322,41 @@ export class Engine {
     const pos = db!;
     const lp = live!;
     if (pos.side !== lp.side) {
+      this.unsafe.add(symbol);
       await this.tripKillSwitch(`${symbol}: database says ${pos.side}, exchange says ${lp.side}.`);
       return `side mismatch (db ${pos.side}, exchange ${lp.side})`;
     }
+    let qtyIssue: string | null = null;
     if (Math.abs(pos.quantity - lp.quantity) > 1e-12) {
       await this.event("warn", "QTY_MISMATCH", symbol, `db ${pos.quantity} vs exchange ${lp.quantity}; adopting exchange quantity`);
-      await repo.updatePosition(pos.id, { quantity: lp.quantity });
+      // Protect the real exposure first; recording it must not stand in the way (F03).
       pos.quantity = lp.quantity;
+      try {
+        await repo.updatePosition(pos.id, { quantity: lp.quantity });
+      } catch (e) {
+        await this.persistFailure(symbol, `exchange quantity ${lp.quantity} not recorded`, e);
+        qtyIssue = `quantity ${lp.quantity} not recorded`;
+      }
     }
+    this.known.set(symbol, { ...pos });
+    // 1) Protection, exchange-side, before anything else that needs the database.
+    const protIssue = await this.ensureProtection(pos);
+    this.known.set(symbol, { ...pos });
+    if (pos.status === "CLOSED") return protIssue;
+    // 2) Backstop. Its bookkeeping lives in the database; if that fails the protection above stands.
+    try {
+      const r = await this.backstop(pos, lp);
+      if (r !== undefined) return r;
+    } catch (e) {
+      return protIssue ?? qtyIssue ?? `backstop check skipped: ${errMsg(e)}`;
+    }
+    return protIssue ?? qtyIssue;
+  }
+
+  /** Close at market when the mark price stays through the stop (the exchange stop did not fire). undefined = nothing to report. */
+  private async backstop(pos: PositionRow, lp: ExchangePosition): Promise<string | null | undefined> {
+    const { repo, exchange: ex } = this.d;
+    const symbol = pos.symbol;
     // Backstop for a stop that did not fire (e.g. Binance priceProtect suppresses STOP_MARKET while
     // mark and last price diverge in a crash, or an exchange glitch): if the mark price is through
     // the stop on two consecutive checks (>= one tick apart, so a stop that is filling right now
@@ -284,6 +380,16 @@ export class Engine {
     } else if ((await repo.getState<number>(breachKey)) != null) {
       await repo.setState(breachKey, null);
     }
+    return undefined;
+  }
+
+  /**
+   * Make sure one valid stop of ours protects `pos` (adopting an existing one, never duplicating),
+   * placing one or closing at market if none can be placed. Returns null when protected or flat.
+   */
+  private async ensureProtection(pos: PositionRow): Promise<string | null> {
+    const { repo, exchange: ex } = this.d;
+    const symbol = pos.symbol;
     // Protection check: one of OUR stops on the closing side must cover the whole quantity at a
     // trigger price at least as protective as the recorded stop. Quantity alone is not enough
     // (a leftover stop far away would otherwise count). A valid stop is adopted, never duplicated.
@@ -317,6 +423,40 @@ export class Engine {
       await this.cancelOurStops(symbol, ours.filter((s) => s.id !== pos.stopOrderId));
     }
     return issue;
+  }
+
+  /**
+   * The database could not be read (F03). Protection continues exchange-side for positions this
+   * process verified earlier (this.known). A position whose ownership cannot be verified is never
+   * touched: it is reported and entries are blocked.
+   */
+  private async reconcileWithoutDb(symbol: string, live: ExchangePosition | null, err: unknown): Promise<string> {
+    const ex = this.d.exchange;
+    const why = `database unavailable (${errMsg(err)})`;
+    if (!live) return why; // nothing exposed on this symbol
+    const known = this.known.get(symbol);
+    if (!known || known.side !== live.side) {
+      this.unsafe.add(symbol);
+      await this.alert(`own:${symbol}`, "error", `${symbol}: ${live.side} ${live.quantity} on the exchange while the database is unavailable; ownership cannot be verified, nothing is touched. Entries are blocked.`);
+      return `${why}; ownership of ${live.side} ${live.quantity} unverified`;
+    }
+    const pos: PositionRow = { ...known, quantity: live.quantity };
+    const tick = (await ex.getFilters(symbol)).tickSize;
+    const valid = validStops(await ex.getOpenStops(symbol), pos, pos.stop, tick, this.isOurs);
+    if (valid.length) return `${why}; position protected by stop ${valid[0]!.id}`;
+    await this.event("warn", "STOP_MISSING", symbol, `database unavailable; restoring the stop at ${pos.stop} from the last verified state`);
+    const placed = await this.placeProtection(pos, pos.stop, `R${this.now().toString(36)}`);
+    if (placed) {
+      this.known.set(symbol, { ...pos, stop: placed.stopPrice, stopOrderId: placed.id });
+      return `${why}; stop ${placed.id} restored (not recorded yet)`;
+    }
+    const r = await this.closeCore(pos, "STOP_PLACEMENT_FAILED", { emergency: true });
+    if (r.flat) {
+      this.known.delete(symbol);
+      return `${why}; unprotectable position closed (booked from the fills when the database returns)`;
+    }
+    this.unsafe.add(symbol);
+    return `${why}; position unprotected`;
   }
 
   /** The exchange no longer has the position: book the exit from the account's fills. */
@@ -353,12 +493,13 @@ export class Engine {
     const realized = exits.reduce((a, f) => a + f.realizedPnl, 0);
     const fees = fills.reduce((a, f) => a + f.commission, 0);
     const exitTime = exits.at(-1)!.time;
+    const funding = await this.positionFunding(db, exitTime);
     await repo.updatePosition(db.id, {
-      status: "CLOSED", exitPrice, exitTime, exitReason: "EXCHANGE_CLOSE", realizedPnl: realized - fees, fees,
+      status: "CLOSED", exitPrice, exitTime, exitReason: "EXCHANGE_CLOSE", realizedPnl: realized - fees + (funding ?? 0), fees,
     });
     await repo.setState(waitKey, null);
     await this.cancelOurStops(symbol, await ex.getOpenStops(symbol));
-    const msg = `${symbol} ${db.side} closed on exchange @ ${exitPrice.toFixed(4)}, pnl ${(realized - fees).toFixed(2)} USDT`;
+    const msg = `${symbol} ${db.side} closed on exchange @ ${exitPrice.toFixed(4)}, pnl ${(realized - fees + (funding ?? 0)).toFixed(2)} USDT`;
     await this.event("info", "POSITION_CLOSED", symbol, msg);
     await this.notify("info", msg);
   }
@@ -535,7 +676,14 @@ export class Engine {
       visible = await ex.getPosition(signal.symbol);
     }
     if (!visible) {
-      await this.event("warn", "ENTRY_FILL_NOT_VISIBLE", signal.symbol, `order ${fill.clientOrderId} reports ${fill.executedQty} filled but the exchange shows no position; not recording it`);
+      // Possibly a real fill whose position the exchange has not shown yet: protect it now on the
+      // exchange (deterministic S0 id), without a row. If the position appears, reconcile adopts it
+      // and this stop; if it never does (an old fill), reconcile removes the stop on the flat symbol.
+      const px = fill.avgPrice > 0 ? fill.avgPrice : signal.refPrice;
+      const provisional = this.buildRow(signal.symbol, pending, px, fill.executedQty);
+      const placed = await this.placeProtection(provisional, provisional.stop, "S0");
+      await this.event("warn", "ENTRY_FILL_NOT_VISIBLE", signal.symbol,
+        `order ${fill.clientOrderId} reports ${fill.executedQty} filled but the exchange shows no position; ${placed ? `provisional stop ${placed.id} placed` : "provisional stop could not be placed"}, not recorded until the position is visible`);
       this.issues.set(signal.symbol, `fill ${fill.clientOrderId} not visible on the exchange`);
       return;
     }
@@ -550,43 +698,55 @@ export class Engine {
     }
     await this.openPosition(signal.symbol, pending, entryPrice, fill.executedQty);
     await repo.setState(pendingKey, null);
+    // F04: protect the exposure the exchange actually shows, not only what the order reported.
+    const after = await ex.getPosition(signal.symbol).catch(() => null);
+    if (after && (after.side !== signal.side || Math.abs(after.quantity - fill.executedQty) > QTY_EPS)) {
+      await this.event("warn", "ENTRY_EXPOSURE_MISMATCH", signal.symbol, `order filled ${fill.executedQty}, exchange shows ${after.side} ${after.quantity}; reconciling now`);
+      const issue = await this.reconcile(signal.symbol);
+      if (issue) this.issues.set(signal.symbol, issue);
+    }
   }
 
-  /**
-   * A confirmed fill: protect it on the exchange FIRST (independent of the database), then record
-   * it. A protected fill whose row cannot be stored stays protected: the pending entry is kept and
-   * reconcile adopts the position and its stop later. An unprotectable fill is closed at market.
-   * Notifications come last.
-   */
-  private async openPosition(symbol: string, p: PendingEntry, entryPrice: number, quantity: number): Promise<void> {
+  private buildRow(symbol: string, p: PendingEntry, entryPrice: number, quantity: number): PositionRow {
     // Keep the planned risk distance relative to the actual fill price.
     const stop = p.side === "LONG" ? entryPrice - p.stopDistance : entryPrice + p.stopDistance;
-    const row: PositionRow = {
+    return {
       id: this.newId(), symbol, side: p.side, status: "OPEN",
       // The fill happens during the candle after the signal candle, as in the backtest.
       quantity, entryPrice, entryTime: p.startedAt, entryCandleOpenTime: p.candleOpenTime + this.d.cfg.intervalMs,
       initialStop: stop, stop, stopOrderId: null, leverage: p.leverage, riskAmount: p.stopDistance * quantity,
       exitPrice: null, exitTime: null, exitReason: null, realizedPnl: null, fees: null, strategy: this.d.strategy.name,
     };
-    const placed = await this.placeProtection(row, stop, "S0");
-    if (placed) {
-      row.stop = placed.stopPrice;
-      row.stopOrderId = placed.id;
+  }
+
+  /**
+   * A confirmed fill: protect it on the exchange FIRST, independent of the database. If no stop can
+   * be placed, close at market immediately (F01): the database is written afterwards and never
+   * delays the close. A protected fill whose row cannot be stored stays protected: the pending
+   * entry is kept and reconcile adopts the position and its stop. Notifications come last.
+   */
+  private async openPosition(symbol: string, p: PendingEntry, entryPrice: number, quantity: number): Promise<void> {
+    const row = this.buildRow(symbol, p, entryPrice, quantity);
+    const placed = await this.placeProtection(row, row.stop, "S0");
+    if (!placed) {
+      const r = await this.closeCore(row, "STOP_PLACEMENT_FAILED", { emergency: true });
+      if (!r.flat) this.known.set(symbol, { ...row }); // still exposed: keep ownership for protection retries
+      try {
+        await this.d.repo.insertPosition(r.flat && r.patch ? { ...row, ...r.patch } : row);
+      } catch (e) {
+        await this.persistFailure(symbol, r.flat ? `${p.side} ${quantity} was closed at market but its row could not be stored` : `unprotected ${p.side} ${quantity} could not be recorded`, e);
+        if (!r.flat) throw e; // pending stays: reconcile adopts and retries protection
+      }
+      return;
     }
+    row.stop = placed.stopPrice;
+    row.stopOrderId = placed.id;
+    this.known.set(symbol, { ...row });
     try {
       await this.d.repo.insertPosition(row);
     } catch (e) {
-      if (placed) {
-        await this.persistFailure(symbol, `${p.side} ${quantity} @ ${entryPrice} is protected by stop ${placed.id} but its row could not be stored; reconcile adopts it`, e);
-      } else {
-        // Neither protected nor recorded: flatten now. The exchange keeps the fills.
-        await this.closeAtMarket(row, "STOP_PLACEMENT_FAILED", { emergency: true, persist: false });
-      }
+      await this.persistFailure(symbol, `${p.side} ${quantity} @ ${entryPrice} is protected by stop ${placed.id} but its row could not be stored; reconcile adopts it`, e);
       throw e;
-    }
-    if (!placed) {
-      await this.closeAtMarket(row, "STOP_PLACEMENT_FAILED", { emergency: true });
-      return;
     }
     const msg = `${symbol} ${p.side} ${quantity} @ ${entryPrice} | stop ${row.stop.toFixed(4)} | ${p.leverage}x | risk ${row.riskAmount.toFixed(2)} USDT`;
     await this.event("info", "POSITION_OPENED", symbol, msg, { reason: p.reason });
@@ -656,29 +816,45 @@ export class Engine {
   }
 
   /**
-   * Exchange part of protection, no database access. An order with this client id that already
-   * exists (lost response, process restart) is reused. Each failed placement is followed by a
-   * query, because the exchange may have accepted it. At most MAX_STOP_ATTEMPTS placements.
+   * Exchange part of protection, no database access. A stop with this client id that already exists
+   * (lost response, process restart) is reused. Each failed placement is followed by a lookup, as the
+   * exchange may have accepted it. Lookups distinguish PRESENT, ABSENT and UNKNOWN (the query itself
+   * failed): UNKNOWN is never read as "no stop"; it is re-queried once and, if still unknown, reported
+   * (PROTECTION_UNKNOWN) and treated as unprotected, so the caller closes (fail-safe: flat is safe).
+   * On Binance a retry with the same client id cannot create a second stop (duplicate id rejected,
+   * then found by the adapter). At most MAX_STOP_ATTEMPTS placements.
    */
   private async placeProtection(pos: PositionRow, stopPrice: number, suffix: string): Promise<StopOrder | null> {
     const ex = this.d.exchange;
     const id = this.cid(pos.symbol, pos.entryCandleOpenTime, suffix);
-    const byId = async () => (await ex.getOpenStops(pos.symbol).catch(() => [] as StopOrder[]))
-      .find((s) => s.clientId === id && s.side === closingSide(pos.side) && s.quantity >= pos.quantity - QTY_EPS);
-    const existing = await byId();
-    if (existing) return existing;
+    const lookup = async (): Promise<{ state: "PRESENT"; stop: StopOrder } | { state: "ABSENT" } | { state: "UNKNOWN"; error: unknown }> => {
+      try {
+        const stop = (await ex.getOpenStops(pos.symbol)).find((s) => s.clientId === id && s.side === closingSide(pos.side) && s.quantity >= pos.quantity - QTY_EPS);
+        return stop ? { state: "PRESENT", stop } : { state: "ABSENT" };
+      } catch (error) {
+        return { state: "UNKNOWN", error };
+      }
+    };
+    const pre = await lookup();
+    if (pre.state === "PRESENT") return pre.stop;
+    let unknown: unknown = null;
     for (let attempt = 1; attempt <= MAX_STOP_ATTEMPTS; attempt++) {
       try {
         return await ex.placeStop({ symbol: pos.symbol, side: closingSide(pos.side), quantity: pos.quantity, stopPrice, clientId: id });
       } catch (e) {
         await this.event("error", "STOP_FAILED", pos.symbol, `stop @ ${stopPrice} attempt ${attempt}/${MAX_STOP_ATTEMPTS} failed: ${errMsg(e)}`);
-        const found = await byId();
-        if (found) {
-          await this.event("warn", "STOP_FOUND_AFTER_ERROR", pos.symbol, `stop ${found.id} exists despite the error; using it`);
-          return found;
+        let after = await lookup();
+        if (after.state === "UNKNOWN") after = await lookup(); // one bounded re-query
+        if (after.state === "PRESENT") {
+          await this.event("warn", "STOP_FOUND_AFTER_ERROR", pos.symbol, `stop ${after.stop.id} exists despite the error; using it`);
+          return after.stop;
         }
+        unknown = after.state === "UNKNOWN" ? after.error : null;
         if (wouldTriggerNow(e)) break; // price is already through the stop: retrying cannot help
       }
+    }
+    if (unknown !== null) {
+      await this.event("error", "PROTECTION_UNKNOWN", pos.symbol, `stop ${id} could not be verified (${errMsg(unknown)}); treating the position as unprotected`);
     }
     return null;
   }
@@ -697,6 +873,7 @@ export class Engine {
     const text = `CRITICAL ${symbol}: ${what}. The position may be unprotected; manual action required.`;
     console.error(JSON.stringify({ level: "fatal", msg: text, time: new Date(this.now()).toISOString() }));
     this.issues.set(symbol, text);
+    this.unsafe.add(symbol);
     await this.alert(`critical:${symbol}`, "error", text);
     try {
       await this.tripKillSwitch(text);
@@ -731,6 +908,26 @@ export class Engine {
    * reconcile books the exit from the account's fills.
    */
   async closeAtMarket(pos: PositionRow, reason: string, opts: { recheckOnFailure?: boolean; emergency?: boolean; persist?: boolean } = {}): Promise<boolean> {
+    const r = await this.closeCore(pos, reason, opts);
+    if (r.flat) this.known.delete(pos.symbol);
+    if (!r.flat || !r.patch) return r.flat;
+    if (opts.persist !== false) {
+      try {
+        await this.d.repo.updatePosition(pos.id, r.patch);
+      } catch (e) {
+        await this.persistFailure(pos.symbol, `closed on the exchange (${reason}) but not recorded; reconcile books it from the fills`, e);
+      }
+    } else {
+      await this.event("error", "CLOSED_UNRECORDED", pos.symbol, `${pos.side} closed at market (${reason}) @ ${r.patch.exitPrice ?? "unknown"}; no position row exists`);
+    }
+    return true;
+  }
+
+  /**
+   * Exchange part of a market close, with no database write except best-effort events. Returns
+   * whether the position is flat and, when this engine closed it, the row patch (net PnL).
+   */
+  private async closeCore(pos: PositionRow, reason: string, opts: { recheckOnFailure?: boolean; emergency?: boolean } = {}): Promise<{ flat: boolean; patch: Partial<PositionRow> | null }> {
     const ex = this.d.exchange;
     const attempts = opts.emergency ? MAX_CLOSE_ATTEMPTS : 1;
     let lastErr: unknown = null;
@@ -753,7 +950,7 @@ export class Engine {
           const still = await ex.getPosition(pos.symbol).catch(() => undefined);
           if (still === null) {
             await this.event("warn", "CLOSE_RACED", pos.symbol, `market close (${reason}) rejected but the position is already gone: ${errMsg(e)}`);
-            return true;
+            return { flat: true, patch: null };
           }
         }
         continue;
@@ -771,32 +968,23 @@ export class Engine {
         // Keep the row open; reconcile adopts the remaining quantity and re-protects it.
         this.issues.set(pos.symbol, `partial close ${fill.executedQty} of ${pos.quantity}`);
         if (opts.emergency) await this.criticalFailure(pos.symbol, `emergency close (${reason}) only partly filled`);
-        return false;
+        return { flat: false, patch: null };
       }
       await this.cancelOurStops(pos.symbol, await ex.getOpenStops(pos.symbol).catch(() => [] as StopOrder[]));
       const exitPrice: number | null = unpriced || !(doneQty > 0) ? null : doneValue / doneQty;
       if (exitPrice === null) {
         await this.event("error", "FILL_PRICE_MISSING", pos.symbol, `market close (${reason}) filled without a price; PnL unknown, check the exchange trade history`);
       }
+      const exitTime = this.now();
       const gross = exitPrice === null ? null : (pos.side === "LONG" ? exitPrice - pos.entryPrice : pos.entryPrice - exitPrice) * doneQty;
-      // Same accounting as an exchange-side close (recordExchangeClose): commissions of all the
-      // position's fills since just before the entry order, entry and exit, are subtracted.
+      // Same accounting as an exchange-side close (recordExchangeClose): commissions of the position's
+      // own fills (entry and exit) and the funding paid or received while it was open.
       const fees = await this.positionFees(pos, doneQty);
-      const realizedPnl = gross === null ? null : fees === null ? gross : gross - fees;
+      const funding = await this.positionFunding(pos, exitTime);
+      const realizedPnl = gross === null ? null : gross - (fees ?? 0) + (funding ?? 0);
       pos.status = "CLOSED";
-      if (opts.persist !== false) {
-        try {
-          await this.d.repo.updatePosition(pos.id, {
-            status: "CLOSED", exitPrice, exitTime: this.now(), exitReason: reason, realizedPnl, fees,
-          });
-        } catch (e) {
-          await this.persistFailure(pos.symbol, `closed on the exchange (${reason}) but not recorded; reconcile books it from the fills`, e);
-        }
-      } else {
-        await this.event("error", "CLOSED_UNRECORDED", pos.symbol, `${pos.side} ${fill.executedQty} closed at market (${reason}) @ ${exitPrice ?? "unknown"}; no position row exists`);
-      }
       await this.notify("warn", `${pos.symbol} closed at market (${reason}) @ ${exitPrice ?? "unknown price"}`);
-      return true;
+      return { flat: true, patch: { status: "CLOSED", exitPrice, exitTime, exitReason: reason, realizedPnl, fees } };
     }
     if (opts.emergency) {
       await this.criticalFailure(pos.symbol, `stop placement and ${attempts} market close attempts failed (${reason}): ${errMsg(lastErr)}`);
@@ -804,7 +992,26 @@ export class Engine {
       // Could not close and could not protect: stop all trading and alert a human.
       await this.tripKillSwitch(`${pos.symbol}: market close failed (${reason}): ${errMsg(lastErr)}`);
     }
-    return false;
+    return { flat: false, patch: null };
+  }
+
+  /**
+   * Funding paid (negative) or received (positive) while the position was open, from the account's
+   * income history; null (flagged FUNDING_UNKNOWN, PnL then excludes funding) when unavailable.
+   */
+  private async positionFunding(pos: PositionRow, untilMs: number): Promise<number | null> {
+    const ex = this.d.exchange;
+    if (typeof ex.getFundingFees !== "function") {
+      await this.event("warn", "FUNDING_UNKNOWN", pos.symbol, "this exchange does not report funding; PnL excludes funding");
+      return null;
+    }
+    try {
+      const rows = await ex.getFundingFees(pos.symbol, pos.entryTime);
+      return rows.filter((f) => f.time >= pos.entryTime && f.time <= untilMs).reduce((a, f) => a + f.amount, 0);
+    } catch (e) {
+      await this.event("warn", "FUNDING_UNKNOWN", pos.symbol, `funding history unavailable; PnL excludes funding: ${errMsg(e)}`);
+      return null;
+    }
   }
 
   /**
@@ -858,9 +1065,14 @@ export class Engine {
   }
 
   /** Never throws: a logging failure must not abort position handling. */
+  /**
+   * Never throws and never blocks: the write is started and not awaited (the repo call is bounded),
+   * so a stalled database cannot delay protection or an emergency close. Errors are logged.
+   */
   private async event(level: "info" | "warn" | "error", kind: string, symbol: string | null, message: string, data?: unknown) {
     try {
-      await this.d.repo.recordEvent({ level, kind, symbol, message, data, createdAt: this.now() });
+      void this.d.repo.recordEvent({ level, kind, symbol, message, data, createdAt: this.now() })
+        .catch((e) => console.error(JSON.stringify({ level: "error", msg: "event write failed", kind, symbol, message, error: errMsg(e) })));
     } catch (e) {
       console.error(JSON.stringify({ level: "error", msg: "event write failed", kind, symbol, message, error: errMsg(e) }));
     }

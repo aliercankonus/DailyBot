@@ -4,12 +4,14 @@
 // throw as healthy, so an engine unable to manage its orders still looked fine.
 import type { TickResult } from "./engine.js";
 
-export interface HealthVerdict { healthy: boolean; problems: string[] }
+/** `healthy` here means READY to keep trading (status healthy or degraded). */
+export interface HealthVerdict { healthy: boolean; status: string; problems: string[] }
 
-/** `void` = an engine without a tick result (weights engine): healthy if it did not throw. */
-export function assessTick(result: TickResult | void): HealthVerdict {
-  if (!result) return { healthy: true, problems: [] };
-  return { healthy: result.healthy, problems: result.problems };
+/** `void` = an engine without a tick result (weights engine): ready if it did not throw. */
+export function assessTick(result: TickResult | void | { healthy: boolean; problems: string[]; ready?: boolean; status?: string }): HealthVerdict {
+  if (!result) return { healthy: true, status: "healthy", problems: [] };
+  const ready = "ready" in result && result.ready !== undefined ? result.ready : result.healthy;
+  return { healthy: ready, status: ("status" in result && result.status) || (ready ? "healthy" : "unhealthy"), problems: result.problems };
 }
 
 /** Counts consecutive bad ticks and says when to alert: once at `alertAfter`, once on recovery. */

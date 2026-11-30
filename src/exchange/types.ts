@@ -57,7 +57,12 @@ export interface FundingPoint {
   time: number;
   /** Fraction per 8h; positive means longs pay shorts. */
   rate: number;
+  /** Mark price used for the settlement, when the source reports it. */
+  markPrice?: number;
 }
+
+/** A funding settlement booked on the account: paid (negative) or received (positive), USDT. */
+export interface FundingFee { time: number; amount: number }
 
 export interface TradeFill {
   time: number;
@@ -97,6 +102,8 @@ export interface Exchange {
   getFills(symbol: string, sinceMs: number): Promise<TradeFill[]>;
   /** Settled funding rates since `startTime`, oldest first (public data). */
   getFundingHistory(symbol: string, startTime: number): Promise<FundingPoint[]>;
+  /** Funding this account paid or received on `symbol` since `sinceMs`, oldest first (optional). */
+  getFundingFees?(symbol: string, sinceMs: number): Promise<FundingFee[]>;
 }
 
 export const closingSide = (side: Side): "BUY" | "SELL" => (side === "LONG" ? "SELL" : "BUY");

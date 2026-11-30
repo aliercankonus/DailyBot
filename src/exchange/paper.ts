@@ -12,7 +12,7 @@
 import type { Candle } from "../core/types.js";
 import { floorToStep } from "../risk/precision.js";
 import { closingSide } from "./types.js";
-import type { AccountBalance, Exchange, ExchangePosition, Fill, StopOrder, SymbolFilters, TradeFill, FundingPoint } from "./types.js";
+import type { AccountBalance, Exchange, ExchangePosition, Fill, StopOrder, SymbolFilters, TradeFill, FundingPoint, FundingFee } from "./types.js";
 
 export interface MarketData {
   getServerTime(): Promise<number>;
@@ -40,6 +40,8 @@ export interface PaperState {
   lastFunding?: Record<string, number>;
   /** Net funding paid by this account so far (negative = received), for reporting. */
   fundingPaid?: number;
+  /** Funding booked per symbol (amount: paid negative, received positive), like an account income history. */
+  fundingLog?: Record<string, FundingFee[]>;
 }
 
 export const MAINT_MARGIN_RATE = 0.005;
@@ -91,12 +93,17 @@ export class PaperExchange implements Exchange {
       const since = last[symbol];
       const due = points.filter((f) => f.time > since && f.time <= now && Number.isFinite(f.rate)).sort((a, b) => a.time - b.time);
       if (!due.length) return;
-      const mark = await this.md.getMarkPrice(symbol);
-      if (!(mark > 0)) return;
+      // The settlement's own mark price when the source reports it (Binance does), else the current mark.
+      const needMark = due.some((f) => !(f.markPrice! > 0));
+      const mark = needMark ? await this.md.getMarkPrice(symbol) : 0;
+      if (needMark && !(mark > 0)) return;
+      const log = ((this.state.fundingLog ??= {})[symbol] ??= []);
       for (const f of due) {
-        const paid = f.rate * pos.quantity * mark * (pos.side === "LONG" ? 1 : -1);
+        const px = f.markPrice! > 0 ? f.markPrice! : mark;
+        const paid = f.rate * pos.quantity * px * (pos.side === "LONG" ? 1 : -1);
         this.state.wallet -= paid;
         this.state.fundingPaid = (this.state.fundingPaid ?? 0) + paid;
+        log.push({ time: f.time, amount: -paid });
       }
       last[symbol] = due.at(-1)!.time;
     } catch {
@@ -192,6 +199,10 @@ export class PaperExchange implements Exchange {
 
   getFundingHistory(symbol: string, startTime: number): Promise<FundingPoint[]> {
     return this.md.getFundingHistory(symbol, startTime);
+  }
+
+  async getFundingFees(symbol: string, sinceMs: number): Promise<FundingFee[]> {
+    return (this.state.fundingLog?.[symbol] ?? []).filter((f) => f.time >= sinceMs);
   }
 
   async getFills(symbol: string, sinceMs: number): Promise<TradeFill[]> {

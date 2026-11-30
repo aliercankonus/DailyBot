@@ -434,3 +434,18 @@ describe("getMarkPrice", () => {
     expect(await client(impl).getMarkPrice("BTCUSDT")).toBe(61000.5);
   });
 });
+
+describe("funding fees (Phase 6)", () => {
+  it("reads FUNDING_FEE income for the symbol, signed, and maps settlement mark prices", async () => {
+    const { impl, calls } = router({
+      "GET /fapi/v1/income": { body: [{ symbol: "BTCUSDT", incomeType: "FUNDING_FEE", income: "-0.0123", time: 1700000000000 }] },
+      "GET /fapi/v1/fundingRate": { body: [{ symbol: "BTCUSDT", fundingTime: 1700000000000, fundingRate: "0.0001", markPrice: "61000.5" }] },
+    });
+    const ex = client(impl);
+    expect(await ex.getFundingFees("BTCUSDT", 1)).toEqual([{ time: 1700000000000, amount: -0.0123 }]);
+    const c = calls.find((x) => x.path === "/fapi/v1/income")!;
+    expect(c.params.get("incomeType")).toBe("FUNDING_FEE");
+    expect(c.params.get("signature")).toBeTruthy();
+    expect(await ex.getFundingHistory("BTCUSDT", 1)).toEqual([{ time: 1700000000000, rate: 0.0001, markPrice: 61000.5 }]);
+  });
+});

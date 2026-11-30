@@ -16,7 +16,10 @@ import { registerEngineAccount } from "../db/accountRegistry.js";
 
 const ENGINE_LOCK_ID = 727_001;
 /** mtime is checked by the compose healthcheck (stale after 5 minutes). */
+/** Readiness: written only after a tick that left the engine ready to trade (the container healthcheck reads it). */
 const HEARTBEAT_FILE = "/tmp/engine-heartbeat";
+/** Liveness: written after every tick that ran to the end, whatever its status. */
+const ALIVE_FILE = "/tmp/engine-alive";
 const SHUTDOWN_DEADLINE_MS = 45_000;
 const LOCK_CHECK_TIMEOUT_MS = 10_000;
 const STARTUP_FAILURE_DELAY_MS = 30_000;
@@ -58,7 +61,7 @@ if (cfg.MODE !== "paper" && cfg.ALLOW_UNREGISTERED_ACCOUNT === "1") {
 }
 const baseNotifier = makeNotifier(cfg);
 const notifier = cfg.BOT_NAME ? { send: (level: Parameters<typeof baseNotifier.send>[0], text: string) => baseNotifier.send(level, `[${cfg.BOT_NAME}] ${text}`) } : baseNotifier;
-const pool = makePool(cfg);
+const pool = makePool(cfg, { bounded: true });
 const lockClient = await pool.connect();
 // If the session holding the advisory lock dies, the lock is gone: another engine may start.
 lockClient.on("error", (e) => {
@@ -126,6 +129,8 @@ async function tick(engine: { tick(): Promise<TickResult | void> }) {
   running = true;
   const t0 = Date.now();
   let ok = false;
+  let completed = false;
+  let status = "failed";
   try {
     // Cheap liveness probe on the lock session: if it fails the lock may be lost.
     try {
@@ -136,23 +141,26 @@ async function tick(engine: { tick(): Promise<TickResult | void> }) {
       process.exit(1);
     }
     const verdict = assessTick(await engine.tick());
+    completed = true;
     ok = verdict.healthy;
+    status = verdict.status;
     const h = health.record(verdict);
-    if (!ok) log("error", "tick unhealthy", { problems: verdict.problems, consecutive: h.consecutive });
-    if (h.alert === "unhealthy") await notifier.send("error", `Engine unhealthy for ${h.consecutive} ticks: ${verdict.problems.join("; ").slice(0, 500)}`);
+    if (!ok) log("error", "tick not ready", { status, problems: verdict.problems, consecutive: h.consecutive });
+    if (h.alert === "unhealthy") await notifier.send("error", `Engine not ready for ${h.consecutive} ticks (${status}): ${verdict.problems.join("; ").slice(0, 500)}`);
     if (h.alert === "recovered") await notifier.send("info", "Engine healthy again");
   } catch (e) {
     const msg = errMsg(e);
-    const h = health.record({ healthy: false, problems: [msg] });
+    const h = health.record({ healthy: false, status: "failed", problems: [msg] });
     log("error", "tick failed", { error: msg, consecutive: h.consecutive });
     if (h.alert === "unhealthy") await notifier.send("error", `Engine: ${h.consecutive} consecutive tick failures. Last: ${msg}`);
   } finally {
     // Paper fills already happened in memory, so persist even after a failed tick. The heartbeat
     // and the external ping are written only for a HEALTHY tick (see src/engine/health.ts).
     const persisted = await persistSafely(ok ? "tick" : "failed tick");
+    if (completed) await writeFile(ALIVE_FILE, String(Date.now())).catch((e) => log("error", "liveness write failed", { error: errMsg(e) }));
     if (ok && persisted) {
       await writeFile(HEARTBEAT_FILE, String(Date.now())).catch((e) => log("error", "heartbeat write failed", { error: errMsg(e) }));
-      log("info", "tick", { ms: Date.now() - t0, mode: cfg.MODE });
+      log("info", "tick", { ms: Date.now() - t0, mode: cfg.MODE, status });
       await pingHealthcheck();
     }
     running = false;

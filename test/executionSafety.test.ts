@@ -275,9 +275,12 @@ describe("entries are blocked while execution state is inconsistent", () => {
     const id = clientId("BTCUSDT", candle.openTime, "E");
     ex.orders.set(id, { orderId: "OLD", clientOrderId: id, status: "FILLED", executedQty: 1, avgPrice: 100 });
     await engine.tick();
-    expect(await repo.getOpenPosition("BTCUSDT")).toBeNull();
-    expect(ex.stops).toHaveLength(0);
+    expect(await repo.getOpenPosition("BTCUSDT")).toBeNull(); // never recorded as a position
     expect(repo.events.some((e) => e.kind === "ENTRY_FILL_NOT_VISIBLE")).toBe(true);
+    // A provisional exchange stop guards a possibly-real fill; it is removed on the flat symbol next tick.
+    ex.now += 11 * 60_000;
+    await engine.tick();
+    expect(ex.stops).toHaveLength(0);
   });
 
   it("an unpersisted fill on one symbol blocks a second entry in the same tick", async () => {

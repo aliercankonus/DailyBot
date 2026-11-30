@@ -293,3 +293,17 @@ describe("paper funding never blocks stops", () => {
     expect(ex.state.wallet).toBe(1000); // not charged yet; retried later
   });
 });
+
+describe("paper funding uses the settlement's own mark price and logs income (Phase 6)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  it("charges rate x qty x settlement mark and reports it like an account income history", async () => {
+    at(T0);
+    const mark = { v: 100 };
+    const ex = new PaperExchange({ ...md(mark, []), getFundingHistory: async () => [{ time: T0 + 8 * 3600_000, rate: 0.001, markPrice: 120 }] }, newPaperState(1000), { takerFee: 0, slippage: 0 });
+    await order(ex, "BUY", 1, "o");
+    at(T0 + 9 * 3600_000);
+    await ex.getOpenStops(S);
+    expect(ex.state.wallet).toBeCloseTo(1000 - 0.12, 9); // 0.001 x 1 x 120, not the current mark 100
+    expect(await ex.getFundingFees(S, T0)).toEqual([{ time: T0 + 8 * 3600_000, amount: expect.closeTo(-0.12, 9) }]);
+  });
+});

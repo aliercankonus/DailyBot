@@ -1,5 +1,8 @@
-// The complete list of entry gates. Hard limit: 8. A new gate may only be added
-// if one is removed (see CLAUDE.md). Each gate returns a single reason code.
+// The complete list of entry gates. Each gate returns a single reason code.
+// Hard limit: 8 STRATEGY/RISK gates (everything below EXECUTION_UNSAFE). A new one may only be
+// added if one is removed (see CLAUDE.md). The cap exists to stop strategy filtering creeping in;
+// EXECUTION_UNSAFE is an execution-safety invariant, not a strategy filter, and does not count
+// toward it (owner decision 2026-11-30).
 export interface GateContext {
   killSwitch: boolean;
   dataFresh: boolean;

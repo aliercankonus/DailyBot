@@ -8,8 +8,15 @@ import type { Exchange } from "../exchange/types.js";
 import { MarketDataSplit } from "../exchange/marketDataSplit.js";
 import { consoleNotifier, telegramNotifier, type Notifier } from "../notify/notifier.js";
 
-export function makePool(cfg: Pick<AppConfig, "DATABASE_URL">) {
-  const pool = new pg.Pool({ connectionString: cfg.DATABASE_URL, max: 5, keepAlive: true });
+/**
+ * `bounded`: the trading engine's pool. Connecting and every query are time-limited, so a stalled
+ * PostgreSQL fails fast instead of hanging the tick (the engine bounds each call as well).
+ */
+export function makePool(cfg: Pick<AppConfig, "DATABASE_URL">, opts: { bounded?: boolean } = {}) {
+  const pool = new pg.Pool({
+    connectionString: cfg.DATABASE_URL, max: 5, keepAlive: true,
+    ...(opts.bounded ? { connectionTimeoutMillis: 5_000, query_timeout: 10_000, statement_timeout: 10_000 } : {}),
+  });
   // An idle client losing its connection emits 'error' on the pool; unhandled, it would crash the process.
   pool.on("error", (e) => {
     console.error(JSON.stringify({ level: "error", msg: "postgres pool error", error: e.message, time: new Date().toISOString() }));

@@ -23,7 +23,7 @@
 - The exchange is the source of truth. Every order goes through the `Exchange` interface (`src/exchange/types.ts`); Binance and paper both implement it.
 - Every order uses a deterministic client id from `clientId()` so retries never double-enter.
 - A position must never be left without a stop: `protectOrClose()` either places the stop or closes at market; if both fail it turns the kill switch on.
-- Gates live only in `src/risk/gates.ts`. **Hard cap: 8 gates. A new gate requires removing one.** No symbol- or side-specific special cases, no "probe/bypass/override" exceptions.
+- Gates live only in `src/risk/gates.ts`. **Hard cap: 8 strategy/risk gates. A new gate requires removing one.** The execution-safety invariant `EXECUTION_UNSAFE` is not a strategy filter and is outside the cap (owner, 2026-11-30). No symbol- or side-specific special cases, no "probe/bypass/override" exceptions.
 - A strategy or parameter change is not done until `npm run backtest` has been re-run and the out-of-sample result is recorded in `PROGRESS.md`.
 - Quantities and prices sent to Binance go through `src/risk/precision.ts`.
 

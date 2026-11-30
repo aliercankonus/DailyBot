@@ -9,7 +9,7 @@
 import { createHmac } from "node:crypto";
 import type { Candle } from "../core/types.js";
 import { ceilToStep, floorToStep, fmt } from "../risk/precision.js";
-import type { AccountBalance, Exchange, ExchangePosition, Fill, StopOrder, SymbolFilters, TradeFill, FundingPoint } from "./types.js";
+import type { FundingFee, AccountBalance, Exchange, ExchangePosition, Fill, StopOrder, SymbolFilters, TradeFill, FundingPoint } from "./types.js";
 
 export type StopOrderApi = "algo" | "legacy";
 
@@ -442,7 +442,23 @@ export class BinanceFutures implements Exchange {
     let cursor = startTime;
     for (let page = 0; page < 50; page++) {
       const rows = await this.request<any[]>("GET", "/fapi/v1/fundingRate", { symbol, startTime: cursor, limit: 1000 });
-      for (const r of rows) out.push({ time: Number(r.fundingTime), rate: Number(r.fundingRate) });
+      for (const r of rows) {
+        const mark = Number(r.markPrice);
+        out.push({ time: Number(r.fundingTime), rate: Number(r.fundingRate), ...(Number.isFinite(mark) && mark > 0 ? { markPrice: mark } : {}) });
+      }
+      if (rows.length < 1000) break;
+      cursor = out.at(-1)!.time + 1;
+    }
+    return out;
+  }
+
+  /** Funding settlements booked on this account (income type FUNDING_FEE), oldest first. */
+  async getFundingFees(symbol: string, sinceMs: number): Promise<FundingFee[]> {
+    const out: FundingFee[] = [];
+    let cursor = sinceMs;
+    for (let page = 0; page < 20; page++) {
+      const rows = await this.request<any[]>("GET", "/fapi/v1/income", { symbol, incomeType: "FUNDING_FEE", startTime: cursor, limit: 1000 }, true);
+      for (const r of rows) out.push({ time: Number(r.time), amount: Number(r.income) });
       if (rows.length < 1000) break;
       cursor = out.at(-1)!.time + 1;
     }

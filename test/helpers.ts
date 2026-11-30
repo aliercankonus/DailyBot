@@ -97,6 +97,9 @@ export class FakeExchange implements Exchange {
   async getOpenStops(symbol: string) { return this.stops.filter((s) => s.symbol === symbol); }
   async getFills(symbol: string, since: number) { return (this.fills[symbol] ?? []).filter((f) => f.time >= since); }
   funding: Record<string, { time: number; rate: number }[]> = {};
+  /** Funding paid (negative) or received (positive) per settlement, as the account's income history reports it. */
+  fundingFees: Record<string, { time: number; amount: number }[]> = {};
+  async getFundingFees(symbol: string, since: number) { return (this.fundingFees[symbol] ?? []).filter((f) => f.time >= since); }
   fundingCalls = 0;
   async getFundingHistory(symbol: string, start: number) {
     this.fundingCalls++;
