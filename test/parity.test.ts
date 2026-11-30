@@ -93,3 +93,13 @@ describe.each(BOTS)("parity %s (%s)", (bot, name) => {
     expect(r.live!.exitReason).toBe("FILLED_THROUGH_STOP");
   });
 });
+
+describe("risk stays within the plan when the fill lands farther from the stop", () => {
+  it.each(BOTS)("%s: a +2% fill above the expected price is reduced to about the planned risk", async (bot, name) => {
+    const r = await run(bot, name, 0.02);
+    const risk = r.live!.quantity * Math.abs(r.live!.entryPrice - r.live!.initialStop);
+    const planned = r.bt!.quantity * Math.abs(r.bt!.entryPrice - r.bt!.initialStop); // backtest sized at this fill
+    expect(risk).toBeLessThanOrEqual(planned * 1.25 + 1e-9);
+    expect(risk).toBeGreaterThan(planned * 0.5);
+  });
+});

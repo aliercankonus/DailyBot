@@ -8,6 +8,7 @@ import type { PositionRow, Repo } from "../db/repo.js";
 import { closingSide, openingSide, type AccountBalance, type Exchange, type ExchangePosition, type Fill, type StopOrder } from "../exchange/types.js";
 import { evaluateGates } from "../risk/gates.js";
 import { sizePosition } from "../risk/sizing.js";
+import { floorToStep } from "../risk/precision.js";
 import { STRATEGY_WINDOW, type Strategy } from "../strategy/types.js";
 import { attachFunding } from "../data/funding.js";
 import type { Notifier } from "../notify/notifier.js";
@@ -83,6 +84,8 @@ export interface PendingEntry {
   stopDistance: number;
   /** The strategy's stop price. Kept as is, exactly as the backtest keeps it (parity, 2026-11-30). */
   stop?: number;
+  /** Risk (USDT) the order was sized for: quantity x |expected fill - stop|. */
+  plannedRisk?: number;
   leverage: number;
   startedAt: number;
   reason: string;
@@ -98,6 +101,8 @@ const BREACH_MAX_AGE_MS = 5 * 60_000;
 /** Bounded recovery: stop placements per protection attempt, market-close attempts per emergency close. */
 const MAX_STOP_ATTEMPTS = 2;
 const MAX_CLOSE_ATTEMPTS = 2;
+/** A fill may carry up to this multiple of the planned risk (fees/rounding) before it is reduced. */
+const RISK_TOLERANCE = 1.25;
 /** The same alert is re-sent at most this often while a problem persists. */
 const ALERT_REPEAT_MS = 10 * 60_000;
 
@@ -662,6 +667,7 @@ export class Engine {
       candleOpenTime: candle.openTime,
       stopDistance: Math.abs(signal.refPrice - signal.stop),
       stop: signal.stop,
+      plannedRisk: size.quantity * Math.abs(expectedFill - signal.stop),
       leverage: size.leverage,
       startedAt: this.now(),
       reason: signal.reason,
@@ -785,6 +791,14 @@ export class Engine {
     }
     row.stop = placed.stopPrice;
     row.stopOrderId = placed.id;
+    // The strategy's stop does not move with the fill, so a fill farther from the stop than expected
+    // carries more risk than the order was sized for. Reduce to the planned risk at once (what the
+    // backtest would have sized at this fill); flatten if the remainder is below the minimum.
+    await this.capRisk(row, p);
+    if (row.status === "CLOSED") {
+      try { await this.d.repo.insertPosition(row); } catch (e) { await this.persistFailure(symbol, `${p.side} closed for exceeding its planned risk; row not stored`, e); }
+      return;
+    }
     this.known.set(symbol, { ...row });
     try {
       await this.d.repo.insertPosition(row);
@@ -795,6 +809,37 @@ export class Engine {
     const msg = `${symbol} ${p.side} ${quantity} @ ${entryPrice} | stop ${row.stop.toFixed(4)} | ${p.leverage}x | risk ${row.riskAmount.toFixed(2)} USDT`;
     await this.event("info", "POSITION_OPENED", symbol, msg, { reason: p.reason });
     await this.notify("info", `Opened ${msg}`);
+  }
+
+  /** See openPosition. Mutates `row` (quantity, riskAmount, or CLOSED with exit fields). */
+  private async capRisk(row: PositionRow, p: PendingEntry): Promise<void> {
+    const planned = p.plannedRisk;
+    const dist = Math.abs(row.entryPrice - row.stop);
+    if (!(planned! > 0) || !(dist > 0) || row.riskAmount <= planned! * RISK_TOLERANCE) return;
+    const ex = this.d.exchange;
+    const f = await ex.getFilters(row.symbol);
+    const keep = floorToStep(planned! / dist, f.marketStepSize);
+    const excess = Number((row.quantity - keep).toFixed(12));
+    await this.event("warn", "RISK_ABOVE_PLAN", row.symbol,
+      `fill ${row.entryPrice} vs stop ${row.stop}: risk ${row.riskAmount.toFixed(2)} > planned ${planned!.toFixed(2)}; reducing ${row.quantity} -> ${keep}`);
+    if (!(keep >= f.minQty) || !(keep * row.entryPrice >= f.minNotional)) {
+      const r = await this.closeCore(row, "RISK_ABOVE_PLAN", { emergency: true });
+      if (r.flat && r.patch) Object.assign(row, r.patch);
+      return;
+    }
+    try {
+      const fill = await ex.marketOrder({
+        symbol: row.symbol, side: closingSide(row.side), quantity: excess, reduceOnly: true,
+        clientOrderId: this.cid(row.symbol, row.entryCandleOpenTime, `T${this.now().toString(36)}`),
+      });
+      row.quantity = Number((row.quantity - fill.executedQty).toFixed(12));
+      row.riskAmount = row.quantity * dist;
+      if (fill.executedQty < excess - QTY_EPS) throw new Error(`reduced ${fill.executedQty} of ${excess}`);
+    } catch (e) {
+      // Still protected by its stop; only the size is above plan. Reconcile adopts the real quantity.
+      this.issues.set(row.symbol, `risk above plan, reduction failed: ${errMsg(e)}`);
+      await this.alert(`risk:${row.symbol}`, "error", `${row.symbol}: position risk ${row.riskAmount.toFixed(2)} USDT exceeds the planned ${planned!.toFixed(2)}; reducing it failed (${errMsg(e)}). It is protected by its stop.`);
+    }
   }
 
   private async trailStop(pos: PositionRow, candles: Candle[]): Promise<void> {
