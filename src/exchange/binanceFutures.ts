@@ -292,8 +292,11 @@ export class BinanceFutures implements Exchange {
       return fill;
     } catch (e) {
       // Timeout or 5xx: the order may still have been accepted. Look it up before giving up.
+      // Whether that order is the one just sent or an older one with the same id (e.g. the first
+      // lookup above failed and the POST was rejected as a duplicate) cannot be told apart here, so
+      // it is flagged as reused: the engine then checks the position before recording it.
       const again = await this.findOrder(p.symbol, p.clientOrderId).catch(() => null);
-      if (again) return again;
+      if (again) return { ...again, reused: true };
       throw e;
     }
   }

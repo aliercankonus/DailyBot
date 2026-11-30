@@ -202,7 +202,7 @@ describe("marketOrder", () => {
   it("returns an existing FILLED order without POSTing", async () => {
     const { impl, calls } = router({ ...INFO_ROUTE, "GET /fapi/v1/order": order("FILLED") });
     const fill = await client(impl).marketOrder(p);
-    expect(fill).toMatchObject({ orderId: "7", status: "FILLED", executedQty: 0.01, avgPrice: 50000 });
+    expect(fill).toMatchObject({ orderId: "7", status: "FILLED", executedQty: 0.01, avgPrice: 50000, reused: true });
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
@@ -218,6 +218,7 @@ describe("marketOrder", () => {
     const { impl, calls } = router({ ...INFO_ROUTE, "GET /fapi/v1/order": notFound, "POST /fapi/v1/order": order("FILLED") });
     await client(impl).marketOrder(p);
     const post = calls.find((c) => c.method === "POST")!;
+    expect((await client(router({ ...INFO_ROUTE, "GET /fapi/v1/order": notFound, "POST /fapi/v1/order": order("FILLED") }).impl).marketOrder(p)).reused).toBeUndefined();
     expect(post.params.get("quantity")).toBe("0.03");
     expect(post.params.get("newClientOrderId")).toBe("cid");
     expect(post.params.get("reduceOnly")).toBeNull();
@@ -227,6 +228,7 @@ describe("marketOrder", () => {
     const { impl, calls } = router({ ...INFO_ROUTE, "GET /fapi/v1/order": [notFound, order("FILLED")], "POST /fapi/v1/order": { hang: true } });
     const fill = await client(impl, { timeoutMs: 20 }).marketOrder(p);
     expect(fill.status).toBe("FILLED");
+    expect(fill.reused).toBe(true); // cannot tell the order just sent from an older one: the engine re-checks
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
 
