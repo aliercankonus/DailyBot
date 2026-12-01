@@ -252,7 +252,10 @@ export class Engine {
         if (issue) this.issues.set(symbol, issue);
         else {
           const ob = await this.serviceObligation(symbol);
-          if (ob) this.issues.set(symbol, ob);
+          // While an exit/reduction is unfinished the row quantity may lag the exchange until the next
+          // reconcile: skip this tick's candle work for the symbol (no second close at a stale size, no
+          // trail at a stale size). The candle is not marked processed; the stop keeps protecting.
+          if (ob) { this.issues.set(symbol, ob); failed.add(symbol); }
         }
       } catch (e) {
         failed.add(symbol);
@@ -922,8 +925,9 @@ export class Engine {
       }
       return `exit (${ob.reason}) pending since ${new Date(ob.since).toISOString()}: ${pos.quantity} still open`;
     }
-    const dist = Math.abs(pos.entryPrice - pos.stop);
-    const risk = () => pos.quantity * dist;
+    // Signed: a stop trailed past the entry locks in profit and carries no risk.
+    const dist = pos.side === "LONG" ? pos.entryPrice - pos.stop : pos.stop - pos.entryPrice;
+    const risk = () => pos.quantity * Math.max(0, dist);
     if (!(dist > 0) || risk() <= ob.plannedRisk * RISK_TOLERANCE) {
       await repo.setState(key, null);
       await this.event("info", "OBLIGATION_DONE", symbol, `REDUCE: risk ${risk().toFixed(2)} within planned ${ob.plannedRisk.toFixed(2)}`);

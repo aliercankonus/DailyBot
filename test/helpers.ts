@@ -68,10 +68,13 @@ export class FakeExchange implements Exchange {
   async getPosition(symbol: string) { return this.positions[symbol] ?? null; }
   async prepareSymbol(symbol: string, leverage: number) { this.leverage[symbol] = leverage; this.calls.push(`prepare ${symbol} ${leverage}`); }
   reduceFills: number[] = [];
+  /** Advance the clock 1 ms per market order (real clocks move between calls, so client ids differ). */
+  tickPerOrder = false;
   async marketOrder(p: { symbol: string; side: "BUY" | "SELL"; quantity: number; reduceOnly: boolean; clientOrderId: string }) {
     const prev = this.orders.get(p.clientOrderId);
     if (prev) return { ...prev, reused: true };
     if (this.failMarket) throw new Error("market order failed");
+    if (this.tickPerOrder) this.now += 1;
     this.calls.push(`market ${p.side} ${p.quantity} ${p.reduceOnly ? "reduce" : "open"} ${p.clientOrderId}`);
     const px = this.mark[p.symbol]!;
     const pos = this.positions[p.symbol];

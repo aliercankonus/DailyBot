@@ -90,3 +90,37 @@ describe("risk reduction that falls short (P1 #2)", () => {
     expect(r2.status).toBe("healthy");
   });
 });
+
+describe("obligation review fixes", () => {
+  it("does not send a second close at the stale size in the same tick when a new candle also says exit (SEC-01)", async () => {
+    at(signalIdx);
+    await engine.tick();
+    exitOn = allCandles[signalIdx + 1]!.openTime;
+    ex.reduceFills = [0.4, 0.5];
+    at(signalIdx + 1);
+    await engine.tick();
+    // Next candle: the strategy says exit again; the obligation retry fills half of the remainder.
+    exitOn = allCandles[signalIdx + 2]!.openTime;
+    at(signalIdx + 2);
+    const before = ex.calls.filter((c) => c.includes("reduce")).length;
+    ex.tickPerOrder = true;
+    await engine.tick();
+    expect(ex.calls.filter((c) => c.includes("reduce")).length - before).toBe(1);
+    expect((await repo.getState<{ on: boolean }>("killSwitch"))?.on ?? false).toBe(false);
+  });
+
+  it("clears a REDUCE obligation once the stop has trailed past the entry (SEC-02)", async () => {
+    at(signalIdx);
+    ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;
+    ex.reduceFills = [0.1];
+    await engine.tick();
+    expect((await repo.getState<Obligation>("obligation:BTCUSDT"))?.kind).toBe("REDUCE");
+    const p = repo.positions[0]!;
+    await repo.updatePosition(p.id, { stop: p.entryPrice * 1.08 }); // trailed far into profit (more than the initial distance)
+    const q = ex.positions.BTCUSDT!.quantity;
+    ex.now += 60_000;
+    await engine.tick();
+    expect(await repo.getState("obligation:BTCUSDT")).toBeNull();
+    expect(ex.positions.BTCUSDT!.quantity).toBe(q);
+  });
+});

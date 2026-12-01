@@ -187,13 +187,26 @@ export function runBacktest(strategy: Strategy, data: Record<string, Candle[]>, 
     open.delete(p.symbol);
   };
 
+  // Each timestamp is processed in phases across ALL symbols, so nothing that happens later inside a
+  // candle (an intrabar stop, a close-time decision) on one symbol can influence another symbol's
+  // fill at that candle's open (review f37a80f P1 #3).
   for (const t of timeline) {
-    for (const s of symbols) {
+    const at = symbols.flatMap((s) => {
       const i = index[s]!.get(t);
-      if (i === undefined) continue;
-      const candles = data[s]!;
-      const c = candles[i]!;
+      return i === undefined ? [] : [{ s, i, candles: data[s]!, c: data[s]![i]! }];
+    });
+    // Phase 1a: strategy exits decided on the previous close fill at this open (known at the open).
+    for (const { s, c } of at) {
+      // 1b) Strategy exit decided on the previous close fills at this candle's open.
+      const exiting = open.get(s);
+      if (exiting?.exitPending) {
+        exiting.funding += fundingCost(exiting, c.openTime, c.openTime, c.open);
+        closePos(exiting, c.open, c.openTime, "SIGNAL");
+      }
 
+    }
+    // Phase 1b: pending entries from the previous close fill at this open.
+    for (const { s, c } of at) {
       // 1) Pending entry from the previous closed candle fills at this candle's open.
       const pend = pending.get(s);
       if (pend) {
@@ -234,13 +247,9 @@ export function runBacktest(strategy: Strategy, data: Record<string, Candle[]>, 
         }
       }
 
-      // 1b) Strategy exit decided on the previous close fills at this candle's open.
-      const exiting = open.get(s);
-      if (exiting?.exitPending) {
-        exiting.funding += fundingCost(exiting, c.openTime, c.openTime, c.open);
-        closePos(exiting, c.open, c.openTime, "SIGNAL");
-      }
-
+    }
+    // Phase 2: intrabar events (funding, stops, take-profits).
+    for (const { s, c } of at) {
       // 2) Intrabar stop check (pessimistic: the stop is assumed hit before any favourable move).
       const pos = open.get(s);
       if (pos) {
@@ -255,6 +264,9 @@ export function runBacktest(strategy: Strategy, data: Record<string, Candle[]>, 
         else if (strategy.takeProfit) takeProfits(pos, c, strategy.takeProfit);
       }
 
+    }
+    // Phase 3: candle closed: trail the stop, or look for a new entry.
+    for (const { s, i, candles } of at) {
       // 3) Candle closed: trail the stop, or look for a new entry.
       const history = candles.slice(Math.max(0, i + 1 - (strategy.window ?? STRATEGY_WINDOW)), i + 1);
       const still = open.get(s);
@@ -272,13 +284,15 @@ export function runBacktest(strategy: Strategy, data: Record<string, Candle[]>, 
       }
     }
 
-    // Mark-to-market equity at the end of this timestamp. A symbol with no candle at t keeps
-    // its last known close.
+    // Mark-to-market equity at the CLOSE of this timestamp's candles (time = close), so a consumer
+    // reading "equity at time T" never sees a close that happened after T. A symbol with no candle at t
+    // keeps its last known close.
     for (const p of open.values()) {
       const i = index[p.symbol]!.get(t);
       if (i !== undefined) p.mark = data[p.symbol]![i]!.close;
     }
-    equityCurve.push({ time: t, equity: markToMarket() });
+    const closeAt = at.length ? Math.max(...at.map(({ c }) => c.closeTime + 1)) : t;
+    equityCurve.push({ time: closeAt, equity: markToMarket() });
   }
 
   for (const p of [...open.values()]) {
