@@ -755,3 +755,9 @@ Result (research/round43/r43.py, results.json). 2020-24 | 2025-26:
 - 4h (sensitivity), 1x: before costs +0.055% | -0.076% per trade; sleeve -91.7% | -79.7%.
 - Weeks with no A/GC/TS position open: 1 week in 2020-24 (50 trades, sleeve -29% in 2h), none in 2025-26 in the backtest.
 Decision: FAIL on every condition. The reversal exists before costs in 2020-24 (+0.04% per trade) but is far below the 0.20% round-trip cost, and in 2025-26 it is negative even before costs. Consistent with the frozen BTC spot test that did not confirm it. Not pursued; no forward test.
+
+### 2026-12-01 — Is 12 days without GC/TS entries unusual? (owner question, after round 43)
+Measure (research/round43/idle12.py, idle12.json): rolling 12-day windows starting at every UTC midnight, backtest ENTRIES (not open positions) of A/GC/TS from the 1x engine export. Windows overlap, so these are frequencies, not independent probabilities.
+- GC and TS both with zero entries: 8.8% of windows in 2020-24, 11.9% in 2025-26 (about 1 in 8). All three zero: 1.5% | 1.7%.
+- A entries per 12 days: mean 1.92 | 2.16; 3 or more in 32% | 35% of windows (2025-26: 0 7%, 1 27%, 2 31%, 3 20%, 4 9%, 5+ 6%).
+- Live 2026-11-19..12-01: GC 0, TS 0, A 3. Both inside the backtest's normal range: the GC/TS pause happens in about one window in eight, A's 3 entries in about one in three. Correction: the earlier "no week without a position" reading measured open positions per calendar week and does not answer this question.
