@@ -749,3 +749,9 @@ Portfolio: Base4 = 0.3 x (A + GC + TS) + 0.1 x P3 (no stop), constant mix per 4h
 Halves: 2020-24 (in-sample, history), 2025-26 = unseen.
 Pass (all, 2h version only): in 2025-26 at 2x cost (1) candidate net return > 0, (2) portfolio return/maxDD with candidate > Base4; and (3) the same two hold at 1x in 2025-26. 2020-24 and the 4h version are reported, not used to pass.
 Also reported: trades per 30 days; trades and candidate net return in weeks where A, GC and TS had no position open at any time; gross mean return per trade before costs (to see whether any edge exists before costs).
+Result (research/round43/r43.py, results.json). 2020-24 | 2025-26:
+- 2h, 1x: 3485 | 1269 trades (59 | 57 per 30 days). Mean per trade before costs +0.043% | -0.022%; after costs -0.156% | -0.222%; win 46% | 41%. Sleeve -95.1% | -76.4%. Base4 ret/DD 15.21 -> 5.57 | 3.43 -> 1.47.
+- 2h, 2x: sleeve -99.9% | -93.4%; Base4 ret/DD 9.84 -> 0.22 | 1.98 -> -0.48.
+- 4h (sensitivity), 1x: before costs +0.055% | -0.076% per trade; sleeve -91.7% | -79.7%.
+- Weeks with no A/GC/TS position open: 1 week in 2020-24 (50 trades, sleeve -29% in 2h), none in 2025-26 in the backtest.
+Decision: FAIL on every condition. The reversal exists before costs in 2020-24 (+0.04% per trade) but is far below the 0.20% round-trip cost, and in 2025-26 it is negative even before costs. Consistent with the frozen BTC spot test that did not confirm it. Not pursued; no forward test.
