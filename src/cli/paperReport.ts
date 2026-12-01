@@ -5,7 +5,7 @@
 // whether a 30-trade post-mortem is due.
 import pg from "pg";
 import { deviations, EXPECTATIONS, paperStats, POST_MORTEM_EVERY, type PaperStats } from "../report/paperStats.js";
-import { distinctReasons, tagCounts } from "../report/decisions.js";
+import { decisionCoverage, distinctReasons, tagCounts } from "../report/decisions.js";
 import { briefLines, type LatestDecision, type LiqSum } from "../report/brief.js";
 import { BinanceFutures } from "../exchange/binanceFutures.js";
 import { p3Report, pgP3Store } from "../report/p3Report.js";
@@ -56,6 +56,12 @@ for (const { bot, url } of dbs) {
     const tags = Object.entries(tagCounts(sig)).map(([k, v]) => `${k} ${v}`).join(", ");
     console.log(`decisions without an order: ${sig.length} candles, ${groups.length} distinct reasons | taken ${taken} | ${tags}`);
     for (const g of groups) console.log(`  DECISION ${g.symbol} ${g.gate} x${g.count} [${t(g.firstCandle)} .. ${t(g.lastCandle)}] | ${g.example}`);
+    // Decision-log coverage: one signals row per symbol per closed candle, no candle skipped.
+    const all = (await pool.query("SELECT DISTINCT symbol, candle_open_time FROM signals")).rows.map((r) => ({ symbol: String(r.symbol), candleOpenTime: Number(r.candle_open_time) }));
+    for (const c of decisionCoverage(all, Date.now())) {
+      const gaps = c.gaps.map(([a, b]) => (a === b ? t(a) : `${t(a)}..${t(b)}`));
+      console.log(`decision log ${c.symbol}: ${c.present}/${c.expected} closed ${c.intervalMs / 3_600_000}h candles evaluated${gaps.length ? ` | MISSING ${gaps.length} range(s): ${gaps.slice(-5).join(", ")}` : " | none missing"}`);
+    }
     const last = (await pool.query("SELECT DISTINCT ON (symbol) symbol, detail, candle_open_time FROM signals WHERE gate = 'NO_SIGNAL' ORDER BY symbol, candle_open_time DESC")).rows;
     for (const r of last) latest.push({ bot, symbol: String(r.symbol), candleOpenTime: Number(r.candle_open_time), detail: String(r.detail) });
     if (s.trades >= POST_MORTEM_EVERY) console.log(`POST-MORTEM: ${s.trades} closed trades (one every ${POST_MORTEM_EVERY}); compare with the backtest before changing anything, one versioned change at a time`);

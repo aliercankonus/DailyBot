@@ -56,3 +56,41 @@ export function tagCounts(rows: DecisionRow[]): Record<string, number> {
   for (const r of rows) for (const t of decisionTags(r.detail)) out[t] = (out[t] ?? 0) + 1;
   return out;
 }
+
+export interface Coverage {
+  symbol: string;
+  intervalMs: number;
+  expected: number;
+  present: number;
+  /** Missing candle open times, collapsed into [first, last] ranges. */
+  gaps: [number, number][];
+}
+
+/**
+ * Decision-log coverage: every closed candle from a symbol's first logged candle up to the latest candle
+ * closed at least `graceMs` before `now` should have a signals row. The interval is the most common step
+ * between logged candles (4h for A/TS, 1h for GC).
+ */
+export function decisionCoverage(rows: { symbol: string; candleOpenTime: number }[], now: number, graceMs = 5 * 60_000): Coverage[] {
+  const by = new Map<string, Set<number>>();
+  for (const r of rows) (by.get(r.symbol) ?? by.set(r.symbol, new Set()).get(r.symbol)!).add(r.candleOpenTime);
+  const out: Coverage[] = [];
+  for (const [symbol, set] of [...by].sort(([a], [b]) => a.localeCompare(b))) {
+    const ts = [...set].sort((a, b) => a - b);
+    const steps = new Map<number, number>();
+    for (let i = 1; i < ts.length; i++) { const d = ts[i]! - ts[i - 1]!; steps.set(d, (steps.get(d) ?? 0) + 1); }
+    const intervalMs = [...steps].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0];
+    if (!intervalMs) continue;
+    const last = Math.floor((now - graceMs) / intervalMs) * intervalMs - intervalMs; // newest candle closed before now - grace
+    const gaps: [number, number][] = [];
+    let expected = 0;
+    for (let t = ts[0]!; t <= last; t += intervalMs) {
+      expected++;
+      if (set.has(t)) continue;
+      const g = gaps.at(-1);
+      if (g && g[1] === t - intervalMs) g[1] = t; else gaps.push([t, t]);
+    }
+    out.push({ symbol, intervalMs, expected, present: ts.filter((t) => t <= last).length, gaps });
+  }
+  return out;
+}

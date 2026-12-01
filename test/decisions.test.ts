@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decisionTags, distinctReasons, reasonTemplate } from "../src/report/decisions.js";
+import { decisionCoverage, decisionTags, distinctReasons, reasonTemplate } from "../src/report/decisions.js";
 
 describe("distinct decision reasons", () => {
   it("collapses candles with the same reason and keeps the latest example", () => {
@@ -23,5 +23,28 @@ describe("decision tags", () => {
     expect(decisionTags("trend down; break 0.10 ATR; BLOCKED: weak break (close 1 below the low but above 0.9 = low - 0.25 ATR); short needs close below the low by 0.25 ATR")).toEqual(["weak break"]);
     expect(decisionTags("trend down; atr 2.4% (ok, max 3.00%); short needs close below the low")).toEqual(["no break"]);
     expect(decisionTags("momentum score -0.56 (entry >= 0.6)")).toEqual(["other"]);
+  });
+});
+
+describe("decisionCoverage", () => {
+  const H = 3_600_000, T0 = Date.UTC(2026, 10, 19, 12);
+  const rows = (sym: string, step: number, n: number, skip: number[] = []) =>
+    Array.from({ length: n }, (_, i) => i).filter((i) => !skip.includes(i)).map((i) => ({ symbol: sym, candleOpenTime: T0 + i * step }));
+  it("reports full coverage up to the newest closed candle", () => {
+    const now = T0 + 10 * 4 * H + 10 * 60_000; // 10 candles closed, the 10th closed 10 min ago
+    const [c] = decisionCoverage(rows("BTCUSDT", 4 * H, 10), now);
+    expect(c).toMatchObject({ intervalMs: 4 * H, expected: 10, present: 10, gaps: [] });
+  });
+  it("collapses missing candles into ranges and catches a stopped engine", () => {
+    const now = T0 + 30 * H + 10 * 60_000;
+    const [c] = decisionCoverage(rows("ETHUSDT", H, 25, [5, 6, 7, 12]), now);
+    expect(c!.gaps).toEqual([[T0 + 5 * H, T0 + 7 * H], [T0 + 12 * H, T0 + 12 * H], [T0 + 25 * H, T0 + 29 * H]]);
+    expect(c!.expected).toBe(30);
+  });
+  it("does not flag the candle that closed within the grace period", () => {
+    const now = T0 + 10 * 4 * H + 60_000; // the 10th candle closed 1 min ago, not logged yet
+    const [c] = decisionCoverage(rows("BTCUSDT", 4 * H, 9), now);
+    expect(c!.gaps).toEqual([]);
+    expect(c!.expected).toBe(9);
   });
 });
