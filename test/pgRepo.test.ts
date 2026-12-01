@@ -25,7 +25,7 @@ describe.skipIf(!url)("PgRepo (postgres)", () => {
     id, symbol: "BTCUSDT", side: "LONG", status: "OPEN", quantity: 0.01, entryPrice: 50000,
     entryTime: 1_700_000_000_000, entryCandleOpenTime: 1_699_990_000_000, initialStop: 49000, stop: 49000,
     stopOrderId: null, leverage: 2, riskAmount: 10, exitPrice: null, exitTime: null, exitReason: null,
-    realizedPnl: null, fees: null, strategy: "t",
+    realizedPnl: null, fees: null, strategy: "t", plannedRisk: null,
   });
 
   it("round-trips a position with numeric BIGINTs", async () => {

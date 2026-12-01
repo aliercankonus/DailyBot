@@ -116,7 +116,8 @@ describe("backtest", () => {
     const r = runBacktest(scripted(1, 90), { X: candlesFromCloses([100, 100, 100, 110, 120]) }, DEFAULT_BACKTEST);
     expect(r.trades[0]!.exitReason).toBe("END");
     expect(r.equityCurve.at(-1)!.equity).toBe(r.finalEquity);
-    expect(r.equityCurve.at(-2)!.equity).toBeGreaterThan(r.finalEquity); // exit costs paid
+    // The END close (exit costs) is merged into the last close point, so times never step back.
+    for (let i = 1; i < r.equityCurve.length; i++) expect(r.equityCurve[i]!.time).toBeGreaterThan(r.equityCurve[i - 1]!.time);
   });
 
   it("funding is charged only at 8h UTC settlements strictly after entry, on mark notional", () => {
