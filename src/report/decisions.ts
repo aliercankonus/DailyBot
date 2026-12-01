@@ -62,6 +62,8 @@ export interface Coverage {
   intervalMs: number;
   expected: number;
   present: number;
+  /** Closed candles skipped because a position was open on the symbol (no entry decision is made then). */
+  inPosition: number;
   /** Missing candle open times, collapsed into [first, last] ranges. */
   gaps: [number, number][];
 }
@@ -71,7 +73,11 @@ export interface Coverage {
  * closed at least `graceMs` before `now` should have a signals row. The interval is the most common step
  * between logged candles (4h for A/TS, 1h for GC).
  */
-export function decisionCoverage(rows: { symbol: string; candleOpenTime: number }[], now: number, graceMs = 5 * 60_000): Coverage[] {
+export function decisionCoverage(
+  rows: { symbol: string; candleOpenTime: number }[], now: number, graceMs = 5 * 60_000,
+  /** Positions (entry/exit times; exit null while open): a candle closing in (entry, exit + grace] needs no row. */
+  holds: { symbol: string; entryTime: number; exitTime: number | null }[] = [],
+): Coverage[] {
   const by = new Map<string, Set<number>>();
   for (const r of rows) (by.get(r.symbol) ?? by.set(r.symbol, new Set()).get(r.symbol)!).add(r.candleOpenTime);
   const out: Coverage[] = [];
@@ -83,14 +89,17 @@ export function decisionCoverage(rows: { symbol: string; candleOpenTime: number 
     if (!intervalMs) continue;
     const last = Math.floor((now - graceMs) / intervalMs) * intervalMs - intervalMs; // newest candle closed before now - grace
     const gaps: [number, number][] = [];
-    let expected = 0;
+    let expected = 0, inPosition = 0;
+    const mine = holds.filter((h) => h.symbol === symbol);
     for (let t = ts[0]!; t <= last; t += intervalMs) {
+      if (set.has(t)) { expected++; continue; }
+      const close = t + intervalMs;
+      if (mine.some((h) => h.entryTime < close && close <= (h.exitTime ?? now) + graceMs)) { inPosition++; continue; }
       expected++;
-      if (set.has(t)) continue;
       const g = gaps.at(-1);
       if (g && g[1] === t - intervalMs) g[1] = t; else gaps.push([t, t]);
     }
-    out.push({ symbol, intervalMs, expected, present: ts.filter((t) => t <= last).length, gaps });
+    out.push({ symbol, intervalMs, expected, present: ts.filter((t) => t <= last).length, inPosition, gaps });
   }
   return out;
 }

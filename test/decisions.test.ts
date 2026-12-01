@@ -48,3 +48,17 @@ describe("decisionCoverage", () => {
     expect(c!.expected).toBe(9);
   });
 });
+
+describe("decisionCoverage with positions", () => {
+  const H = 3_600_000, T0 = Date.UTC(2026, 10, 20, 0);
+  it("does not count candles closed while a position was open as missing", () => {
+    // Signal candle 0 logged, entry right after its close, exit 2 min after the close of candle 3.
+    const rows = [0, 4, 5].map((i) => ({ symbol: "ETHUSDT", candleOpenTime: T0 + i * 4 * H }));
+    rows.push({ symbol: "ETHUSDT", candleOpenTime: T0 - 4 * H });
+    const holds = [{ symbol: "ETHUSDT", entryTime: T0 + 4 * H + 30_000, exitTime: T0 + 16 * H + 120_000 }];
+    const [c] = decisionCoverage(rows, T0 + 24 * H + 10 * 60_000, undefined, holds);
+    expect(c).toMatchObject({ inPosition: 3, gaps: [] });
+    const [noHold] = decisionCoverage(rows, T0 + 24 * H + 10 * 60_000);
+    expect(noHold!.gaps).toEqual([[T0 + 4 * H, T0 + 12 * H]]);
+  });
+});
