@@ -64,7 +64,10 @@ for (const { bot, url } of dbs) {
     const stratName = process.env[`REPORT_STRATEGY_${bot}`];
     const symbols = (process.env.REPORT_SYMBOLS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
     const intervalMs = stratName ? INTERVAL_MS[getStrategy(stratName).interval] : undefined;
-    const start = equity[0]?.time;
+    // Decision rows are stored since the 2026-11-19 13:39 UTC release (6e5117e); candles closed before that
+    // have no row by design, so the check starts at the later of the engine start and that release.
+    const DECISION_LOG_SINCE = Date.UTC(2026, 10, 19, 13, 39);
+    const start = equity[0] ? Math.max(equity[0].time, DECISION_LOG_SINCE) : undefined;
     if (!intervalMs || !symbols.length || start === undefined) {
       console.log(`decision log: CHECK NOT RUN (${!intervalMs ? `REPORT_STRATEGY_${bot} missing or unknown` : !symbols.length ? "REPORT_SYMBOLS missing" : "no equity row yet"})`);
     } else {
