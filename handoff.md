@@ -216,3 +216,4 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 - main = f279a80 (CI green; f0b37c2 deployed 21:29 first). IMAGE_TAG 57b458f -> f279a809bdc641b682da250d1cef67d652b558f2, env unchanged. No positions before; all services healthy after.
 - Report: "decision log <SYM>: n/n closed candles evaluated (+k while in a position)". 21:36: A BTC 71/71 (+3), ETH 69/69 (+5), GC 296/296 x2, TS 74/74 x2, none missing. Any "MISSING" line in a daily report = an engine skipped a candle: investigate.
 - Rollback: IMAGE_TAG=57b458f8f22f4548b43154c941e891403d9fd7cd.
+- 2026-12-01 21:44 UTC: IMAGE_TAG -> b1c6e85ba3f2fc3283710f26b55a39c899e8abab (report wording only). MISSING lines now list error events in the gap window; summed equity labelled "testnet and paper mixed". All services healthy, no positions. Rollback: f279a809bdc641b682da250d1cef67d652b558f2.
