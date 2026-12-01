@@ -62,7 +62,14 @@ for (const { bot, url } of dbs) {
       .map((r) => ({ symbol: String(r.symbol), entryTime: Number(r.entry_time), exitTime: r.exit_time === null ? null : Number(r.exit_time) }));
     for (const c of decisionCoverage(all, Date.now(), undefined, holds)) {
       const gaps = c.gaps.map(([a, b]) => (a === b ? t(a) : `${t(a)}..${t(b)}`));
-      console.log(`decision log ${c.symbol}: ${c.present}/${c.expected} closed ${c.intervalMs / 3_600_000}h candles evaluated${c.inPosition ? ` (+${c.inPosition} while in a position)` : ""}${gaps.length ? ` | MISSING ${gaps.length} range(s): ${gaps.slice(-5).join(", ")}` : " | none missing"}`);
+      console.log(`decision log ${c.symbol}: ${c.present}/${c.expected} closed ${c.intervalMs / 3_600_000}h candles with a decision row${c.inPosition ? ` (+${c.inPosition} not evaluated for entry: position open)` : ""}${gaps.length ? ` | MISSING ${gaps.length} range(s): ${gaps.slice(-5).join(", ")}` : " | none missing"}`);
+      // MISSING = no decision row: the candle was not evaluated OR the row could not be written. Error
+      // events around each gap help tell the two apart (none -> look at the engine log for the tick).
+      for (const [a, b] of c.gaps.slice(-5)) {
+        const ev = (await pool.query("SELECT kind, count(*)::int AS n FROM events WHERE level = 'error' AND (symbol = $1 OR symbol IS NULL) AND created_at >= $2 AND created_at < $3 GROUP BY kind ORDER BY n DESC",
+          [c.symbol, a + c.intervalMs, b + 3 * c.intervalMs])).rows;
+        console.log(`  MISSING ${c.symbol} ${a === b ? t(a) : `${t(a)}..${t(b)}`}: not evaluated or row not written; error events in the window: ${ev.map((r) => `${r.kind} ${r.n}`).join(", ") || "none (check the engine log for those ticks)"}`);
+      }
     }
     const last = (await pool.query("SELECT DISTINCT ON (symbol) symbol, detail, candle_open_time FROM signals WHERE gate = 'NO_SIGNAL' ORDER BY symbol, candle_open_time DESC")).rows;
     for (const r of last) latest.push({ bot, symbol: String(r.symbol), candleOpenTime: Number(r.candle_open_time), detail: String(r.detail) });
@@ -76,7 +83,7 @@ for (const { bot, url } of dbs) {
   }
 }
 if (dbs.length > 1 && total.start > 0) {
-  console.log(`==================== portfolio (sum of ${dbs.length} paper accounts) ====================`);
+  console.log(`==================== sum of ${dbs.length} engine accounts (testnet and paper mixed: read each engine's own return) ====================`);
   console.log(`equity ${total.start.toFixed(2)} -> ${total.end.toFixed(2)} (${pct(total.end / total.start - 1, 2)})`);
 }
 // Market brief: next trigger per engine/symbol + 24 h liquidations (REPORT_LIQ_DB = collector database).
