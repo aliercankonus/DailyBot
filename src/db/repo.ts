@@ -14,6 +14,11 @@ export interface PositionRow {
   stopOrderId: string | null;
   leverage: number;
   riskAmount: number;
+  /**
+   * Risk the entry was sized for (USDT), stored with the position so a reduction that fell short is
+   * resumed after any failure or restart (review 78a19c7 #1). Null for rows written before it existed.
+   */
+  plannedRisk?: number | null;
   exitPrice: number | null;
   exitTime: number | null;
   exitReason: string | null;

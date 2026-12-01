@@ -300,9 +300,13 @@ export function runBacktest(strategy: Strategy, data: Record<string, Candle[]>, 
     closePos(p, last.close, last.closeTime, "END");
   }
   // Final point after the END closes (exit fees/slippage paid) so the curve ends at finalEquity.
+  // Merged into the last close point when it is already at or after the end (review 78a19c7 #3: a
+  // separate point at closeTime would step 1 ms back from the closeTime + 1 stamp). Times stay ordered.
   if (timeline.length > 0) {
     const endTime = Math.max(timeline.at(-1)!, ...symbols.map((s) => data[s]!.at(-1)?.closeTime ?? -Infinity));
-    equityCurve.push({ time: endTime, equity: cash });
+    const last = equityCurve.at(-1);
+    if (last && last.time >= endTime) last.equity = cash;
+    else equityCurve.push({ time: endTime, equity: cash });
   }
   return { trades, equityCurve, finalEquity: cash, ...(settlements.size ? { fundingStats } : {}) };
 

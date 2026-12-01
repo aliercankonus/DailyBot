@@ -76,9 +76,8 @@ describe("risk reduction that falls short (P1 #2)", () => {
     ex.reduceFills = [0.1]; // first reduction mostly unfilled
     const r1 = await engine.tick();
     expect(r1.status).not.toBe("healthy");
-    const ob = await repo.getState<Obligation>("obligation:BTCUSDT");
-    expect(ob?.kind).toBe("REDUCE");
-    const planned = ob!.kind === "REDUCE" ? ob!.plannedRisk : 0;
+    const planned = repo.positions[0]!.plannedRisk!; // target stored with the position itself
+    expect(planned).toBeGreaterThan(0);
     const riskOf = () => { const p = repo.positions[0]!; return p.quantity * Math.abs(p.entryPrice - p.stop); };
     expect(riskOf()).toBeGreaterThan(planned * 1.25);
 
@@ -114,13 +113,49 @@ describe("obligation review fixes", () => {
     ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;
     ex.reduceFills = [0.1];
     await engine.tick();
-    expect((await repo.getState<Obligation>("obligation:BTCUSDT"))?.kind).toBe("REDUCE");
     const p = repo.positions[0]!;
+    expect(p.quantity * Math.abs(p.entryPrice - p.stop)).toBeGreaterThan(p.plannedRisk! * 1.25);
     await repo.updatePosition(p.id, { stop: p.entryPrice * 1.08 }); // trailed far into profit (more than the initial distance)
     const q = ex.positions.BTCUSDT!.quantity;
     ex.now += 60_000;
     await engine.tick();
-    expect(await repo.getState("obligation:BTCUSDT")).toBeNull();
     expect(ex.positions.BTCUSDT!.quantity).toBe(q);
+  });
+});
+
+describe("review 78a19c7", () => {
+  it("#1 resumes the reduction after a failed write and a restart (target lives on the position row)", async () => {
+    at(signalIdx);
+    ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;
+    ex.reduceFills = [0.1];
+    const setState = repo.setState.bind(repo);
+    repo.setState = async (k: string, v: unknown) => { if (k.startsWith("obligation:")) throw new Error("db write failed"); return setState(k, v); };
+    await engine.tick();
+    repo.setState = setState;
+    const planned = repo.positions[0]!.plannedRisk!;
+    const riskOf = () => { const p = repo.positions[0]!; return p.quantity * Math.abs(p.entryPrice - p.stop); };
+    expect(riskOf()).toBeGreaterThan(planned * 1.25);
+    // Restart: a fresh engine on the same database and exchange.
+    let n = 100;
+    const restarted = new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {} });
+    ex.now += 60_000;
+    const r = await restarted.tick();
+    expect(riskOf()).toBeLessThanOrEqual(planned * 1.25 + 1e-9);
+    expect(r.status).toBe("healthy");
+  });
+
+  it("#2 a full exit on a new candle replaces a pending reduction (one order per tick)", async () => {
+    at(signalIdx);
+    ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;
+    ex.reduceFills = [0.1, 1];
+    await engine.tick(); // reduction mostly unfilled
+    exitOn = allCandles[signalIdx + 1]!.openTime; // only this candle says exit
+    at(signalIdx + 1);
+    const before = ex.calls.filter((c) => c.includes("reduce")).length;
+    await engine.tick();
+    expect(ex.calls.filter((c) => c.includes("reduce")).length - before).toBe(1);
+    expect(ex.positions.BTCUSDT).toBeUndefined(); // the whole position, not just the excess
+    expect(repo.positions[0]!.status).toBe("CLOSED");
+    expect(repo.positions[0]!.exitReason).toBe("STRATEGY_EXIT");
   });
 });

@@ -252,10 +252,11 @@ export class Engine {
         if (issue) this.issues.set(symbol, issue);
         else {
           const ob = await this.serviceObligation(symbol);
-          // While an exit/reduction is unfinished the row quantity may lag the exchange until the next
-          // reconcile: skip this tick's candle work for the symbol (no second close at a stale size, no
-          // trail at a stale size). The candle is not marked processed; the stop keeps protecting.
-          if (ob) { this.issues.set(symbol, ob); failed.add(symbol); }
+          // While an exit/reduction sent an order this tick, the row quantity may lag the exchange until
+          // the next reconcile: skip this tick's candle work for the symbol (no second order at a stale
+          // size). The candle is not marked processed; the stop keeps protecting.
+          if (ob.issue) this.issues.set(symbol, ob.issue);
+          if (ob.skipCandle) failed.add(symbol);
         }
       } catch (e) {
         failed.add(symbol);
@@ -781,6 +782,7 @@ export class Engine {
       // The fill happens during the candle after the signal candle, as in the backtest.
       quantity, entryPrice, entryTime: p.startedAt, entryCandleOpenTime: p.candleOpenTime + this.d.cfg.intervalMs,
       initialStop: stop, stop, stopOrderId: null, leverage: p.leverage, riskAmount: Math.abs(entryPrice - stop) * quantity,
+      plannedRisk: p.plannedRisk !== undefined && p.plannedRisk > 0 ? p.plannedRisk : null,
       exitPrice: null, exitTime: null, exitReason: null, realizedPnl: null, fees: null, strategy: this.d.strategy.name,
     };
   }
@@ -885,7 +887,6 @@ export class Engine {
       // Still protected by its stop; only the size is above plan. Reconcile adopts the real quantity and
       // serviceObligation keeps reducing until the planned risk is reached (or the position closes).
       this.issues.set(row.symbol, `risk above plan, reduction failed: ${errMsg(e)}`);
-      await this.storeObligation(row.symbol, { positionId: row.id, kind: "REDUCE", plannedRisk: planned!, since: this.now() });
       await this.alert(`risk:${row.symbol}`, "error", `${row.symbol}: position risk ${row.riskAmount.toFixed(2)} USDT exceeds the planned ${planned!.toFixed(2)}; reducing it failed (${errMsg(e)}). It is protected by its stop.`);
     }
   }
@@ -903,39 +904,52 @@ export class Engine {
   }
 
   /**
-   * Finish a stored EXIT / REDUCE obligation (called after a clean reconcile, so the row quantity is the
-   * exchange quantity). Returns an issue while the obligation is still open, null when done or none.
+   * Finish what a position still owes (called after a clean reconcile, so the row quantity is the
+   * exchange quantity): a stored EXIT obligation, or a reduction to the risk the entry was planned for
+   * (the target lives on the position row, so it survives failed writes and restarts). Returns the
+   * issue while unfinished, and whether this tick's candle work must be skipped for the symbol.
    */
-  private async serviceObligation(symbol: string): Promise<string | null> {
+  private async serviceObligation(symbol: string): Promise<{ issue: string | null; skipCandle: boolean }> {
     const repo = this.d.repo;
     const key = obligationKey(symbol);
-    const ob = await repo.getState<Obligation>(key);
-    if (!ob) return null;
+    const none = { issue: null, skipCandle: false };
+    let ob = await repo.getState<Obligation>(key);
     const pos = await repo.getOpenPosition(symbol);
-    if (!pos || pos.id !== ob.positionId) {
+    if (ob && (!pos || pos.id !== ob.positionId)) {
       await repo.setState(key, null);
       await this.event("info", "OBLIGATION_DONE", symbol, `${ob.kind} for position ${ob.positionId}: position closed`);
-      return null;
+      ob = null;
     }
-    if (ob.kind === "EXIT") {
+    if (!pos) return none;
+    if (ob?.kind === "EXIT") {
       if (await this.closeAtMarket(pos, ob.reason, { recheckOnFailure: true })) {
         await repo.setState(key, null);
         await this.event("info", "OBLIGATION_DONE", symbol, `EXIT (${ob.reason}) finished`);
-        return null;
+        return none;
       }
-      return `exit (${ob.reason}) pending since ${new Date(ob.since).toISOString()}: ${pos.quantity} still open`;
+      return { issue: `exit (${ob.reason}) pending since ${new Date(ob.since).toISOString()}: ${pos.quantity} still open`, skipCandle: true };
     }
+    // Reduction target: the row's planned risk (legacy: a stored REDUCE obligation).
+    const planned = pos.plannedRisk && pos.plannedRisk > 0 ? pos.plannedRisk : ob?.kind === "REDUCE" ? ob.plannedRisk : null;
+    const clear = async (why: string) => {
+      if (ob) { await repo.setState(key, null); await this.event("info", "OBLIGATION_DONE", symbol, why); }
+      return none;
+    };
+    if (!planned) return clear("REDUCE: no planned risk");
     // Signed: a stop trailed past the entry locks in profit and carries no risk.
-    const dist = pos.side === "LONG" ? pos.entryPrice - pos.stop : pos.stop - pos.entryPrice;
-    const risk = () => pos.quantity * Math.max(0, dist);
-    if (!(dist > 0) || risk() <= ob.plannedRisk * RISK_TOLERANCE) {
-      await repo.setState(key, null);
-      await this.event("info", "OBLIGATION_DONE", symbol, `REDUCE: risk ${risk().toFixed(2)} within planned ${ob.plannedRisk.toFixed(2)}`);
-      return null;
+    const riskOf = () => pos.quantity * Math.max(0, pos.side === "LONG" ? pos.entryPrice - pos.stop : pos.stop - pos.entryPrice);
+    if (riskOf() <= planned * RISK_TOLERANCE) return clear(`REDUCE: risk ${riskOf().toFixed(2)} within planned ${planned.toFixed(2)}`);
+    const above = () => `risk ${riskOf().toFixed(2)} above planned ${planned.toFixed(2)}`;
+    // A newly closed candle is decided first (review 78a19c7 #2): a full strategy exit on it replaces the
+    // reduction. No order is sent here this tick, so the candle handler works on the exchange quantity.
+    const iv = this.d.cfg.intervalMs;
+    const latestClosed = Math.floor(this.now() / iv) * iv - iv;
+    if (latestClosed > ((await repo.getState<number>(`lastProcessed:${symbol}`)) ?? 0)) {
+      return { issue: `${above()} (reduction resumes after this candle's decision)`, skipCandle: false };
     }
-    pos.riskAmount = risk();
+    pos.riskAmount = riskOf();
     const before = { ...pos };
-    await this.capRisk(pos, { plannedRisk: ob.plannedRisk } as PendingEntry);
+    await this.capRisk(pos, { plannedRisk: planned } as PendingEntry);
     const patch: Partial<PositionRow> = pos.status === "CLOSED"
       ? { status: "CLOSED", exitPrice: pos.exitPrice, exitTime: pos.exitTime, exitReason: pos.exitReason, realizedPnl: pos.realizedPnl, fees: pos.fees }
       : { quantity: pos.quantity, riskAmount: pos.quantity * Math.abs(pos.entryPrice - pos.stop), stop: pos.stop, stopOrderId: pos.stopOrderId };
@@ -946,13 +960,12 @@ export class Engine {
         await this.persistFailure(symbol, "risk reduction not recorded; reconcile adopts the exchange quantity", e);
       }
     }
-    if (pos.status === "CLOSED") { this.known.delete(symbol); await repo.setState(key, null); return null; }
-    if (pos.quantity * Math.abs(pos.entryPrice - pos.stop) <= ob.plannedRisk * RISK_TOLERANCE) {
-      await repo.setState(key, null);
-      await this.event("info", "OBLIGATION_DONE", symbol, `REDUCE finished: risk ${(pos.quantity * Math.abs(pos.entryPrice - pos.stop)).toFixed(2)}`);
-      return null;
+    if (pos.status === "CLOSED") { this.known.delete(symbol); return clear("REDUCE: position closed"); }
+    if (riskOf() <= planned * RISK_TOLERANCE) {
+      await this.event("info", "RISK_REDUCED", symbol, `reduced to risk ${riskOf().toFixed(2)} (planned ${planned.toFixed(2)})`);
+      return clear("REDUCE finished");
     }
-    return `risk ${(pos.quantity * Math.abs(pos.entryPrice - pos.stop)).toFixed(2)} above planned ${ob.plannedRisk.toFixed(2)} (reduction pending since ${new Date(ob.since).toISOString()})`;
+    return { issue: `${above()} (reduction pending)`, skipCandle: true };
   }
 
   private async trailStop(pos: PositionRow, candles: Candle[]): Promise<void> {

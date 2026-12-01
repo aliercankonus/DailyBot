@@ -50,4 +50,10 @@ describe("backtest event order across symbols", () => {
     expect(curve[0]!.time).toBe(T0 + H);
     expect(curve[5]!.time).toBe(T0 + 6 * H); // includes candle 5 (B's stop-out)
   });
+
+  it("keeps equity times strictly increasing and ends at the final equity (review 78a19c7 #3)", () => {
+    const r = runBacktest(strat, { A, B }, cfg);
+    for (let i = 1; i < r.equityCurve.length; i++) expect(r.equityCurve[i]!.time).toBeGreaterThan(r.equityCurve[i - 1]!.time);
+    expect(r.equityCurve.at(-1)!.equity).toBeCloseTo(r.finalEquity, 9);
+  });
 });
