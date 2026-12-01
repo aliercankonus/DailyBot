@@ -103,6 +103,17 @@ const MAX_STOP_ATTEMPTS = 2;
 const MAX_CLOSE_ATTEMPTS = 2;
 /** A fill may carry up to this multiple of the planned risk (fees/rounding) before it is reduced. */
 const RISK_TOLERANCE = 1.25;
+
+/**
+ * A position-level action that must finish even if it spans ticks (review f37a80f P1 #1/#2): a strategy
+ * exit whose market close only partly filled, or a risk reduction that did not reach the planned risk.
+ * Stored in bot_state under `obligation:<symbol>`; serviced after reconcile on every tick; while it is
+ * open the symbol reports an issue (no new entries anywhere, tick degraded).
+ */
+export type Obligation =
+  | { positionId: string; kind: "EXIT"; reason: string; since: number }
+  | { positionId: string; kind: "REDUCE"; plannedRisk: number; since: number };
+const obligationKey = (symbol: string) => `obligation:${symbol}`;
 /** The same alert is re-sent at most this often while a problem persists. */
 const ALERT_REPEAT_MS = 10 * 60_000;
 
@@ -239,6 +250,10 @@ export class Engine {
       try {
         const issue = await this.reconcile(symbol);
         if (issue) this.issues.set(symbol, issue);
+        else {
+          const ob = await this.serviceObligation(symbol);
+          if (ob) this.issues.set(symbol, ob);
+        }
       } catch (e) {
         failed.add(symbol);
         this.reconcileFailed++;
@@ -575,7 +590,10 @@ export class Engine {
       // Same order as the backtest: a strategy exit takes precedence over a stop update.
       if (strategy.shouldExit?.(view, candles)) {
         await this.event("info", "STRATEGY_EXIT", symbol, `strategy exit on candle ${new Date(last.openTime).toISOString()}`);
-        await this.closeAtMarket(pos, "STRATEGY_EXIT");
+        // The exit decision is made once per candle; store it so a partial fill or a failed order is
+        // finished on the next ticks instead of waiting for the next candle (serviceObligation).
+        await repo.setState<Obligation>(obligationKey(symbol), { positionId: pos.id, kind: "EXIT", reason: "STRATEGY_EXIT", since: this.now() });
+        if (await this.closeAtMarket(pos, "STRATEGY_EXIT")) await repo.setState(obligationKey(symbol), null);
       } else {
         await this.trailStop(pos, candles);
       }
@@ -835,6 +853,7 @@ export class Engine {
     if (!(keep >= f.minQty) || !(keep * row.entryPrice >= f.minNotional)) {
       const r = await this.closeCore(row, "RISK_ABOVE_PLAN", { emergency: true });
       if (r.flat && r.patch) Object.assign(row, r.patch);
+      if (!r.flat) await this.storeObligation(row.symbol, { positionId: row.id, kind: "EXIT", reason: "RISK_ABOVE_PLAN", since: this.now() });
       return;
     }
     try {
@@ -860,10 +879,76 @@ export class Engine {
       // Resized for what is actually held; a partly filled reduction is reported after that.
       if (fill.executedQty < excess - QTY_EPS) throw new Error(`reduced ${fill.executedQty} of ${excess}`);
     } catch (e) {
-      // Still protected by its stop; only the size is above plan. Reconcile adopts the real quantity.
+      // Still protected by its stop; only the size is above plan. Reconcile adopts the real quantity and
+      // serviceObligation keeps reducing until the planned risk is reached (or the position closes).
       this.issues.set(row.symbol, `risk above plan, reduction failed: ${errMsg(e)}`);
+      await this.storeObligation(row.symbol, { positionId: row.id, kind: "REDUCE", plannedRisk: planned!, since: this.now() });
       await this.alert(`risk:${row.symbol}`, "error", `${row.symbol}: position risk ${row.riskAmount.toFixed(2)} USDT exceeds the planned ${planned!.toFixed(2)}; reducing it failed (${errMsg(e)}). It is protected by its stop.`);
     }
+  }
+
+  /** Store an obligation; a storage failure is an issue (the action is still retried in memory this tick only). */
+  private async storeObligation(symbol: string, ob: Obligation): Promise<void> {
+    try {
+      const cur = await this.d.repo.getState<Obligation>(obligationKey(symbol));
+      if (cur && cur.positionId === ob.positionId && cur.kind === ob.kind) return; // already pending (keeps `since`)
+      await this.d.repo.setState<Obligation>(obligationKey(symbol), ob);
+      await this.event("warn", "OBLIGATION_OPEN", symbol, `${ob.kind}${ob.kind === "EXIT" ? ` (${ob.reason})` : ` to planned risk ${ob.plannedRisk.toFixed(2)}`} pending for position ${ob.positionId}`);
+    } catch (e) {
+      await this.persistFailure(symbol, `${ob.kind} obligation not stored`, e);
+    }
+  }
+
+  /**
+   * Finish a stored EXIT / REDUCE obligation (called after a clean reconcile, so the row quantity is the
+   * exchange quantity). Returns an issue while the obligation is still open, null when done or none.
+   */
+  private async serviceObligation(symbol: string): Promise<string | null> {
+    const repo = this.d.repo;
+    const key = obligationKey(symbol);
+    const ob = await repo.getState<Obligation>(key);
+    if (!ob) return null;
+    const pos = await repo.getOpenPosition(symbol);
+    if (!pos || pos.id !== ob.positionId) {
+      await repo.setState(key, null);
+      await this.event("info", "OBLIGATION_DONE", symbol, `${ob.kind} for position ${ob.positionId}: position closed`);
+      return null;
+    }
+    if (ob.kind === "EXIT") {
+      if (await this.closeAtMarket(pos, ob.reason, { recheckOnFailure: true })) {
+        await repo.setState(key, null);
+        await this.event("info", "OBLIGATION_DONE", symbol, `EXIT (${ob.reason}) finished`);
+        return null;
+      }
+      return `exit (${ob.reason}) pending since ${new Date(ob.since).toISOString()}: ${pos.quantity} still open`;
+    }
+    const dist = Math.abs(pos.entryPrice - pos.stop);
+    const risk = () => pos.quantity * dist;
+    if (!(dist > 0) || risk() <= ob.plannedRisk * RISK_TOLERANCE) {
+      await repo.setState(key, null);
+      await this.event("info", "OBLIGATION_DONE", symbol, `REDUCE: risk ${risk().toFixed(2)} within planned ${ob.plannedRisk.toFixed(2)}`);
+      return null;
+    }
+    pos.riskAmount = risk();
+    const before = { ...pos };
+    await this.capRisk(pos, { plannedRisk: ob.plannedRisk } as PendingEntry);
+    const patch: Partial<PositionRow> = pos.status === "CLOSED"
+      ? { status: "CLOSED", exitPrice: pos.exitPrice, exitTime: pos.exitTime, exitReason: pos.exitReason, realizedPnl: pos.realizedPnl, fees: pos.fees }
+      : { quantity: pos.quantity, riskAmount: pos.quantity * Math.abs(pos.entryPrice - pos.stop), stop: pos.stop, stopOrderId: pos.stopOrderId };
+    if (pos.status === "CLOSED" || pos.quantity !== before.quantity || pos.stopOrderId !== before.stopOrderId) {
+      try {
+        await repo.updatePosition(pos.id, patch);
+      } catch (e) {
+        await this.persistFailure(symbol, "risk reduction not recorded; reconcile adopts the exchange quantity", e);
+      }
+    }
+    if (pos.status === "CLOSED") { this.known.delete(symbol); await repo.setState(key, null); return null; }
+    if (pos.quantity * Math.abs(pos.entryPrice - pos.stop) <= ob.plannedRisk * RISK_TOLERANCE) {
+      await repo.setState(key, null);
+      await this.event("info", "OBLIGATION_DONE", symbol, `REDUCE finished: risk ${(pos.quantity * Math.abs(pos.entryPrice - pos.stop)).toFixed(2)}`);
+      return null;
+    }
+    return `risk ${(pos.quantity * Math.abs(pos.entryPrice - pos.stop)).toFixed(2)} above planned ${ob.plannedRisk.toFixed(2)} (reduction pending since ${new Date(ob.since).toISOString()})`;
   }
 
   private async trailStop(pos: PositionRow, candles: Candle[]): Promise<void> {

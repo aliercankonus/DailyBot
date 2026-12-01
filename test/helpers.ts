@@ -67,6 +67,7 @@ export class FakeExchange implements Exchange {
   }
   async getPosition(symbol: string) { return this.positions[symbol] ?? null; }
   async prepareSymbol(symbol: string, leverage: number) { this.leverage[symbol] = leverage; this.calls.push(`prepare ${symbol} ${leverage}`); }
+  reduceFills: number[] = [];
   async marketOrder(p: { symbol: string; side: "BUY" | "SELL"; quantity: number; reduceOnly: boolean; clientOrderId: string }) {
     const prev = this.orders.get(p.clientOrderId);
     if (prev) return { ...prev, reused: true };
@@ -74,14 +75,22 @@ export class FakeExchange implements Exchange {
     this.calls.push(`market ${p.side} ${p.quantity} ${p.reduceOnly ? "reduce" : "open"} ${p.clientOrderId}`);
     const px = this.mark[p.symbol]!;
     const pos = this.positions[p.symbol];
+    let qty = p.quantity;
     if (p.reduceOnly) {
-      if (pos) delete this.positions[p.symbol];
+      // reduceFills: fraction of each reduce-only order that fills (consumed in order; default 1 = full).
+      const ratio = this.reduceFills.length ? this.reduceFills.shift()! : 1;
+      qty = Number((Math.min(p.quantity, pos?.quantity ?? 0) * ratio).toFixed(12));
+      if (pos) {
+        const left = Number((pos.quantity - qty).toFixed(12));
+        if (left > 1e-12) this.positions[p.symbol] = { ...pos, quantity: left };
+        else delete this.positions[p.symbol];
+      }
     } else {
       this.positions[p.symbol] = { symbol: p.symbol, side: p.side === "BUY" ? "LONG" : "SHORT", quantity: p.quantity, entryPrice: px };
     }
     const orderId = `O${this.seq++}`;
-    (this.fills[p.symbol] ??= []).push({ time: this.now, price: px, qty: p.quantity, side: p.side, realizedPnl: 0, commission: px * p.quantity * this.commissionRate, orderId });
-    const f: Fill = { orderId, clientOrderId: p.clientOrderId, status: "FILLED", executedQty: p.quantity, avgPrice: this.zeroFillPrice ? 0 : px };
+    (this.fills[p.symbol] ??= []).push({ time: this.now, price: px, qty, side: p.side, realizedPnl: 0, commission: px * qty * this.commissionRate, orderId });
+    const f: Fill = { orderId, clientOrderId: p.clientOrderId, status: qty < p.quantity - 1e-12 ? "PARTIALLY_FILLED" : "FILLED", executedQty: qty, avgPrice: this.zeroFillPrice ? 0 : px };
     this.orders.set(p.clientOrderId, f);
     return f;
   }
