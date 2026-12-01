@@ -128,6 +128,19 @@ describe("fill reported without a price (2026-11-19 demo incident)", () => {
 });
 
 describe("decision log", () => {
+  it("records IN_POSITION once per closed candle while a position is open", async () => {
+    at(signalIdx);
+    await engine.tick(); // entry
+    expect(await repo.getOpenPosition("BTCUSDT")).not.toBeNull();
+    at(signalIdx + 1);
+    await engine.tick();
+    ex.now += 60_000;
+    await engine.tick(); // same candle: no second row
+    const rows = repo.signals.filter((s) => s.gate === "IN_POSITION");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.candleOpenTime).toBe(allCandles[signalIdx + 1]!.openTime);
+    expect(rows[0]!.accepted).toBe(false);
+  });
   it("stores why a closed candle gave no entry (gate NO_SIGNAL), once per candle", async () => {
     at(signalIdx - 3);
     await engine.tick();

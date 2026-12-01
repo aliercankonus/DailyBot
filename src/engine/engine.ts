@@ -560,6 +560,13 @@ export class Engine {
 
     const pos = await repo.getOpenPosition(symbol);
     if (pos) {
+      // Decision log: this closed candle gets no entry decision because a position is open. Recorded
+      // explicitly so the report can tell "skipped (in position)" from "not evaluated / row not written".
+      // Diagnostics only: a storage failure must not stop position management.
+      await repo.recordSignal({
+        symbol, candleOpenTime: last.openTime, side: null, accepted: false, gate: "IN_POSITION",
+        detail: `position open (${pos.side}): entry not evaluated`, createdAt: this.now(),
+      }).catch((e) => console.error(JSON.stringify({ level: "error", msg: "in-position record failed", symbol, error: errMsg(e) })));
       const view: OpenPositionView = {
         side: pos.side, entryPrice: pos.entryPrice, stop: pos.stop, initialStop: pos.initialStop,
         entryCandleOpenTime: pos.entryCandleOpenTime,

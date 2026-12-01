@@ -60,46 +60,60 @@ export function tagCounts(rows: DecisionRow[]): Record<string, number> {
 export interface Coverage {
   symbol: string;
   intervalMs: number;
+  /** Closed candles that need an entry decision row (all expected candles minus those skipped in a position). */
   expected: number;
+  /** Expected candles that have a decision row (NO_SIGNAL, a signal, or a gate rejection). */
   present: number;
-  /** Closed candles skipped because a position was open on the symbol (no entry decision is made then). */
+  /** Candles the engine recorded as skipped because a position was open (gate IN_POSITION). */
   inPosition: number;
+  /** Candles without any row that the positions table shows were closed while a position was open (rows from before IN_POSITION existed). */
+  inPositionInferred: number;
   /** Missing candle open times, collapsed into [first, last] ranges. */
   gaps: [number, number][];
 }
 
+export const IN_POSITION = "IN_POSITION";
+
 /**
- * Decision-log coverage: every closed candle from a symbol's first logged candle up to the latest candle
- * closed at least `graceMs` before `now` should have a signals row. The interval is the most common step
- * between logged candles (4h for A/TS, 1h for GC).
+ * Decision-log coverage against a fixed candle calendar: for every configured symbol, every candle of the
+ * engine's interval that closed after `start` (engine start) and at least `graceMs` before `now` must have
+ * a signals row. A row with gate IN_POSITION means the engine skipped the entry decision because a position
+ * was open. A candle with no row is MISSING unless the positions table shows a position still open at that
+ * candle's close (entry before the close, exit after it) - the fallback for history written before the
+ * engine recorded IN_POSITION rows.
  */
-export function decisionCoverage(
-  rows: { symbol: string; candleOpenTime: number }[], now: number, graceMs = 5 * 60_000,
-  /** Positions (entry/exit times; exit null while open): a candle closing in (entry, exit + grace] needs no row. */
-  holds: { symbol: string; entryTime: number; exitTime: number | null }[] = [],
-): Coverage[] {
-  const by = new Map<string, Set<number>>();
-  for (const r of rows) (by.get(r.symbol) ?? by.set(r.symbol, new Set()).get(r.symbol)!).add(r.candleOpenTime);
+export function decisionCoverage(p: {
+  symbols: string[];
+  intervalMs: number;
+  start: number;
+  now: number;
+  rows: { symbol: string; candleOpenTime: number; gate: string | null }[];
+  holds?: { symbol: string; entryTime: number; exitTime: number | null }[];
+  graceMs?: number;
+}): Coverage[] {
+  const { intervalMs: I, now } = p;
+  const grace = p.graceMs ?? 5 * 60_000;
+  const first = Math.floor(p.start / I) * I; // first candle closing after the engine started
+  const last = Math.floor((now - grace) / I) * I - I; // newest candle closed at least `grace` ago
   const out: Coverage[] = [];
-  for (const [symbol, set] of [...by].sort(([a], [b]) => a.localeCompare(b))) {
-    const ts = [...set].sort((a, b) => a - b);
-    const steps = new Map<number, number>();
-    for (let i = 1; i < ts.length; i++) { const d = ts[i]! - ts[i - 1]!; steps.set(d, (steps.get(d) ?? 0) + 1); }
-    const intervalMs = [...steps].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0];
-    if (!intervalMs) continue;
-    const last = Math.floor((now - graceMs) / intervalMs) * intervalMs - intervalMs; // newest candle closed before now - grace
-    const gaps: [number, number][] = [];
-    let expected = 0, inPosition = 0;
-    const mine = holds.filter((h) => h.symbol === symbol);
-    for (let t = ts[0]!; t <= last; t += intervalMs) {
-      if (set.has(t)) { expected++; continue; }
-      const close = t + intervalMs;
-      if (mine.some((h) => h.entryTime < close && close <= (h.exitTime ?? now) + graceMs)) { inPosition++; continue; }
-      expected++;
-      const g = gaps.at(-1);
-      if (g && g[1] === t - intervalMs) g[1] = t; else gaps.push([t, t]);
+  for (const symbol of [...p.symbols].sort()) {
+    const rows = new Map<number, string | null>();
+    for (const r of p.rows) if (r.symbol === symbol && (!rows.has(r.candleOpenTime) || r.gate !== IN_POSITION)) rows.set(r.candleOpenTime, r.gate);
+    const holds = (p.holds ?? []).filter((h) => h.symbol === symbol);
+    const c: Coverage = { symbol, intervalMs: I, expected: 0, present: 0, inPosition: 0, inPositionInferred: 0, gaps: [] };
+    for (let t = first; t <= last; t += I) {
+      const close = t + I;
+      if (rows.has(t)) {
+        if (rows.get(t) === IN_POSITION) c.inPosition++;
+        else { c.expected++; c.present++; }
+        continue;
+      }
+      if (holds.some((h) => h.entryTime < close && (h.exitTime === null || h.exitTime > close))) { c.inPositionInferred++; continue; }
+      c.expected++;
+      const g = c.gaps.at(-1);
+      if (g && g[1] === t - I) g[1] = t; else c.gaps.push([t, t]);
     }
-    out.push({ symbol, intervalMs, expected, present: ts.filter((t) => t <= last).length, inPosition, gaps });
+    out.push(c);
   }
   return out;
 }

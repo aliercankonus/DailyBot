@@ -26,39 +26,42 @@ describe("decision tags", () => {
   });
 });
 
-describe("decisionCoverage", () => {
-  const H = 3_600_000, T0 = Date.UTC(2026, 10, 19, 12);
-  const rows = (sym: string, step: number, n: number, skip: number[] = []) =>
-    Array.from({ length: n }, (_, i) => i).filter((i) => !skip.includes(i)).map((i) => ({ symbol: sym, candleOpenTime: T0 + i * step }));
-  it("reports full coverage up to the newest closed candle", () => {
-    const now = T0 + 10 * 4 * H + 10 * 60_000; // 10 candles closed, the 10th closed 10 min ago
-    const [c] = decisionCoverage(rows("BTCUSDT", 4 * H, 10), now);
-    expect(c).toMatchObject({ intervalMs: 4 * H, expected: 10, present: 10, gaps: [] });
-  });
-  it("collapses missing candles into ranges and catches a stopped engine", () => {
-    const now = T0 + 30 * H + 10 * 60_000;
-    const [c] = decisionCoverage(rows("ETHUSDT", H, 25, [5, 6, 7, 12]), now);
-    expect(c!.gaps).toEqual([[T0 + 5 * H, T0 + 7 * H], [T0 + 12 * H, T0 + 12 * H], [T0 + 25 * H, T0 + 29 * H]]);
-    expect(c!.expected).toBe(30);
-  });
-  it("does not flag the candle that closed within the grace period", () => {
-    const now = T0 + 10 * 4 * H + 60_000; // the 10th candle closed 1 min ago, not logged yet
-    const [c] = decisionCoverage(rows("BTCUSDT", 4 * H, 9), now);
-    expect(c!.gaps).toEqual([]);
-    expect(c!.expected).toBe(9);
-  });
-});
+describe("decisionCoverage (fixed calendar)", () => {
+  const H = 3_600_000, I = 4 * H, T0 = Date.UTC(2026, 10, 20, 0);
+  const row = (symbol: string, i: number, gate: string | null = "NO_SIGNAL") => ({ symbol, candleOpenTime: T0 + i * I, gate });
+  const base = { symbols: ["BTCUSDT", "ETHUSDT"], intervalMs: I, start: T0 + 60_000, now: T0 + 6 * I + 10 * 60_000 };
+  // Candles 0..5 (opened T0..T0+20h) closed after the start and at least 5 min before now.
 
-describe("decisionCoverage with positions", () => {
-  const H = 3_600_000, T0 = Date.UTC(2026, 10, 20, 0);
-  it("does not count candles closed while a position was open as missing", () => {
-    // Signal candle 0 logged, entry right after its close, exit 2 min after the close of candle 3.
-    const rows = [0, 4, 5].map((i) => ({ symbol: "ETHUSDT", candleOpenTime: T0 + i * 4 * H }));
-    rows.push({ symbol: "ETHUSDT", candleOpenTime: T0 - 4 * H });
-    const holds = [{ symbol: "ETHUSDT", entryTime: T0 + 4 * H + 30_000, exitTime: T0 + 16 * H + 120_000 }];
-    const [c] = decisionCoverage(rows, T0 + 24 * H + 10 * 60_000, undefined, holds);
-    expect(c).toMatchObject({ inPosition: 3, gaps: [] });
-    const [noHold] = decisionCoverage(rows, T0 + 24 * H + 10 * 60_000);
-    expect(noHold!.gaps).toEqual([[T0 + 4 * H, T0 + 12 * H]]);
+  it("reports a configured symbol with zero or one decision row (review finding 1)", () => {
+    const [btc, eth] = decisionCoverage({ ...base, rows: [row("ETHUSDT", 0)] });
+    expect(btc).toMatchObject({ symbol: "BTCUSDT", expected: 6, present: 0, gaps: [[T0, T0 + 5 * I]] });
+    expect(eth).toMatchObject({ symbol: "ETHUSDT", expected: 6, present: 1, gaps: [[T0 + I, T0 + 5 * I]] });
+  });
+
+  it("does not mistake every second missing 4h row for an 8h interval (review finding 1)", () => {
+    const rows = [0, 2, 4].map((i) => row("BTCUSDT", i));
+    const [c] = decisionCoverage({ ...base, symbols: ["BTCUSDT"], rows });
+    expect(c).toMatchObject({ expected: 6, present: 3, gaps: [[T0 + I, T0 + I], [T0 + 3 * I, T0 + 3 * I], [T0 + 5 * I, T0 + 5 * I]] });
+  });
+
+  it("flags a candle whose position closed one minute before the candle close (review finding 2)", () => {
+    const rows = [0, 3, 4, 5].map((i) => row("BTCUSDT", i));
+    // Entry after candle 0's close; exit one minute before candle 2 closes; candle 2 has no row.
+    const holds = [{ symbol: "BTCUSDT", entryTime: T0 + I + 30_000, exitTime: T0 + 3 * I - 60_000 }];
+    const [c] = decisionCoverage({ ...base, symbols: ["BTCUSDT"], rows, holds });
+    expect(c).toMatchObject({ inPositionInferred: 1, gaps: [[T0 + 2 * I, T0 + 2 * I]] });
+  });
+
+  it("counts explicit IN_POSITION rows as skipped, not as decisions", () => {
+    const rows = [row("BTCUSDT", 0), row("BTCUSDT", 1, "IN_POSITION"), row("BTCUSDT", 2, "IN_POSITION"), ...[3, 4, 5].map((i) => row("BTCUSDT", i))];
+    const [c] = decisionCoverage({ ...base, symbols: ["BTCUSDT"], rows });
+    expect(c).toMatchObject({ expected: 4, present: 4, inPosition: 2, inPositionInferred: 0, gaps: [] });
+  });
+
+  it("ignores the candle that closed within the grace period and candles before the engine start", () => {
+    const rows = [-1, 0, 1, 2, 3, 4, 5].map((i) => row("BTCUSDT", i));
+    // Candle 5 closed 1 minute before now: not due yet. Candle -1 closed before the engine started.
+    const [c] = decisionCoverage({ ...base, symbols: ["BTCUSDT"], rows: rows.filter((r) => r.candleOpenTime !== T0 + 5 * I), now: T0 + 6 * I + 60_000 });
+    expect(c).toMatchObject({ expected: 5, present: 5, gaps: [] });
   });
 });

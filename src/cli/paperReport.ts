@@ -5,7 +5,9 @@
 // whether a 30-trade post-mortem is due.
 import pg from "pg";
 import { deviations, EXPECTATIONS, paperStats, POST_MORTEM_EVERY, type PaperStats } from "../report/paperStats.js";
-import { decisionCoverage, distinctReasons, tagCounts } from "../report/decisions.js";
+import { decisionCoverage, distinctReasons, IN_POSITION, tagCounts } from "../report/decisions.js";
+import { INTERVAL_MS } from "../config.js";
+import { getStrategy } from "../strategy/registry.js";
 import { briefLines, type LatestDecision, type LiqSum } from "../report/brief.js";
 import { BinanceFutures } from "../exchange/binanceFutures.js";
 import { p3Report, pgP3Store } from "../report/p3Report.js";
@@ -48,7 +50,7 @@ for (const { bot, url } of dbs) {
     const flags = deviations(s, e);
     console.log(flags.length ? `CHECK: ${flags.join("; ")}` : "no deviation from the backtest beyond the thresholds");
     // Decision log: distinct reasons why no order was placed (all candles in this database).
-    const sig = (await pool.query("SELECT symbol, gate, detail, candle_open_time FROM signals WHERE accepted = false ORDER BY candle_open_time")).rows
+    const sig = (await pool.query("SELECT symbol, gate, detail, candle_open_time FROM signals WHERE accepted = false AND gate IS DISTINCT FROM '" + IN_POSITION + "' ORDER BY candle_open_time")).rows
       .map((r) => ({ symbol: String(r.symbol), gate: r.gate as string | null, detail: String(r.detail), candleOpenTime: Number(r.candle_open_time) }));
     const groups = distinctReasons(sig);
     const t = (ms: number) => new Date(ms).toISOString().slice(5, 16).replace("T", " ");
@@ -57,18 +59,30 @@ for (const { bot, url } of dbs) {
     console.log(`decisions without an order: ${sig.length} candles, ${groups.length} distinct reasons | taken ${taken} | ${tags}`);
     for (const g of groups) console.log(`  DECISION ${g.symbol} ${g.gate} x${g.count} [${t(g.firstCandle)} .. ${t(g.lastCandle)}] | ${g.example}`);
     // Decision-log coverage: one signals row per symbol per closed candle, no candle skipped.
-    const all = (await pool.query("SELECT DISTINCT symbol, candle_open_time FROM signals")).rows.map((r) => ({ symbol: String(r.symbol), candleOpenTime: Number(r.candle_open_time) }));
-    const holds = (await pool.query("SELECT symbol, entry_time, exit_time FROM positions")).rows
-      .map((r) => ({ symbol: String(r.symbol), entryTime: Number(r.entry_time), exitTime: r.exit_time === null ? null : Number(r.exit_time) }));
-    for (const c of decisionCoverage(all, Date.now(), undefined, holds)) {
-      const gaps = c.gaps.map(([a, b]) => (a === b ? t(a) : `${t(a)}..${t(b)}`));
-      console.log(`decision log ${c.symbol}: ${c.present}/${c.expected} closed ${c.intervalMs / 3_600_000}h candles with a decision row${c.inPosition ? ` (+${c.inPosition} not evaluated for entry: position open)` : ""}${gaps.length ? ` | MISSING ${gaps.length} range(s): ${gaps.slice(-5).join(", ")}` : " | none missing"}`);
-      // MISSING = no decision row: the candle was not evaluated OR the row could not be written. Error
-      // events around each gap help tell the two apart (none -> look at the engine log for the tick).
-      for (const [a, b] of c.gaps.slice(-5)) {
-        const ev = (await pool.query("SELECT kind, count(*)::int AS n FROM events WHERE level = 'error' AND (symbol = $1 OR symbol IS NULL) AND created_at >= $2 AND created_at < $3 GROUP BY kind ORDER BY n DESC",
-          [c.symbol, a + c.intervalMs, b + 3 * c.intervalMs])).rows;
-        console.log(`  MISSING ${c.symbol} ${a === b ? t(a) : `${t(a)}..${t(b)}`}: not evaluated or row not written; error events in the window: ${ev.map((r) => `${r.kind} ${r.n}`).join(", ") || "none (check the engine log for those ticks)"}`);
+    // Decision-log coverage against the engine's own candle calendar (REPORT_STRATEGY_<BOT> gives the
+    // interval, REPORT_SYMBOLS the symbols, the first equity row the engine start).
+    const stratName = process.env[`REPORT_STRATEGY_${bot}`];
+    const symbols = (process.env.REPORT_SYMBOLS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    const intervalMs = stratName ? INTERVAL_MS[getStrategy(stratName).interval] : undefined;
+    const start = equity[0]?.time;
+    if (!intervalMs || !symbols.length || start === undefined) {
+      console.log(`decision log: CHECK NOT RUN (${!intervalMs ? `REPORT_STRATEGY_${bot} missing or unknown` : !symbols.length ? "REPORT_SYMBOLS missing" : "no equity row yet"})`);
+    } else {
+      const rows = (await pool.query("SELECT symbol, candle_open_time, gate FROM signals WHERE candle_open_time >= $1", [start - intervalMs])).rows
+        .map((r) => ({ symbol: String(r.symbol), candleOpenTime: Number(r.candle_open_time), gate: r.gate as string | null }));
+      const holds = (await pool.query("SELECT symbol, entry_time, exit_time FROM positions")).rows
+        .map((r) => ({ symbol: String(r.symbol), entryTime: Number(r.entry_time), exitTime: r.exit_time === null ? null : Number(r.exit_time) }));
+      for (const c of decisionCoverage({ symbols, intervalMs, start, now: Date.now(), rows, holds })) {
+        const gaps = c.gaps.map(([a, b]) => (a === b ? t(a) : `${t(a)}..${t(b)}`));
+        const skipped = [c.inPosition ? `${c.inPosition} recorded IN_POSITION` : "", c.inPositionInferred ? `${c.inPositionInferred} inferred from the positions table` : ""].filter(Boolean).join(", ");
+        console.log(`decision log ${c.symbol}: ${c.present}/${c.expected} closed ${c.intervalMs / 3_600_000}h candles with a decision row since ${t(start)}${skipped ? ` (+ not evaluated for entry, position open: ${skipped})` : ""}${gaps.length ? ` | MISSING ${gaps.length} range(s): ${gaps.slice(-5).join(", ")}` : " | none missing"}`);
+        // MISSING = no decision row: the candle was not evaluated OR the row could not be written. Error
+        // events around each gap help tell the two apart (none -> look at the engine log for the tick).
+        for (const [a, b] of c.gaps.slice(-5)) {
+          const ev = (await pool.query("SELECT kind, count(*)::int AS n FROM events WHERE level = 'error' AND (symbol = $1 OR symbol IS NULL) AND created_at >= $2 AND created_at < $3 GROUP BY kind ORDER BY n DESC",
+            [c.symbol, a + c.intervalMs, b + 3 * c.intervalMs])).rows;
+          console.log(`  MISSING ${c.symbol} ${a === b ? t(a) : `${t(a)}..${t(b)}`}: not evaluated or row not written; error events in the window: ${ev.map((r) => `${r.kind} ${r.n}`).join(", ") || "none (check the engine log for those ticks)"}`);
+        }
       }
     }
     const last = (await pool.query("SELECT DISTINCT ON (symbol) symbol, detail, candle_open_time FROM signals WHERE gate = 'NO_SIGNAL' ORDER BY symbol, candle_open_time DESC")).rows;
@@ -83,7 +97,8 @@ for (const { bot, url } of dbs) {
   }
 }
 if (dbs.length > 1 && total.start > 0) {
-  console.log(`==================== sum of ${dbs.length} engine accounts (testnet and paper mixed: read each engine's own return) ====================`);
+  const modes = [...new Set(dbs.map(({ bot }) => process.env[`REPORT_MODE_${bot}`] || "mode unknown"))].sort();
+  console.log(`==================== sum of ${dbs.length} engine accounts (${modes.length > 1 ? `${modes.join(" and ")} mixed: read each engine's own return` : `all ${modes[0]}`}) ====================`);
   console.log(`equity ${total.start.toFixed(2)} -> ${total.end.toFixed(2)} (${pct(total.end / total.start - 1, 2)})`);
 }
 // Market brief: next trigger per engine/symbol + 24 h liquidations (REPORT_LIQ_DB = collector database).

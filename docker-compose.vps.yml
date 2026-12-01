@@ -282,6 +282,10 @@ services:
       REPORT_MODE_A: ${MODE:-paper}
       REPORT_MODE_GC: ${GC_MODE:-paper}
       REPORT_MODE_TS: ${TS_MODE:-paper}
+      REPORT_STRATEGY_A: trendlvfcd+timestop+befee
+      REPORT_STRATEGY_GC: gcross1h+be2
+      REPORT_STRATEGY_TS: tsmom4h
+      REPORT_SYMBOLS: BTCUSDT,ETHUSDT
     command:
       - sh
       - -c
