@@ -48,7 +48,15 @@ describe("decisionCoverage (fixed calendar)", () => {
     const rows = [0, 3, 4, 5].map((i) => row("BTCUSDT", i));
     // Entry after candle 0's close; exit one minute before candle 2 closes; candle 2 has no row.
     const holds = [{ symbol: "BTCUSDT", entryTime: T0 + I + 30_000, exitTime: T0 + 3 * I - 60_000 }];
-    const [c] = decisionCoverage({ ...base, symbols: ["BTCUSDT"], rows, holds });
+    const [c] = decisionCoverage({ ...base, symbols: ["BTCUSDT"], rows, holds, inferBefore: base.now });
+    expect(c).toMatchObject({ inPositionInferred: 1, gaps: [[T0 + 2 * I, T0 + 2 * I]] });
+  });
+
+  it("after the IN_POSITION release an open position no longer hides a missing row (review 31321ba #1)", () => {
+    const rows = [0, 3, 4, 5].map((i) => row("BTCUSDT", i));
+    const holds = [{ symbol: "BTCUSDT", entryTime: T0 + I + 30_000, exitTime: null }];
+    // Release between candle 1 and candle 2 closes: candle 1 may be inferred, candle 2 must have its own row.
+    const [c] = decisionCoverage({ ...base, symbols: ["BTCUSDT"], rows, holds, inferBefore: T0 + 2 * I + 60_000 });
     expect(c).toMatchObject({ inPositionInferred: 1, gaps: [[T0 + 2 * I, T0 + 2 * I]] });
   });
 

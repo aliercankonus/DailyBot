@@ -95,6 +95,8 @@ export class MemoryRepo implements Repo {
       .map((p) => ({ ...p }));
   }
   async recordSignal(s: SignalRow) {
+    // Same rule as the partial unique index in schema.sql: one IN_POSITION row per symbol and candle.
+    if (s.gate === "IN_POSITION" && this.signals.some((x) => x.gate === "IN_POSITION" && x.symbol === s.symbol && x.candleOpenTime === s.candleOpenTime)) return;
     this.signals.push({ ...s });
   }
   async recordEvent(e: EventRow) {

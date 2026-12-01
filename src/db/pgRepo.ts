@@ -50,7 +50,9 @@ export class PgRepo implements Repo {
   }
   async recordSignal(s: SignalRow) {
     await this.pool.query(
-      "INSERT INTO signals (symbol,candle_open_time,side,accepted,gate,detail,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+      // ON CONFLICT: at most one IN_POSITION row per symbol and candle (partial unique index); a retried tick
+      // that already wrote it is a no-op, not an error.
+      "INSERT INTO signals (symbol,candle_open_time,side,accepted,gate,detail,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
       [s.symbol, s.candleOpenTime, s.side, s.accepted, s.gate, s.detail, s.createdAt],
     );
   }

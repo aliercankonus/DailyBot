@@ -79,8 +79,9 @@ export const IN_POSITION = "IN_POSITION";
  * engine's interval that closed after `start` (engine start) and at least `graceMs` before `now` must have
  * a signals row. A row with gate IN_POSITION means the engine skipped the entry decision because a position
  * was open. A candle with no row is MISSING unless the positions table shows a position still open at that
- * candle's close (entry before the close, exit after it) - the fallback for history written before the
- * engine recorded IN_POSITION rows.
+ * candle's close (entry before the close, exit after it) AND the candle closed before `inferBefore` - the
+ * fallback only for history written before the engine recorded IN_POSITION rows. After that, a missing
+ * IN_POSITION row is MISSING like any other.
  */
 export function decisionCoverage(p: {
   symbols: string[];
@@ -89,6 +90,8 @@ export function decisionCoverage(p: {
   now: number;
   rows: { symbol: string; candleOpenTime: number; gate: string | null }[];
   holds?: { symbol: string; entryTime: number; exitTime: number | null }[];
+  /** Positions-table inference applies only to candles closed before this time (the IN_POSITION release). */
+  inferBefore?: number;
   graceMs?: number;
 }): Coverage[] {
   const { intervalMs: I, now } = p;
@@ -108,7 +111,7 @@ export function decisionCoverage(p: {
         else { c.expected++; c.present++; }
         continue;
       }
-      if (holds.some((h) => h.entryTime < close && (h.exitTime === null || h.exitTime > close))) { c.inPositionInferred++; continue; }
+      if (close < (p.inferBefore ?? -Infinity) && holds.some((h) => h.entryTime < close && (h.exitTime === null || h.exitTime > close))) { c.inPositionInferred++; continue; }
       c.expected++;
       const g = c.gaps.at(-1);
       if (g && g[1] === t - I) g[1] = t; else c.gaps.push([t, t]);

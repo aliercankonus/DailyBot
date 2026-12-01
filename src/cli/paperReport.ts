@@ -75,7 +75,9 @@ for (const { bot, url } of dbs) {
         .map((r) => ({ symbol: String(r.symbol), candleOpenTime: Number(r.candle_open_time), gate: r.gate as string | null }));
       const holds = (await pool.query("SELECT symbol, entry_time, exit_time FROM positions")).rows
         .map((r) => ({ symbol: String(r.symbol), entryTime: Number(r.entry_time), exitTime: r.exit_time === null ? null : Number(r.exit_time) }));
-      for (const c of decisionCoverage({ symbols, intervalMs, start, now: Date.now(), rows, holds })) {
+      // Engines record IN_POSITION since the 2026-12-01 22:07 UTC release (9430ac2): infer from positions only before it.
+      const IN_POSITION_SINCE = Date.UTC(2026, 11, 1, 22, 8);
+      for (const c of decisionCoverage({ symbols, intervalMs, start, now: Date.now(), rows, holds, inferBefore: IN_POSITION_SINCE })) {
         const gaps = c.gaps.map(([a, b]) => (a === b ? t(a) : `${t(a)}..${t(b)}`));
         const skipped = [c.inPosition ? `${c.inPosition} recorded IN_POSITION` : "", c.inPositionInferred ? `${c.inPositionInferred} inferred from the positions table` : ""].filter(Boolean).join(", ");
         console.log(`decision log ${c.symbol}: ${c.present}/${c.expected} closed ${c.intervalMs / 3_600_000}h candles with a decision row since ${t(start)}${skipped ? ` (+ not evaluated for entry, position open: ${skipped})` : ""}${gaps.length ? ` | MISSING ${gaps.length} range(s): ${gaps.slice(-5).join(", ")}` : " | none missing"}`);

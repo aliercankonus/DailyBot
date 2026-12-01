@@ -61,4 +61,14 @@ describe.skipIf(!url)("PgRepo (postgres)", () => {
     const eq = await pool.query("SELECT equity FROM equity");
     expect(eq.rows).toEqual([{ equity: 1001 }]);
   });
+
+  it("keeps one IN_POSITION row per symbol and candle; other gates may repeat", async () => {
+    const sig = (gate: string, t: number) => ({ symbol: "Y", candleOpenTime: 7, side: null, accepted: false, gate, detail: "d", createdAt: t });
+    await repo.recordSignal(sig("IN_POSITION", 1));
+    await repo.recordSignal(sig("IN_POSITION", 2)); // retried tick: no-op, no error
+    await repo.recordSignal(sig("NO_SIGNAL", 3));
+    await repo.recordSignal(sig("NO_SIGNAL", 4));
+    const r = await pool.query("SELECT gate, count(*)::int AS n FROM signals WHERE symbol = 'Y' GROUP BY gate ORDER BY gate");
+    expect(r.rows).toEqual([{ gate: "IN_POSITION", n: 1 }, { gate: "NO_SIGNAL", n: 2 }]);
+  });
 });

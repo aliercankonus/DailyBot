@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS signals (
   created_at        BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS signals_created ON signals (created_at DESC);
+-- The engine records each candle it skips because a position is open once (retries are no-ops).
+-- Idempotent clean-up first, so the index can always be created (keeps the oldest row per candle).
+DELETE FROM signals a USING signals b WHERE a.gate = 'IN_POSITION' AND b.gate = 'IN_POSITION' AND a.symbol = b.symbol AND a.candle_open_time = b.candle_open_time AND a.id > b.id;
+CREATE UNIQUE INDEX IF NOT EXISTS signals_in_position_once ON signals (symbol, candle_open_time) WHERE gate = 'IN_POSITION';
 
 CREATE TABLE IF NOT EXISTS events (
   id          BIGSERIAL PRIMARY KEY,
