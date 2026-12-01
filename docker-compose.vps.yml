@@ -279,6 +279,9 @@ services:
       REPORT_DB_GC: *db_gc
       REPORT_DB_TS: *db_ts
       REPORT_LIQ_DB: *dburl
+      REPORT_MODE_A: ${MODE:-paper}
+      REPORT_MODE_GC: ${GC_MODE:-paper}
+      REPORT_MODE_TS: ${TS_MODE:-paper}
     command:
       - sh
       - -c

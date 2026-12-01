@@ -36,7 +36,7 @@ for (const { bot, url } of dbs) {
     const e = EXPECTATIONS[bot];
     total = { start: total.start + s.startEquity, end: total.end + s.endEquity };
 
-    console.log(`==================== ${bot}: ${e?.label ?? "unknown engine"} ====================`);
+    console.log(`==================== ${bot} (${process.env[`REPORT_MODE_${bot}`] || "mode unknown"}): ${e?.label ?? "unknown engine"} ====================`);
     console.log(`period ${s.days.toFixed(1)} days | equity ${s.startEquity.toFixed(2)} -> ${s.endEquity.toFixed(2)} (${pct(s.returnPct, 2)}) | max DD ${pct(s.maxDrawdown)} (backtest max ${pct(e?.maxDrawdown ?? null)}) | vol ${pct(s.annualVol, 0)} (backtest ${pct(e?.annualVol ?? null, 0)})`);
     if (e?.tradesPer30d !== undefined || s.trades) {
       console.log(`closed trades ${s.trades} (${num(s.tradesPer30d, 1)}/30d, backtest ${num(e?.tradesPer30d ?? null, 1)}) | win ${pct(s.winRate)} (backtest ${pct(e?.winRate ?? null)}) | PF ${num(s.profitFactor)} (backtest ${num(e?.profitFactor ?? null)}) | avg R ${num(s.avgR)} (backtest ${num(e?.avgR ?? null)}) | fees ${s.fees.toFixed(2)}`);
