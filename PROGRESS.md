@@ -736,3 +736,16 @@ Decision unchanged: the pre-registered rule still keeps no-stop primary (30% sto
 - First basket + start time + rules string stored once in `bot_state` key `p3Forward` of the main `trader` database (INSERT ... ON CONFLICT DO NOTHING); every later report recomputes the first basket and prints "doğrulandı" or a UYARI on mismatch.
 - Report per version: basket (long/short, weights, 7d funding score, entry, fixing time), this week / last completed week / since start (net), price / funding / cost split, current and max drawdown, every stop with its hold-to-Monday counterfactual and the long/short count after it; data quality: newest candle, missing 4h bars, funding gaps > 8h, API vs fallback marks.
 - Parity with research/lib/common.py on 2025-01-06..2026-11-01 (research data, 1h-kline marks fed as markPrice): 94 weeks, 0 basket mismatches, weekly returns equal except the first week (entry cost from flat vs the research's prior book, 2.2e-4); 9 stop events with stopped/held equal to 1e-16.
+
+### 2026-12-01 — Round 43: 1h extreme-move reversal, 2h hold (owner proposal), PRE-REGISTERED before any result
+Status: new hypothesis on BTC/ETH (Xue & Zhou: last-hour return predicts the next 1-4 h with the opposite sign; an independent frozen BTC spot test for Jan-Aug 2026 did not confirm the next hour, p=0.42). Research only; a pass qualifies only for a frozen-rule forward paper test.
+Rule (BTCUSDT and ETHUSDT perpetual, 1h candles, data research/lib/fetch_data.py, end 2026-11-01):
+- At the close of each 1h bar t: r_t = close_t / close_(t-1) - 1. Threshold = 95th percentile of |r| over the previous 720 closed bars (t-720 .. t-1, current bar excluded). If |r_t| > threshold: signal opposite to r_t (r_t > 0 -> short, r_t < 0 -> long).
+- Entry at the open of bar t+1 (first executable price). Exit at the open of bar t+3 (2 h hold). Sensitivity only: exit at the open of bar t+5 (4 h).
+- One position per symbol: a signal while that symbol is in a position is ignored. Notional per trade = 0.5 x sleeve equity (gross at most 1.0, no leverage).
+- Costs per side on notional: 0.10% (taker 0.05% + slippage 0.05%), 2x: 0.20%. Funding: every real settlement inside (entry, exit], at the 1h mark-kline open of the settlement hour (4h candle price where none), sign by side.
+- Sleeve return booked at the first 4h grid point at or after the exit time (portfolio grid is 4h).
+Portfolio: Base4 = 0.3 x (A + GC + TS) + 0.1 x P3 (no stop), constant mix per 4h bar. With candidate = 0.9 x Base4 + 0.1 x candidate. At 2x every component pays double (A/GC/TS from research/lib/engines.mts --cost 2, P3 0.2%/side).
+Halves: 2020-24 (in-sample, history), 2025-26 = unseen.
+Pass (all, 2h version only): in 2025-26 at 2x cost (1) candidate net return > 0, (2) portfolio return/maxDD with candidate > Base4; and (3) the same two hold at 1x in 2025-26. 2020-24 and the 4h version are reported, not used to pass.
+Also reported: trades per 30 days; trades and candidate net return in weeks where A, GC and TS had no position open at any time; gross mean return per trade before costs (to see whether any edge exists before costs).
