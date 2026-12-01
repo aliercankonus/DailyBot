@@ -211,3 +211,8 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 - TAMAM. All services up 10 h on 57b458f, engines 0 warn/error lines, no positions, kill switch off. A +0.77% (3 trades), GC/TS flat (no signal). Portfolio 6188.59 (+0.63%).
 - Last 24 h: A BALANCE_ERROR 11-30 13:56 (testnet /fapi/v2/account timeout 10 s) and SYMBOL_ERROR 11-30 09:25 (fetch failed): single transient testnet failures, next ticks healthy; no action.
 - P3 (simulation week 11-30): +0.50% net, 24 settlements all with API markPrice, no gaps. Forward start check scheduled 12-07 09:15 UTC.
+
+## Decision-coverage release 2026-12-01 21:36 UTC
+- main = f279a80 (CI green; f0b37c2 deployed 21:29 first). IMAGE_TAG 57b458f -> f279a809bdc641b682da250d1cef67d652b558f2, env unchanged. No positions before; all services healthy after.
+- Report: "decision log <SYM>: n/n closed candles evaluated (+k while in a position)". 21:36: A BTC 71/71 (+3), ETH 69/69 (+5), GC 296/296 x2, TS 74/74 x2, none missing. Any "MISSING" line in a daily report = an engine skipped a candle: investigate.
+- Rollback: IMAGE_TAG=57b458f8f22f4548b43154c941e891403d9fd7cd.
