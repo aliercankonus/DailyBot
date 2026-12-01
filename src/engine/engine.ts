@@ -114,6 +114,10 @@ export type Obligation =
   | { positionId: string; kind: "EXIT"; reason: string; since: number }
   | { positionId: string; kind: "REDUCE"; plannedRisk: number; since: number };
 const obligationKey = (symbol: string) => `obligation:${symbol}`;
+/** Short deterministic tag of a quantity for client ids (base36 of 1e-8 units, at most 9 chars). */
+const qtyTag = (q: number) => Math.round(q * 1e8).toString(36).slice(-9);
+/** A pending reduction waits for a newly closed candle's decision at most this long after its close. */
+const REDUCE_DEFER_MS = 5 * 60_000;
 /** The same alert is re-sent at most this often while a problem persists. */
 const ALERT_REPEAT_MS = 10 * 60_000;
 
@@ -864,7 +868,9 @@ export class Engine {
     try {
       const fill = await ex.marketOrder({
         symbol: row.symbol, side: closingSide(row.side), quantity: excess, reduceOnly: true,
-        clientOrderId: this.cid(row.symbol, row.entryCandleOpenTime, `T${this.now().toString(36)}`),
+        // Deterministic per size (review 6238360 SEC-02): a retry at the same quantity finds the same
+        // order instead of reducing twice; a later reduction from a smaller size gets a new id.
+        clientOrderId: this.cid(row.symbol, row.entryCandleOpenTime, `T${qtyTag(row.quantity)}`),
       });
       row.quantity = Number((row.quantity - fill.executedQty).toFixed(12));
       row.riskAmount = row.quantity * dist;
@@ -872,7 +878,7 @@ export class Engine {
       // The S0 stop was sized for the full fill. A reduce-only stop larger than the position may be
       // cancelled by the exchange, so place one for the reduced size FIRST, then cancel the old one.
       const old = row.stopOrderId;
-      const resized = await this.placeProtection(row, row.stop, "S1");
+      const resized = await this.placeProtection(row, row.stop, `S${qtyTag(row.quantity)}`); // one stop id per size
       if (resized) {
         row.stopOrderId = resized.id;
         row.stop = resized.stopPrice;
@@ -944,7 +950,9 @@ export class Engine {
     // reduction. No order is sent here this tick, so the candle handler works on the exchange quantity.
     const iv = this.d.cfg.intervalMs;
     const latestClosed = Math.floor(this.now() / iv) * iv - iv;
-    if (latestClosed > ((await repo.getState<number>(`lastProcessed:${symbol}`)) ?? 0)) {
+    // Bounded (review 6238360 SEC-01): if the candle handler has not processed it within REDUCE_DEFER_MS
+    // of its close (balance/candle failures, stale data, a throwing handler), reduce anyway.
+    if (latestClosed > ((await repo.getState<number>(`lastProcessed:${symbol}`)) ?? 0) && this.now() - (latestClosed + iv) <= REDUCE_DEFER_MS) {
       return { issue: `${above()} (reduction resumes after this candle's decision)`, skipCandle: false };
     }
     pos.riskAmount = riskOf();

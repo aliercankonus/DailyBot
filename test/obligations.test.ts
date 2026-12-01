@@ -159,3 +159,37 @@ describe("review 78a19c7", () => {
     expect(repo.positions[0]!.exitReason).toBe("STRATEGY_EXIT");
   });
 });
+
+describe("review 6238360 (security)", () => {
+  it("SEC-01 reduces anyway when the new candle is not processed within 5 minutes of its close", async () => {
+    at(signalIdx);
+    ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;
+    ex.reduceFills = [0.1];
+    await engine.tick();
+    const planned = repo.positions[0]!.plannedRisk!;
+    const riskOf = () => { const p = repo.positions[0]!; return p.quantity * Math.abs(p.entryPrice - p.stop); };
+    // Next candle closed but the balance keeps failing: the candle handler never runs.
+    at(signalIdx + 1);
+    ex.failBalance = true;
+    await engine.tick();
+    expect(riskOf()).toBeGreaterThan(planned * 1.25); // inside the 5-minute window: deferred
+    ex.now += 6 * 60_000;
+    await engine.tick();
+    expect(riskOf()).toBeLessThanOrEqual(planned * 1.25 + 1e-9);
+  });
+
+  it("SEC-02 reduction and resized-stop client ids are deterministic per size", async () => {
+    at(signalIdx);
+    ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;
+    ex.reduceFills = [0.1];
+    await engine.tick();
+    ex.now += 60_000;
+    await engine.tick();
+    const reduces = ex.calls.filter((c) => c.includes("reduce")).map((c) => c.split(" ").at(-1)!);
+    expect(reduces).toHaveLength(2);
+    expect(reduces[0]).toMatch(/-T[0-9a-z]+$/);
+    expect(reduces[0]).not.toBe(reduces[1]); // different size -> different id
+    const stops = ex.calls.filter((c) => c.startsWith("stop")).map((c) => c.split(" ").at(-1)!);
+    expect(new Set(stops).size).toBe(stops.length); // no stop id reused across sizes
+  });
+});
