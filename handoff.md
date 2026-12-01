@@ -206,3 +206,8 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 - 2026-12-07: first report after 00:00 UTC stores bot_state 'p3Forward' in DB `trader` (line "kaydedildi"); later reports must print "doğrulandı". Check this in the 12-07 daily report.
 - Research: research/lib is the reproducible code (README); round 42 rerun + corrections in PROGRESS.md.
 - Rollback: IMAGE_TAG=4974c05b85096342d6e34d237fc1d6f1c589e3fb.
+
+## Daily report 2026-12-01 08:45 UTC
+- TAMAM. All services up 10 h on 57b458f, engines 0 warn/error lines, no positions, kill switch off. A +0.77% (3 trades), GC/TS flat (no signal). Portfolio 6188.59 (+0.63%).
+- Last 24 h: A BALANCE_ERROR 11-30 13:56 (testnet /fapi/v2/account timeout 10 s) and SYMBOL_ERROR 11-30 09:25 (fetch failed): single transient testnet failures, next ticks healthy; no action.
+- P3 (simulation week 11-30): +0.50% net, 24 settlements all with API markPrice, no gaps. Forward start check scheduled 12-07 09:15 UTC.
