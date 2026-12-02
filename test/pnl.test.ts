@@ -438,6 +438,27 @@ describe("owner 2026-12-02 A: one missing link of the exchange chain keeps the P
     expect(repo.events.find((e) => e.kind === "PNL_AMBIGUOUS")!.message).toMatch(/exchange chain incomplete: .*algo stop 9001.*record is missing/);
   });
 
+  it("an older stop that fired while a trail replaced it: its own exchange record is used -> booked (security review ac644e0)", async () => {
+    const records: Record<string, any> = {};
+    const repo = await stopOut((ex) => {
+      const f = ex.fills.BTCUSDT!.at(-1)!;
+      f.algoId = "OLD1";
+      records.OLD1 = { id: "OLD1", clientId: f.clientOrderId, status: "FINISHED", triggeredOrderId: f.orderId };
+      (ex as any).describeStop = async (_s: string, id: string) => records[id] ?? null;
+    });
+    expect(repo.positions[0]!.realizedPnl).not.toBeNull();
+    expect(repo.events.some((e) => e.kind === "PNL_AMBIGUOUS")).toBe(false);
+  });
+
+  it("a fired stop whose record belongs to someone else is not accepted -> pending", async () => {
+    const repo = await stopOut((ex) => {
+      const f = ex.fills.BTCUSDT!.at(-1)!;
+      f.algoId = "OLD2";
+      (ex as any).describeStop = async (_s: string, id: string) => (id === "OLD2" ? { id, clientId: "tZ-other-S0", status: "FINISHED", triggeredOrderId: f.orderId } : null);
+    });
+    expect(repo.positions[0]!.realizedPnl).toBeNull();
+  });
+
   it("the exchange reports trade ids but one fill has none -> pending", async () => {
     const repo = await stopOut((ex) => { ex.fills.BTCUSDT!.forEach((f, i) => { if (i === 0) f.tradeId = "1"; }); });
     expect(repo.positions[0]!.realizedPnl).toBeNull();

@@ -623,6 +623,15 @@ export class Engine {
       owner, entryQty,
       nextEntryTime: next?.entryTime ?? Infinity, nextOwner: next ? positionIds(next, this.prefix, iv) : undefined,
     });
+    // The stop that actually fired can be an older one (triggered while a trail/resize replaced it, or a
+    // stop id the row never stored): describe the stop named on the exit fill, if it is this position's.
+    const firedAlgo = pnl.fills.find((f) => f.algoId && f.algoId !== stop?.id && f.side !== openingSide(pos.side))?.algoId;
+    if (firedAlgo && typeof ex.describeStop === "function") {
+      try {
+        const rec = await ex.describeStop(pos.symbol, firedAlgo);
+        if (rec && rec.clientId && owner(rec.clientId) === "own") stop = rec;
+      } catch { /* stays unproven: the chain check keeps the PnL pending and the sweep retries */ }
+    }
     this.lastEvidence = {
       position: pos.id, symbol: pos.symbol, side: pos.side, verifiedEntryQty: entryQty,
       entryQtySource: pos.entryQuantity && pos.entryQuantity > 0 ? "row" : entryOrder ? `order ${entryOrder.clientOrderId} ${entryOrder.status}` : "none",
@@ -721,8 +730,9 @@ export class Engine {
     const others = Object.keys(w.otherAssets).length ? `; other assets: ${JSON.stringify(w.otherAssets)}` : "";
     await this.event(ok ? "info" : "warn", "WALLET_RECON", null,
       `wallet ${w.walletStart.toFixed(2)} -> ${w.walletEnd.toFixed(2)} = realized ${w.realized.toFixed(4)} + funding ${w.funding.toFixed(4)} - fees ${w.fees.toFixed(4)} + deposits ${w.deposits.toFixed(2)} - withdrawals ${w.withdrawals.toFixed(2)} + other ${w.otherTotal.toFixed(4)}, residual ${w.residual.toFixed(4)}${heldAtStart ? " (NOT comparable: a position was open at the starting snapshot)" : ""}${others}`,
-      // All rows are kept (the report matches them one by one against the booked fills); a cut list is flagged.
-      { ...w, openPositions: open.length, heldAtStart, incomeRows: rows.slice(0, INCOME_ROWS_KEPT), incomeRowsTruncated: rows.length > INCOME_ROWS_KEPT });
+      // All rows are kept (the report matches them one by one against the booked fills); a cut list is
+      // flagged and keeps the newest rows (the trades the report checks are the recent ones).
+      { ...w, openPositions: open.length, heldAtStart, incomeRows: rows.slice(-INCOME_ROWS_KEPT), incomeRowsTruncated: rows.length > INCOME_ROWS_KEPT });
   }
 
   /**
