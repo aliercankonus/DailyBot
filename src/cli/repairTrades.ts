@@ -24,7 +24,7 @@ const env = process.env.MODE === "live" ? "live" : "testnet";
 const baseUrl = process.env.BINANCE_BASE_URL ? checkedOrigin(`BINANCE_BASE_URL (MODE=${env})`, process.env.BINANCE_BASE_URL, TRADING_ORIGINS[env]) : TRADING_ORIGINS[env][0];
 const pool = new pg.Pool({ connectionString: DATABASE_URL, max: 1 });
 const repo = new PgRepo(pool);
-const ex = new BinanceFutures({ apiKey: BINANCE_API_KEY, apiSecret: BINANCE_API_SECRET, baseUrl, stopOrderApi: "legacy" });
+const ex = new BinanceFutures({ apiKey: BINANCE_API_KEY, apiSecret: BINANCE_API_SECRET, baseUrl, stopOrderApi: "auto" }); // read-only; "auto" lets describeStop read algo stops
 await ex.syncTime();
 
 const allRows = [...(await repo.listClosed(1000)), ...(await repo.listOpenPositions())];
@@ -34,13 +34,14 @@ const PREFIX = clientPrefixFor(process.env.BOT_NAME ?? "A");
 const IV = 4 * 3600_000;
 console.log(JSON.stringify({ msg: "repair candidates", mode, count: rows.length }));
 for (const p of rows) {
+  if (p.stopOrderId) await ex.describeStop(p.symbol, p.stopOrderId).catch(() => null); // ties a triggered algo stop's fill
   const fills = await ex.getFills(p.symbol, p.entryTime - 2 * 60_000);
   const funding = await ex.getFundingFees(p.symbol, p.entryTime - 2 * 60_000);
   const next = nextPosition(p, allRows);
-  let orderQty: number | null = null;
-  if (!(p.entryQuantity && p.entryQuantity > 0)) for (const cid of entryClientIds(p, PREFIX, IV)) if ((orderQty = await ex.getOrderQty(p.symbol, cid)) !== null) break;
+  let entryOrder = null;
+  if (!(p.entryQuantity && p.entryQuantity > 0)) for (const cid of entryClientIds(p, PREFIX, IV)) if ((entryOrder = await ex.getOrder(p.symbol, cid)) !== null) break;
   const patch = repairFromFills(p, fills, funding, {
-    owner: positionIds(p, PREFIX, IV), orderQty,
+    owner: positionIds(p, PREFIX, IV), entryOrder,
     nextEntryTime: next?.entryTime ?? Infinity, nextOwner: next ? positionIds(next, PREFIX, IV) : undefined,
   });
   const before = { entryPrice: p.entryPrice, exitPrice: p.exitPrice, realizedPnl: p.realizedPnl, fees: p.fees };

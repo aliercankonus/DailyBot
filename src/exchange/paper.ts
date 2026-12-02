@@ -12,7 +12,7 @@
 import type { Candle } from "../core/types.js";
 import { floorToStep } from "../risk/precision.js";
 import { closingSide } from "./types.js";
-import type { AccountBalance, Exchange, ExchangePosition, Fill, StopOrder, SymbolFilters, TradeFill, FundingPoint, FundingFee } from "./types.js";
+import type { AccountBalance, OrderRecord, Exchange, ExchangePosition, Fill, StopOrder, SymbolFilters, TradeFill, FundingPoint, FundingFee } from "./types.js";
 
 export interface MarketData {
   getServerTime(): Promise<number>;
@@ -382,10 +382,13 @@ export class PaperExchange implements Exchange {
     return (this.state.fundingLog?.[symbol] ?? []).filter((f) => f.time >= sinceMs);
   }
 
-  async getOrderQty(symbol: string, clientOrderId: string): Promise<number | null> {
-    const q = (await this.getFills(symbol, 0)).filter((f) => f.clientOrderId === clientOrderId).reduce((a, f) => a + f.qty, 0);
-    return q > 0 ? q : null;
+  /** Paper fills an order at once: the order record is its fills (they carry the client id). */
+  async getOrder(symbol: string, clientOrderId: string): Promise<OrderRecord | null> {
+    const fs = (await this.getFills(symbol, 0)).filter((f) => f.clientOrderId === clientOrderId);
+    if (!fs.length) return null;
+    return { clientOrderId, side: fs[0]!.side, reduceOnly: false, status: "FILLED", executedQty: fs.reduce((a, f) => a + f.qty, 0) };
   }
+
 
   async getFills(symbol: string, sinceMs: number): Promise<TradeFill[]> {
     await this.fresh();

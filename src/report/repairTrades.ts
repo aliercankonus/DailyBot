@@ -1,6 +1,6 @@
 // Rebuilds the prices and PnL of closed positions recorded without a fill price (e.g. the
 // 2026-11-20 demo incident: avgPrice "0" -> entry 0, exit 0) from the exchange's own trade history.
-import type { FundingFee, TradeFill } from "../exchange/types.js";
+import type { FundingFee, OrderRecord, TradeFill } from "../exchange/types.js";
 import { positionPnl, verifiedEntryQty, type Owner } from "../engine/pnl.js";
 import type { PositionRow } from "../db/repo.js";
 
@@ -22,13 +22,13 @@ export interface RepairContext {
   /** The next position on the symbol: its stamp and its ids (positionIds) bound this row's fills. */
   nextEntryTime?: number;
   nextOwner?: (id: string | undefined) => Owner;
-  /** The exchange's executed quantity of the entry order (rows without a stored entry fill). */
-  orderQty?: number | null;
+  /** The exchange's record of the entry order (rows without a stored entry fill). */
+  entryOrder?: OrderRecord | null;
 }
 
 export function repairFromFills(p: PositionRow, fills: TradeFill[], funding: FundingFee[] = [], ctx: RepairContext = {}): Partial<PositionRow> | null {
   const pnl = positionPnl(p, fills, funding, {
-    owner: ctx.owner, entryQty: verifiedEntryQty(p, ctx.orderQty ?? null), nextEntryTime: ctx.nextEntryTime,
+    owner: ctx.owner, entryQty: verifiedEntryQty(p, ctx.entryOrder ?? null), nextEntryTime: ctx.nextEntryTime,
     nextOwner: ctx.nextOwner, fromMs: p.entryTime - SLACK_MS,
   });
   if (!pnl.flat || pnl.ambiguous !== null || pnl.net === null || pnl.entryPrice === null) return null;

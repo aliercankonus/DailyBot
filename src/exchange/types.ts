@@ -75,6 +75,27 @@ export interface TradeFill {
   orderId?: string;
   /** Client id of the order (or stop) that produced the fill, when known: ties the fill to its position. */
   clientOrderId?: string;
+  /** Set when the client id came from a triggered algo stop (actualOrderId -> clientAlgoId): its algo id. */
+  algoId?: string;
+}
+
+/** The exchange's record of one order (entry-quantity verification, src/engine/pnl.ts). */
+export interface OrderRecord {
+  clientOrderId: string;
+  side: "BUY" | "SELL";
+  reduceOnly: boolean;
+  /** FILLED, CANCELED, EXPIRED (final) or NEW, PARTIALLY_FILLED (still working). */
+  status: string;
+  executedQty: number;
+}
+
+/** The exchange's record of a stop order (Binance algo stop: the order it triggered, if any). */
+export interface StopRecord {
+  id: string;
+  clientId: string;
+  status: string;
+  /** Exchange order id of the order the stop triggered; null while it has not triggered. */
+  triggeredOrderId: string | null;
 }
 
 /**
@@ -107,10 +128,15 @@ export interface Exchange {
   /** Funding this account paid or received on `symbol` since `sinceMs`, oldest first (optional). */
   getFundingFees?(symbol: string, sinceMs: number): Promise<FundingFee[]>;
   /**
-   * Executed quantity of the order with this client id; null when the exchange has no such order
-   * (optional). Verifies a position's entry quantity independently of the fills (src/engine/pnl.ts).
+   * The order with this client id; null when the exchange has no such order (optional). Verifies a
+   * position's entry quantity independently of the fills (src/engine/pnl.ts).
    */
-  getOrderQty?(symbol: string, clientOrderId: string): Promise<number | null>;
+  getOrder?(symbol: string, clientOrderId: string): Promise<OrderRecord | null>;
+  /**
+   * The exchange's record of a stop by its id (optional; Binance algo stops). Also lets getFills tie the
+   * triggered order's fill to the stop's client id after a restart (the stop id is stored on the row).
+   */
+  describeStop?(symbol: string, id: string): Promise<StopRecord | null>;
 }
 
 export const closingSide = (side: Side): "BUY" | "SELL" => (side === "LONG" ? "SELL" : "BUY");

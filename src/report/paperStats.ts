@@ -34,6 +34,32 @@ export const EXPECTATIONS: Record<string, Expectation> = {
 /** A post-mortem is due after this many closed paper trades (and every multiple of it). */
 export const POST_MORTEM_EVERY = 30;
 
+/**
+ * Closed rows split into booked trades and pending ones (PnL not attributable yet). A pending trade is
+ * not a zero: it never enters net PnL, win rate, PF, avg R or any other statistic (review 9d53654,
+ * validation 3c08e28). The one place both the report and the dashboard take their trades from.
+ */
+export function splitPending<T extends { realizedPnl: number | null }>(rows: T[]): { booked: (T & { realizedPnl: number })[]; pending: number } {
+  const booked = rows.filter((r): r is T & { realizedPnl: number } => r.realizedPnl !== null && Number.isFinite(r.realizedPnl));
+  return { booked, pending: rows.length - booked.length };
+}
+
+export interface WalletCheck { walletChange: number; bookedNet: number; diff: number; comparable: boolean; why: string | null }
+
+/**
+ * The accounting against the exchange's own wallet: the equity change since the first snapshot vs the
+ * sum of the trades booked since then. Comparable only with no position open and nothing pending (an
+ * open position's unrealized PnL or a pending trade is in the wallet but not in the booked sum).
+ */
+export function walletCheck(booked: ClosedTrade[], equity: EquityPoint[], openPositions: number, pending: number): WalletCheck | null {
+  if (equity.length < 2) return null;
+  const start = equity[0]!, end = equity.at(-1)!;
+  const walletChange = end.equity - start.equity;
+  const bookedNet = booked.filter((t) => t.exitTime >= start.time).reduce((a, t) => a + t.realizedPnl, 0);
+  const why = openPositions > 0 ? `${openPositions} position(s) open` : pending > 0 ? `${pending} trade(s) pending` : null;
+  return { walletChange, bookedNet, diff: walletChange - bookedNet, comparable: why === null, why };
+}
+
 export interface PaperStats {
   days: number;
   startEquity: number;

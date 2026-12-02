@@ -23,13 +23,13 @@ describe("repairTrades", () => {
     const p = repairFromFills(row(), [
       fill({}),
       fill({ time: T + 4_000, side: "BUY", price: 90_060, realizedPnl: -0.6, commission: 0.45, orderId: "2" }),
-    ], [], { orderQty: 0.01 });
+    ], [], { entryOrder: { clientOrderId: "x", side: "SELL", reduceOnly: false, status: "FILLED", executedQty: 0.01 } });
     expect(p).toMatchObject({ entryPrice: 90_000, exitPrice: 90_060, exitTime: T + 4_000, fees: 0.9 });
     expect(p!.realizedPnl).toBeCloseTo(-1.5, 9);
   });
 
   it("refuses when the fills do not add up to the position quantity (unrelated trades)", () => {
-    const q = { orderQty: 0.01 };
+    const q = { entryOrder: { clientOrderId: "x", side: "SELL", reduceOnly: false, status: "FILLED", executedQty: 0.01 } };
     expect(repairFromFills(row(), [fill({}), fill({ side: "BUY", qty: 0.02, orderId: "2" })], [], q)).toBeNull();
     expect(repairFromFills(row(), [fill({})], [], q)).toBeNull();
     expect(repairFromFills(row(), [fill({ time: T - 10 * 60_000 }), fill({ side: "BUY", orderId: "2" })], [], q)).toBeNull();

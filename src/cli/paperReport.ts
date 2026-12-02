@@ -4,7 +4,7 @@
 // recent errors and the kill switch, next to the backtest expectation, plus deviation flags and
 // whether a 30-trade post-mortem is due.
 import pg from "pg";
-import { deviations, EXPECTATIONS, paperStats, POST_MORTEM_EVERY, type PaperStats } from "../report/paperStats.js";
+import { deviations, EXPECTATIONS, paperStats, POST_MORTEM_EVERY, splitPending, walletCheck, type PaperStats } from "../report/paperStats.js";
 import { decisionCoverage, distinctReasons, IN_POSITION, tagCounts } from "../report/decisions.js";
 import { INTERVAL_MS } from "../config.js";
 import { getStrategy } from "../strategy/registry.js";
@@ -30,9 +30,9 @@ for (const { bot, url } of dbs) {
     const closedRows = (await pool.query("SELECT realized_pnl, risk_amount, fees, exit_time FROM positions WHERE status = 'CLOSED' ORDER BY exit_time")).rows;
     // A closed trade whose PnL is still pending (fills not attributable yet) is not a zero: it is left out
     // of the statistics and counted on its own (review 9d53654).
-    const pendingPnl = closedRows.filter((r) => r.realized_pnl === null).length;
-    const trades = closedRows.filter((r) => r.realized_pnl !== null)
-      .map((r) => ({ realizedPnl: Number(r.realized_pnl), riskAmount: Number(r.risk_amount ?? 0), fees: Number(r.fees ?? 0), exitTime: Number(r.exit_time ?? 0) }));
+    const split = splitPending(closedRows.map((r) => ({ realizedPnl: r.realized_pnl === null ? null : Number(r.realized_pnl), riskAmount: Number(r.risk_amount ?? 0), fees: Number(r.fees ?? 0), exitTime: Number(r.exit_time ?? 0) })));
+    const pendingPnl = split.pending;
+    const trades = split.booked;
     const equity = (await pool.query("SELECT time, equity FROM equity ORDER BY time")).rows.map((r) => ({ time: Number(r.time), equity: Number(r.equity) }));
     const open = (await pool.query("SELECT symbol, side, quantity, entry_price, stop FROM positions WHERE status = 'OPEN' ORDER BY symbol")).rows;
     const errors = (await pool.query("SELECT kind, symbol, message, created_at FROM events WHERE level = 'error' ORDER BY created_at DESC LIMIT 5")).rows;
@@ -49,6 +49,11 @@ for (const { bot, url } of dbs) {
     }
     else if (pendingPnl) console.log(`PnL pending: ${pendingPnl} closed trade(s), not in the statistics`);
     console.log(`open positions: ${open.length ? open.map((p) => `${p.symbol} ${p.side} ${Number(p.quantity)} @ ${Number(p.entry_price)} stop ${Number(p.stop)}`).join(" | ") : bot === "GLS" ? "kept on the exchange only (weight engine; see the paper account)" : "none"}`);
+    const w = walletCheck(trades, equity, open.length, pendingPnl);
+    if (w) {
+      const body = `wallet change ${w.walletChange.toFixed(2)} vs booked net ${w.bookedNet.toFixed(2)} (difference ${w.diff.toFixed(2)})`;
+      console.log(`accounting: ${body}${w.comparable ? (Math.abs(w.diff) < 0.5 ? " | matches" : " | CHECK: does not match") : ` | not comparable now (${w.why})`}`);
+    }
     console.log(`kill switch: ${ks?.on ? `ON (${ks.reason})` : "off"}`);
     console.log(`events last 7 days: ${kinds.map((k) => `${k.kind} ${k.n}`).join(", ") || "none"}`);
     for (const r of errors) console.log(`  error ${new Date(Number(r.created_at)).toISOString()} ${r.kind} ${r.symbol ?? ""} ${r.message}`);

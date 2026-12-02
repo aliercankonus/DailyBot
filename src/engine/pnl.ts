@@ -13,7 +13,7 @@
 // stays pending. The quantities must also match the position's verified entry quantity, so fills that
 // are missing on both sides can never look like a closed position.
 import type { PositionRow } from "../db/repo.js";
-import { openingSide, type FundingFee, type TradeFill } from "./../exchange/types.js";
+import { openingSide, type OrderRecord, type FundingFee, type TradeFill } from "./../exchange/types.js";
 
 /** Exchange fill times vs the local clock that stamped entryTime (before the entry order was sent). */
 export const FILL_SKEW_MS = 5_000;
@@ -24,14 +24,20 @@ const LEGACY_PREFIX = "te-";
 
 export type Owner = "own" | "other" | "unknown";
 
+/** Order states after which the executed quantity no longer changes. */
+const FINAL = new Set(["FILLED", "CANCELED", "EXPIRED", "REJECTED", "EXPIRED_IN_MATCH"]);
+
 /**
  * The verified entry quantity, from a source independent of the fills (review 7aad4e5 #1): the entry
- * fill stored on the row, else the exchange's executed quantity of the entry order. Null when neither
- * is known: the PnL then stays pending (a sum of the fills found would verify nothing).
+ * fill stored on the row, else the exchange's record of the entry order. That record counts only when it
+ * is the position's opening order (opening side, not reduce-only) and final (a partly filled order that
+ * was then cancelled counts with what it executed; one still working, or one that executed nothing,
+ * does not). Null when unverified: the PnL then stays pending (a sum of the fills found verifies nothing).
  */
-export function verifiedEntryQty(pos: Pick<PositionRow, "entryQuantity">, orderQty: number | null = null): number | null {
+export function verifiedEntryQty(pos: Pick<PositionRow, "side" | "entryQuantity">, order: OrderRecord | null = null): number | null {
   if (pos.entryQuantity && pos.entryQuantity > 0) return pos.entryQuantity;
-  return orderQty !== null && orderQty > 0 ? orderQty : null;
+  if (!order || order.side !== openingSide(pos.side) || order.reduceOnly || !FINAL.has(order.status)) return null;
+  return order.executedQty > 0 ? order.executedQty : null;
 }
 
 /** Client ids the entry order of `pos` may carry (engine prefix, then the legacy one). */

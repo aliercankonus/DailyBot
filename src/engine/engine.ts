@@ -5,7 +5,7 @@
 // STRATEGY_WINDOW closed candles.
 import type { Candle, OpenPositionView, Side, Signal } from "../core/types.js";
 import type { PositionRow, Repo } from "../db/repo.js";
-import { closingSide, openingSide, type AccountBalance, type Exchange, type ExchangePosition, type Fill, type StopOrder } from "../exchange/types.js";
+import { closingSide, openingSide, type AccountBalance, type Exchange, type ExchangePosition, type Fill, type OrderRecord, type StopOrder, type StopRecord } from "../exchange/types.js";
 import { evaluateGates } from "../risk/gates.js";
 import { sizePosition } from "../risk/sizing.js";
 import { floorToStep } from "../risk/precision.js";
@@ -271,6 +271,7 @@ export class Engine {
       }
     }
     try { await this.bookPendingPnl(); } catch (e) { await this.event("warn", "PNL_SWEEP_FAILED", null, errMsg(e)); }
+    try { await this.auditPnl(); } catch (e) { await this.event("warn", "PNL_AUDIT_FAILED", null, errMsg(e)); }
     if (!balance) return this.tickResult(false);
     // 2) Candle work (exits, trailing stops, entries). Entries are gated on this.issues.
     for (const symbol of this.d.cfg.symbols) {
@@ -560,43 +561,86 @@ export class Engine {
    * The one PnL computation (src/engine/pnl.ts) from the exchange's persisted fills and funding rows.
    * Null when the fills cannot be read (rethrown when `rethrow`); funding unreadable -> net null.
    */
-  private async computePnl(pos: PositionRow, rethrow = false, next: PositionRow | null = null): Promise<PositionPnl | null> {
+  private async computePnl(pos: PositionRow, rethrow = false, next: PositionRow | null = null, quiet = false): Promise<PositionPnl | null> {
     const ex = this.d.exchange;
+    const ev = quiet ? async () => {} : this.event.bind(this);
+    // A triggered algo stop fills through an order with the exchange's own client id; its record (by the
+    // stop id stored on the row) ties that fill to the stop's client id, also after a restart.
+    let stop: StopRecord | null = null;
+    if (pos.stopOrderId && typeof ex.describeStop === "function") {
+      try { stop = await ex.describeStop(pos.symbol, pos.stopOrderId); } catch (e) {
+        await ev("warn", "PNL_STOP_UNKNOWN", pos.symbol, `position ${pos.id}: stop ${pos.stopOrderId} record unavailable (${errMsg(e)})`);
+      }
+    }
     let fills;
     try {
       fills = await ex.getFills(pos.symbol, pos.entryTime - FILL_SKEW_MS);
     } catch (e) {
       if (rethrow) throw e;
       this.pnlReadFailed = true;
-      await this.event("warn", "PNL_PENDING", pos.symbol, `position ${pos.id}: fills unavailable (${errMsg(e)}); PnL booked once they can be read`);
+      await ev("warn", "PNL_PENDING", pos.symbol, `position ${pos.id}: fills unavailable (${errMsg(e)}); PnL booked once they can be read`);
       return null;
     }
     let funding = null;
     if (typeof ex.getFundingFees === "function") {
       try { funding = await ex.getFundingFees(pos.symbol, pos.entryTime); } catch (e) {
-        await this.event("warn", "FUNDING_UNKNOWN", pos.symbol, `position ${pos.id}: funding history unavailable (${errMsg(e)}); PnL booked once it can be read`);
+        await ev("warn", "FUNDING_UNKNOWN", pos.symbol, `position ${pos.id}: funding history unavailable (${errMsg(e)}); PnL booked once it can be read`);
       }
     } else {
-      await this.event("warn", "FUNDING_UNKNOWN", pos.symbol, "this exchange does not report funding");
+      await ev("warn", "FUNDING_UNKNOWN", pos.symbol, "this exchange does not report funding");
     }
     const iv = this.d.cfg.intervalMs;
     const owner = positionIds(pos, this.prefix, iv);
     // Rows written before the entry fill was stored: the exchange's record of the entry order.
-    let orderQty: number | null = null;
-    if (!(pos.entryQuantity && pos.entryQuantity > 0) && typeof ex.getOrderQty === "function") {
+    let entryOrder: OrderRecord | null = null;
+    if (!(pos.entryQuantity && pos.entryQuantity > 0) && typeof ex.getOrder === "function") {
       try {
-        for (const cid of entryClientIds(pos, this.prefix, iv)) if ((orderQty = await ex.getOrderQty(pos.symbol, cid)) !== null) break;
+        for (const cid of entryClientIds(pos, this.prefix, iv)) if ((entryOrder = await ex.getOrder(pos.symbol, cid)) !== null) break;
       } catch (e) {
         this.pnlReadFailed = true;
-        await this.event("warn", "PNL_PENDING", pos.symbol, `position ${pos.id}: entry order unavailable (${errMsg(e)}); PnL booked once it can be read`);
+        await ev("warn", "PNL_PENDING", pos.symbol, `position ${pos.id}: entry order unavailable (${errMsg(e)}); PnL booked once it can be read`);
       }
     }
+    const entryQty = verifiedEntryQty(pos, entryOrder);
     const pnl = positionPnl(pos, fills, funding, {
-      owner, entryQty: verifiedEntryQty(pos, orderQty),
+      owner, entryQty,
       nextEntryTime: next?.entryTime ?? Infinity, nextOwner: next ? positionIds(next, this.prefix, iv) : undefined,
     });
-    if (pnl.ambiguous) await this.event("warn", "PNL_AMBIGUOUS", pos.symbol, `position ${pos.id}: ${pnl.ambiguous}; PnL stays pending`);
+    this.lastEvidence = {
+      position: pos.id, symbol: pos.symbol, side: pos.side, verifiedEntryQty: entryQty,
+      entryQtySource: pos.entryQuantity && pos.entryQuantity > 0 ? "row" : entryOrder ? `order ${entryOrder.clientOrderId} ${entryOrder.status}` : "none",
+      stop: stop ? { id: stop.id, clientId: stop.clientId, status: stop.status, triggeredOrderId: stop.triggeredOrderId } : null,
+      ambiguous: pnl.ambiguous, flat: pnl.flat, net: pnl.net, fees: pnl.fees, funding: pnl.funding,
+      fills: pnl.fills.map((f) => ({ time: f.time, orderId: f.orderId ?? null, clientOrderId: f.clientOrderId ?? null, algoId: f.algoId ?? null, side: f.side, qty: f.qty, price: f.price, realizedPnl: f.realizedPnl, commission: f.commission })),
+    };
+    if (pnl.ambiguous) await ev("warn", "PNL_AMBIGUOUS", pos.symbol, `position ${pos.id}: ${pnl.ambiguous}; PnL stays pending`, this.lastEvidence);
+    // The fills behind every booked number, to compare with the exchange's own order history.
+    else if (pnl.net !== null) await ev("info", "PNL_FILLS", pos.symbol, `position ${pos.id}: net ${pnl.net.toFixed(4)} from ${pnl.fills.length} fills`, this.lastEvidence);
     return pnl;
+  }
+  private lastEvidence: Record<string, unknown> | null = null;
+
+  /**
+   * Once per process start, read-only: recompute the PnL of the recent closed rows from the exchange's
+   * fills and print it next to the booked number with the fills, their order/client/algo ids and the
+   * stop record. Lets the accounting be compared one to one with the exchange's order history.
+   */
+  private audited = false;
+  private async auditPnl(): Promise<void> {
+    if (this.audited) return;
+    this.audited = true;
+    const closed = await this.d.repo.listClosedSince(this.now() - PNL_AUDIT_WINDOW_MS);
+    const all = [...closed, ...(await this.d.repo.listOpenPositions())];
+    for (const p of closed.slice(-PNL_AUDIT_MAX)) {
+      this.lastEvidence = null;
+      const pnl = await this.computePnl(p, false, nextPosition(p, all), true);
+      const diff = pnl?.net != null && p.realizedPnl !== null ? pnl.net - p.realizedPnl : null;
+      const line = { level: "info", msg: "PNL_AUDIT", booked: p.realizedPnl, recomputed: pnl?.net ?? null, diff, exitReason: p.exitReason, ...(this.lastEvidence ?? { position: p.id, symbol: p.symbol, fills: "unavailable" }) };
+      console.log(JSON.stringify(line));
+      const ok = diff !== null && Math.abs(diff) < 0.01;
+      await this.event(ok || p.realizedPnl === null ? "info" : "warn", "PNL_AUDIT", p.symbol,
+        `position ${p.id}: booked ${p.realizedPnl ?? "pending"} recomputed ${pnl?.net ?? "pending"}${pnl?.ambiguous ? ` (${pnl.ambiguous})` : ""}`, line);
+    }
   }
 
   /**
@@ -1343,6 +1387,9 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const QTY_EPS = 1e-9;
 /** Closed rows without a PnL are retried this often, for this long. */
+/** Startup PnL audit (read-only): closed rows of the last 30 days, at most 20. */
+const PNL_AUDIT_WINDOW_MS = 30 * 86_400_000;
+const PNL_AUDIT_MAX = 20;
 const PNL_SWEEP_MS = 5 * 60_000;
 const PNL_RETRY_WINDOW_MS = 14 * 86_400_000;
 /**

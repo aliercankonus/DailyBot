@@ -1,6 +1,6 @@
 // Read-only queries for the operations dashboard. One pool per engine database.
 import type pg from "pg";
-import { EXPECTATIONS } from "../report/paperStats.js";
+import { EXPECTATIONS, splitPending } from "../report/paperStats.js";
 
 export interface EngineSource {
   key: string;            // BOT_NAME: A, GC, TS
@@ -58,10 +58,10 @@ export async function engineSnapshot(src: EngineSource, now: number) {
   const lastEquity = series.at(-1)?.v ?? startEquity;
   const closedRows = closed.rows.map(position);
   // Pending PnL (fills not attributable yet) is not a zero: kept out of the statistics, counted apart.
-  const booked = closedRows.filter((p) => p.realizedPnl !== null);
-  const wins = booked.filter((p) => p.realizedPnl! > 0);
-  const grossWin = wins.reduce((a, p) => a + p.realizedPnl!, 0);
-  const grossLoss = -booked.filter((p) => p.realizedPnl! <= 0).reduce((a, p) => a + p.realizedPnl!, 0);
+  const { booked, pending } = splitPending(closedRows);
+  const wins = booked.filter((p) => p.realizedPnl > 0);
+  const grossWin = wins.reduce((a, p) => a + p.realizedPnl, 0);
+  const grossLoss = -booked.filter((p) => p.realizedPnl <= 0).reduce((a, p) => a + p.realizedPnl, 0);
   return {
     key: src.key, label: src.label, mode: src.mode, strategy: src.strategy, exitRule: src.exitRule,
     expectation: EXPECTATIONS[src.key] ?? null,
@@ -71,11 +71,11 @@ export async function engineSnapshot(src: EngineSource, now: number) {
       series: thin(series, 240),
     },
     stats: {
-      closedTrades: booked.length, pendingPnl: closedRows.length - booked.length,
+      closedTrades: booked.length, pendingPnl: pending,
       winRate: booked.length ? wins.length / booked.length : null,
       profitFactor: grossLoss > 0 ? grossWin / grossLoss : null,
-      avgR: booked.length ? booked.reduce((a, p) => a + p.realizedPnl! / (p.riskAmount || 1), 0) / booked.length : null,
-      netPnl: booked.reduce((a, p) => a + p.realizedPnl!, 0),
+      avgR: booked.length ? booked.reduce((a, p) => a + p.realizedPnl / (p.riskAmount || 1), 0) / booked.length : null,
+      netPnl: booked.reduce((a, p) => a + p.realizedPnl, 0),
     },
     open: open.rows.map(position),
     closed: closedRows,

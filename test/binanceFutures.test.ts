@@ -477,19 +477,45 @@ describe("account and market data", () => {
 });
 
 describe("review 7aad4e5: entry order quantity and triggered algo stops", () => {
-  it("getOrderQty reads the executed quantity by client id; a missing order is null", async () => {
+  it("getOrder returns the entry order's record by client id (cached when final); a missing order is null", async () => {
     const { impl, calls } = router({
-      "GET /fapi/v1/order": (req) => req.params.get("origClientOrderId") === "tA-X-1-E"
-        ? { body: { orderId: 5, clientOrderId: "tA-X-1-E", executedQty: "0.012" } }
-        : { status: 400, body: { code: -2013, msg: "Order does not exist." } },
+      "GET /fapi/v1/order": (req) => {
+        const cid = req.params.get("origClientOrderId");
+        if (cid === "tA-X-1-E") return { body: { orderId: 5, clientOrderId: cid, side: "BUY", reduceOnly: false, status: "CANCELED", executedQty: "0.006" } };
+        if (cid === "tA-X-2-E") return { body: { orderId: 6, clientOrderId: "someone-else", side: "BUY", status: "FILLED", executedQty: "1" } };
+        return { status: 400, body: { code: -2013, msg: "Order does not exist." } };
+      },
     });
     const c = client(impl);
-    expect(await c.getOrderQty("BTCUSDT", "tA-X-1-E")).toBe(0.012);
-    expect(await c.getOrderQty("BTCUSDT", "te-X-1-E")).toBeNull();
-    await c.getOrderQty("BTCUSDT", "tA-X-1-E");
-    await c.getOrderQty("BTCUSDT", "te-X-1-E");
-    expect(calls.filter((x) => x.path === "/fapi/v1/order")).toHaveLength(2); // both cached (security review 535dbb8)
+    expect(await c.getOrder("BTCUSDT", "tA-X-1-E")).toEqual({ clientOrderId: "tA-X-1-E", side: "BUY", reduceOnly: false, status: "CANCELED", executedQty: 0.006 });
+    expect(await c.getOrder("BTCUSDT", "te-X-1-E")).toBeNull();
+    await expect(c.getOrder("BTCUSDT", "tA-X-2-E")).rejects.toThrow(/unexpected response/); // never another order's quantity
+    await c.getOrder("BTCUSDT", "tA-X-1-E");
+    await c.getOrder("BTCUSDT", "te-X-1-E");
+    await expect(c.getOrder("BTCUSDT", "tA-X-2-E")).rejects.toThrow(/backing off/); // a failed lookup is not repeated at once
+    expect(calls.filter((x) => x.path === "/fapi/v1/order")).toHaveLength(3); // all cached (security review 535dbb8)
     expect(calls.find((x) => x.path === "/fapi/v1/order")!.params.get("origClientOrderId")).toBe("tA-X-1-E");
+  });
+
+  it("after a restart (in-memory map empty), the stop id stored on the row still ties the triggered fill", async () => {
+    const trade = { id: 1, orderId: 900, time: 1, price: "1", qty: "1", side: "SELL", realizedPnl: "-3", commission: "0" };
+    const { impl } = router({
+      "GET /fapi/v1/userTrades": { body: [trade] },
+      "GET /fapi/v1/order": { body: { orderId: 900, clientOrderId: "autoclose-xyz" } },
+      "GET /fapi/v1/algoOrder": { body: { algoId: 31, clientAlgoId: "tA-BTCUSDT-abc-S0", algoStatus: "FINISHED", actualOrderId: 900 } },
+    });
+    const fresh = client(impl, { stopOrderApi: "algo" });
+    expect((await fresh.getFills("BTCUSDT", 0))[0]!.clientOrderId).toBe("autoclose-xyz"); // nothing known yet: unattributed
+    expect(await fresh.describeStop("BTCUSDT", "31")).toEqual({ id: "31", clientId: "tA-BTCUSDT-abc-S0", status: "FINISHED", triggeredOrderId: "900" });
+    const f = (await fresh.getFills("BTCUSDT", 0))[0]!;
+    expect(f.clientOrderId).toBe("tA-BTCUSDT-abc-S0");
+    expect(f.algoId).toBe("31");
+  });
+
+  it("legacy stops need no algo record", async () => {
+    const { impl, calls } = router({});
+    expect(await client(impl, { stopOrderApi: "legacy" }).describeStop("BTCUSDT", "31")).toBeNull();
+    expect(calls).toHaveLength(0);
   });
 
   it("a fill of a triggered algo stop gets the stop's clientAlgoId through actualOrderId", async () => {

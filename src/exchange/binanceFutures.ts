@@ -9,7 +9,7 @@
 import { createHmac } from "node:crypto";
 import type { Candle } from "../core/types.js";
 import { ceilToStep, floorToStep, fmt } from "../risk/precision.js";
-import type { FundingFee, AccountBalance, Exchange, ExchangePosition, Fill, StopOrder, SymbolFilters, TradeFill, FundingPoint } from "./types.js";
+import type { FundingFee, AccountBalance, Exchange, ExchangePosition, Fill, OrderRecord, StopOrder, StopRecord, SymbolFilters, TradeFill, FundingPoint } from "./types.js";
 
 export type StopOrderApi = "algo" | "legacy";
 
@@ -57,6 +57,8 @@ const FILLS_MAX_PAGES = 100;
 const OUR_ID = /^(t[A-Za-z0-9]{1,2}-|te-)/;
 /** Algo order states that end without a triggered order (security review 535dbb8). */
 const ALGO_ENDED = new Set(["CANCELED", "CANCELLED", "EXPIRED", "REJECTED"]);
+/** Order states that no longer change. */
+const ORDER_FINAL = new Set(["FILLED", "CANCELED", "EXPIRED", "REJECTED", "EXPIRED_IN_MATCH"]);
 /** "No such order" (or not yet filled) is asked again after this long. */
 const MISSING_ORDER_TTL_MS = 3600_000;
 /** A working (or triggering) algo stop is asked again after this long. */
@@ -535,26 +537,66 @@ export class BinanceFutures implements Exchange {
   }
 
   /** Executed quantity of the order with this client id; null when Binance has no such order (-2013). */
-  // Cached (security review 535dbb8): an executed quantity forever, "no such order" for an hour, a failed
-  // lookup is not repeated for 10 minutes (the pending-PnL sweep must not add load during a rate limit).
-  async getOrderQty(symbol: string, clientOrderId: string): Promise<number | null> {
+  // Cached (security review 535dbb8): a final order forever, "no such order" or a working one for a
+  // while, a failed lookup is not repeated for 10 minutes (the pending-PnL sweep must not add load
+  // during a rate limit).
+  async getOrder(symbol: string, clientOrderId: string): Promise<OrderRecord | null> {
     const key = `${symbol}:${clientOrderId}`, now = Date.now();
-    const hit = this.orderQtys.get(key);
-    if (hit && hit.until > now) return hit.qty;
-    if ((this.lookupFailed.get(`cid:${key}`) ?? 0) > now) throw new Error(`entry order lookup ${clientOrderId} backing off after a failure`);
+    const hit = this.orders.get(key);
+    if (hit && hit.until > now) return hit.rec;
+    if ((this.lookupFailed.get(`cid:${key}`) ?? 0) > now) throw new Error(`order lookup ${clientOrderId} backing off after a failure`);
     try {
       const o = await this.request<any>("GET", "/fapi/v1/order", { symbol, origClientOrderId: clientOrderId }, true);
       const q = Number(o?.executedQty);
-      const qty = Number.isFinite(q) && q > 0 ? q : null;
-      this.orderQtys.set(key, { qty, until: qty !== null && o?.status === "FILLED" ? Infinity : now + MISSING_ORDER_TTL_MS });
-      return qty;
+      if (String(o?.clientOrderId ?? "") !== clientOrderId || (o?.side !== "BUY" && o?.side !== "SELL") || !Number.isFinite(q)) {
+        throw new Error(`order ${clientOrderId}: unexpected response`);
+      }
+      const rec: OrderRecord = { clientOrderId, side: o.side, reduceOnly: o.reduceOnly === true || o.reduceOnly === "true", status: String(o.status ?? ""), executedQty: q };
+      this.orders.set(key, { rec, until: ORDER_FINAL.has(rec.status) ? Infinity : now + MISSING_ORDER_TTL_MS });
+      return rec;
     } catch (e) {
-      if (e instanceof BinanceApiError && e.code === -2013) { this.orderQtys.set(key, { qty: null, until: now + MISSING_ORDER_TTL_MS }); return null; }
+      if (e instanceof BinanceApiError && e.code === -2013) { this.orders.set(key, { rec: null, until: now + MISSING_ORDER_TTL_MS }); return null; }
       this.lookupFailed.set(`cid:${key}`, now + LOOKUP_RETRY_MS);
       throw e;
     }
   }
-  private orderQtys = new Map<string, { qty: number | null; until: number }>();
+  private orders = new Map<string, { rec: OrderRecord | null; until: number }>();
+
+  /**
+   * An algo stop's record (null for legacy stops: their fills carry the stop's own client id). Seeds the
+   * actualOrderId -> clientAlgoId link, so a stop that triggered while the engine was down (the in-memory
+   * map is lost on restart) is still tied to its position through the stop id stored on the row.
+   */
+  async describeStop(symbol: string, id: string): Promise<StopRecord | null> {
+    if (this.stopApi === "legacy") return null;
+    const key = `${symbol}:${id}`, now = Date.now();
+    const hit = this.stopRecords.get(key);
+    if (hit) return hit;
+    if ((this.lookupFailed.get(`algo:${key}`) ?? 0) > now) throw new Error(`algo stop ${id} lookup backing off after a failure`);
+    let a: any;
+    try {
+      a = await this.request<any>("GET", "/fapi/v1/algoOrder", { algoId: id }, true);
+    } catch (e) {
+      if (this.stopApi !== "algo" && e instanceof BinanceApiError && algoUnsupported(e)) return null;
+      this.lookupFailed.set(`algo:${key}`, now + LOOKUP_RETRY_MS);
+      throw e;
+    }
+    const actual = a?.actualOrderId;
+    const triggeredOrderId = actual !== undefined && actual !== null && String(actual) !== "" && String(actual) !== "0" ? String(actual) : null;
+    const rec: StopRecord = { id, clientId: String(a?.clientAlgoId ?? ""), status: String(a?.algoStatus ?? ""), triggeredOrderId };
+    if (rec.clientId) this.algoClientIds.set(key, rec.clientId);
+    if (triggeredOrderId && rec.clientId) {
+      this.clientIds.set(`${symbol}:${triggeredOrderId}`, rec.clientId);
+      this.algoOf.set(`${symbol}:${triggeredOrderId}`, id);
+      this.algoDone.add(key);
+    }
+    if (triggeredOrderId || ALGO_ENDED.has(rec.status)) this.stopRecords.set(key, rec); // final: cached
+    else this.lookupFailed.set(`algo:${key}`, now + ALGO_RECHECK_MS);
+    return rec;
+  }
+  private stopRecords = new Map<string, StopRecord>();
+  /** "<symbol>:<triggered orderId>" -> algo id. */
+  private algoOf = new Map<string, string>();
 
   /** orderId -> clientOrderId (immutable once known). */
   private clientIds = new Map<string, string>();
@@ -600,6 +642,7 @@ export class BinanceFutures implements Exchange {
           const actual = a?.actualOrderId;
           if (actual !== undefined && actual !== null && String(actual) !== "" && String(actual) !== "0") {
             this.clientIds.set(`${symbol}:${actual}`, String(a.clientAlgoId ?? clientAlgoId));
+            this.algoOf.set(`${symbol}:${actual}`, algoId);
             this.algoDone.add(key);
           } else if (ALGO_ENDED.has(String(a?.algoStatus ?? ""))) {
             this.algoDone.add(key); // ended without a fill; a triggering stop is asked again later
@@ -615,6 +658,8 @@ export class BinanceFutures implements Exchange {
     for (const f of fills) {
       const c = f.orderId ? this.clientIds.get(`${symbol}:${f.orderId}`) : undefined;
       if (c) f.clientOrderId = c;
+      const algo = f.orderId ? this.algoOf.get(`${symbol}:${f.orderId}`) : undefined;
+      if (algo) f.algoId = algo;
     }
   }
 

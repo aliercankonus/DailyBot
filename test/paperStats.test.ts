@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { deviations, EXPECTATIONS, paperStats, postMortemDue } from "../src/report/paperStats.js";
+import { deviations, EXPECTATIONS, paperStats, postMortemDue , splitPending, walletCheck } from "../src/report/paperStats.js";
 
 const D = 86_400_000;
 
@@ -54,5 +54,26 @@ describe("expectations cover the deployed engines", () => {
         expect(v!).toBeGreaterThan(0);
       }
     }
+  });
+});
+
+describe("validation 3c08e28: pending trades and the wallet", () => {
+  const t = (realizedPnl: number | null, exitTime = 10) => ({ realizedPnl, riskAmount: 10, fees: 0, exitTime });
+
+  it("a pending trade enters no statistic, under any value of its other fields", () => {
+    const { booked, pending } = splitPending([t(20), t(null), t(-10), t(Number.NaN)]);
+    expect(pending).toBe(2);
+    const s = paperStats(booked, [{ time: 0, equity: 100 }, { time: 20, equity: 110 }]);
+    expect(s.trades).toBe(2);
+    expect(s.winRate).toBe(0.5);
+    expect(s.profitFactor).toBe(2);
+  });
+
+  it("the booked sum is compared with the wallet only when nothing is open or pending", () => {
+    const eq = [{ time: 5, equity: 1000 }, { time: 50, equity: 1010 }];
+    expect(walletCheck([t(4, 1), t(10, 20)], eq, 0, 0)).toMatchObject({ walletChange: 10, bookedNet: 10, diff: 0, comparable: true }); // trade before the first snapshot excluded
+    expect(walletCheck([t(7, 20)], eq, 0, 0)).toMatchObject({ diff: 3, comparable: true });
+    expect(walletCheck([t(10, 20)], eq, 0, 1)).toMatchObject({ comparable: false, why: "1 trade(s) pending" });
+    expect(walletCheck([t(10, 20)], eq, 1, 0)!.comparable).toBe(false);
   });
 });

@@ -4,7 +4,7 @@ import { MemoryRepo } from "../src/db/repo.js";
 import { Engine, type EngineConfig } from "../src/engine/engine.js";
 import { positionIds, positionPnl, verifiedEntryQty } from "../src/engine/pnl.js";
 import { repairFromFills } from "../src/report/repairTrades.js";
-import type { TradeFill } from "../src/exchange/types.js";
+import type { OrderRecord, TradeFill } from "../src/exchange/types.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
 import type { Strategy } from "../src/strategy/types.js";
 import { candlesFromCloses, FakeExchange, H4, uptrend } from "./helpers.js";
@@ -61,12 +61,12 @@ describe("review 9d53654: fills are attributed to the right position", () => {
     const row = { id: "p", symbol: "X", side: "LONG" as const, status: "CLOSED" as const, quantity: 10, entryPrice: 0, entryTime: T,
       entryCandleOpenTime: C, initialStop: 90, stop: 90, stopOrderId: null, leverage: 2, riskAmount: 10, exitPrice: 0, exitTime: T + 60_000,
       exitReason: "X", realizedPnl: null, fees: null, strategy: "s" };
-    expect(repairFromFills(row, [...prev, ...mine], [], { orderQty: 10 })).toBeNull(); // ambiguous: left for a human, never 20
-    expect(repairFromFills(row, mine, [], { orderQty: 10 })!.realizedPnl).toBeCloseTo(100 - 2, 9); // unambiguous: the engine's number
+    expect(repairFromFills(row, [...prev, ...mine], [], { entryOrder: { clientOrderId: "x", side: "BUY", reduceOnly: false, status: "FILLED", executedQty: 10 } })).toBeNull(); // ambiguous: left for a human, never 20
+    expect(repairFromFills(row, mine, [], { entryOrder: { clientOrderId: "x", side: "BUY", reduceOnly: false, status: "FILLED", executedQty: 10 } })!.realizedPnl).toBeCloseTo(100 - 2, 9); // unambiguous: the engine's number
     // With client ids the previous trade is excluded and this one is repaired exactly.
     const tagged = [f({ time: T - 90_000, clientOrderId: id(C - 2 * H, "E") }), f({ time: T - 80_000, side: "SELL", realizedPnl: 20, clientOrderId: id(C - H, "X1") }),
       f({ time: T + 100, clientOrderId: E }), f({ time: T + 60_000, side: "SELL", realizedPnl: 100, clientOrderId: X1 })];
-    expect(repairFromFills(row, tagged, [], { owner, orderQty: 10 })!.realizedPnl).toBeCloseTo(100 - 2, 9);
+    expect(repairFromFills(row, tagged, [], { owner, entryOrder: { clientOrderId: "x", side: "BUY", reduceOnly: false, status: "FILLED", executedQty: 10 } })!.realizedPnl).toBeCloseTo(100 - 2, 9);
   });
 
   it("#2 a next entry 2 s after the exit does not cut off the real exit", () => {
@@ -121,10 +121,10 @@ describe("review 7aad4e5", () => {
     expect(unverified.ambiguous).toMatch(/not verified/);
     expect(repairFromFills(legacyRow, seen, [], { owner })).toBeNull();
     // The entry order executed 10: the 4/4 fills are incomplete -> pending.
-    expect(positionPnl(legacyRow, seen, [], { owner, entryQty: verifiedEntryQty(legacyRow, 10) }).net).toBeNull();
-    expect(repairFromFills(legacyRow, seen, [], { owner, orderQty: 10 })).toBeNull();
+    expect(positionPnl(legacyRow, seen, [], { owner, entryQty: verifiedEntryQty(legacyRow, { clientOrderId: E, side: "BUY", reduceOnly: false, status: "FILLED", executedQty: 10 }) }).net).toBeNull();
+    expect(repairFromFills(legacyRow, seen, [], { owner, entryOrder: { clientOrderId: "x", side: "BUY", reduceOnly: false, status: "FILLED", executedQty: 10 } })).toBeNull();
     // The entry order executed 4 (a real 4-lot): booked.
-    expect(positionPnl(legacyRow, seen, [], { owner, entryQty: verifiedEntryQty(legacyRow, 4) }).net).toBeCloseTo(40 - 2, 9);
+    expect(positionPnl(legacyRow, seen, [], { owner, entryQty: verifiedEntryQty(legacyRow, { clientOrderId: E, side: "BUY", reduceOnly: false, status: "FILLED", executedQty: 4 }) }).net).toBeCloseTo(40 - 2, 9);
   });
 
   it("#2 a known id of a LATER position does not lift the bound of the next one", () => {
@@ -192,5 +192,109 @@ describe("engine books the PnL of all exit fills", () => {
     expect(row.realizedPnl!).toBeCloseTo(want, 6);
     expect(row.fees!).toBeCloseTo(fees, 9);
     expect(row.exitPrice!).toBeCloseTo(0.4 * p1 + 0.6 * p2, 6);
+  });
+
+  it("validation 3c08e28: a legacy row whose entry order cannot be read (rate limit) stays pending, then books the same number", async () => {
+    at(signalIdx);
+    await engine.tick();
+    exitOn = candles[signalIdx + 1]!.openTime;
+    at(signalIdx + 1);
+    await engine.tick();
+    const row = repo.positions[0]!;
+    expect(row.status).toBe("CLOSED");
+    const booked = row.realizedPnl!;
+    expect(repo.events.some((e) => e.kind === "PNL_FILLS")).toBe(true); // the fills behind the booked number
+    // As a row written before entry_quantity existed, with its PnL lost.
+    row.entryQuantity = null;
+    row.realizedPnl = null;
+    const orig = ex.getOrder.bind(ex);
+    ex.getOrder = async () => { throw new Error("Binance /fapi/v1/order 429: rate limit"); };
+    ex.now += 6 * 60_000;
+    await engine.tick();
+    expect(repo.positions[0]!.realizedPnl).toBeNull(); // never booked without a verified quantity
+    ex.getOrder = orig;
+    ex.now += 6 * 60_000;
+    await engine.tick();
+    expect(repo.positions[0]!.realizedPnl!).toBeCloseTo(booked, 9);
+  });
+
+  it("validation 3c08e28: the startup audit recomputes booked rows from the fills and reports any difference", async () => {
+    at(signalIdx);
+    await engine.tick();
+    exitOn = candles[signalIdx + 1]!.openTime;
+    at(signalIdx + 1);
+    await engine.tick();
+    const booked = repo.positions[0]!.realizedPnl!;
+    let n = 0;
+    const fresh = new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `q${++n}`, sleep: async () => {} });
+    repo.positions[0]!.realizedPnl = booked + 5; // a wrong booked number
+    ex.now += 60_000;
+    await fresh.tick();
+    const audit = repo.events.filter((e) => e.kind === "PNL_AUDIT");
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.level).toBe("warn");
+    expect((audit[0]!.data as any).diff).toBeCloseTo(-5, 9);
+    expect((audit[0]!.data as any).fills.length).toBeGreaterThan(1);
+    expect(repo.positions[0]!.realizedPnl).toBe(booked + 5); // read-only: never rewrites a booked row
+    await fresh.tick();
+    expect(repo.events.filter((e) => e.kind === "PNL_AUDIT")).toHaveLength(1); // once per start
+  });
+});
+
+describe("validation round 3c08e28", () => {
+  const order = (o: Partial<OrderRecord> = {}): OrderRecord => ({ clientOrderId: E, side: "BUY", reduceOnly: false, status: "FILLED", executedQty: 10, ...o });
+  const legacy = { side: "LONG" as const, entryQuantity: null };
+
+  it("entry quantity: only the final opening order counts, with what it actually executed", () => {
+    expect(verifiedEntryQty(legacy, order())).toBe(10);
+    expect(verifiedEntryQty(legacy, order({ status: "CANCELED", executedQty: 6 }))).toBe(6); // partly filled, rest cancelled
+    expect(verifiedEntryQty(legacy, order({ status: "EXPIRED", executedQty: 6 }))).toBe(6);
+    expect(verifiedEntryQty(legacy, order({ status: "CANCELED", executedQty: 0 }))).toBeNull(); // cancelled, nothing filled
+    expect(verifiedEntryQty(legacy, order({ status: "PARTIALLY_FILLED", executedQty: 6 }))).toBeNull(); // still working
+    expect(verifiedEntryQty(legacy, order({ status: "NEW", executedQty: 0 }))).toBeNull();
+    expect(verifiedEntryQty(legacy, order({ side: "SELL" }))).toBeNull(); // not this position's opening side
+    expect(verifiedEntryQty(legacy, order({ reduceOnly: true }))).toBeNull();
+    expect(verifiedEntryQty({ side: "SHORT", entryQuantity: null }, order({ side: "SELL", executedQty: 3 }))).toBe(3);
+    expect(verifiedEntryQty({ side: "LONG", entryQuantity: 7 }, order())).toBe(7); // the stored entry fill wins
+    // A partly filled, cancelled entry of 6: fills of 6 in and 6 out are a closed position; 10 out is not.
+    const six = verifiedEntryQty(legacy, order({ status: "CANCELED", executedQty: 6 }));
+    expect(positionPnl(pos, [f({ qty: 6, clientOrderId: E }), f({ time: T + 1, side: "SELL", qty: 6, realizedPnl: 12, clientOrderId: X1 })], [], { owner, entryQty: six }).net).toBeCloseTo(12 - 2, 9);
+    expect(positionPnl(pos, [f({ qty: 10, clientOrderId: E }), f({ time: T + 1, side: "SELL", qty: 10, realizedPnl: 12, clientOrderId: X1 })], [], { owner, entryQty: six }).net).toBeNull();
+  });
+
+  it("four positions: no later id lifts an earlier bound; each bound is its own next position", () => {
+    // P1 LONG 10 (exit fill missing), P2 SHORT 10 (ids not resolved; same size as P1, so its entry could close P1), P3 LONG 4 (ids known), P4 SHORT 2 (ids known).
+    const P = [0, 1, 2, 3].map((k) => ({ id: `p${k + 1}`, symbol: "X", entryTime: T + k * 3600_000, entryCandleOpenTime: C + k * H }));
+    const ids = P.map((p) => positionIds(p, "tA-", H));
+    const t = (k: number, ms: number) => T + k * 3600_000 + ms;
+    const fills = [
+      f({ time: t(0, 100), qty: 10, clientOrderId: id(C - H, "E") }),                                       // P1 entry
+      f({ time: t(1, 100), side: "SELL", qty: 10, commission: 1 }),                                           // P2 entry, no id
+      f({ time: t(1, 900_000), side: "BUY", qty: 10, realizedPnl: 7, commission: 1 }),                        // P2 exit, no id
+      f({ time: t(2, 100), qty: 4, clientOrderId: id(C + 2 * H - H, "E") }),                                 // P3 entry
+      f({ time: t(2, 900_000), side: "SELL", qty: 4, realizedPnl: 3, clientOrderId: id(C + 2 * H, "Xa") }),  // P3 exit
+      f({ time: t(3, 100), side: "SELL", qty: 2, clientOrderId: id(C + 3 * H - H, "E") }),                   // P4 entry
+      f({ time: t(3, 900_000), side: "BUY", qty: 2, realizedPnl: -1, clientOrderId: id(C + 3 * H, "Xa") }),  // P4 exit
+    ];
+    const run = (k: number, side: "LONG" | "SHORT", qty: number) => positionPnl({ side, entryTime: P[k]!.entryTime }, fills, [],
+      { owner: ids[k], entryQty: qty, nextEntryTime: P[k + 1]?.entryTime ?? Infinity, nextOwner: ids[k + 1] });
+    const p1 = run(0, "LONG", 10);
+    expect(p1.net).toBeNull();                 // its exit is missing: never P2's, P3's or P4's fills
+    expect(p1.fills).toHaveLength(1);
+    expect(run(1, "SHORT", 10).net).toBeCloseTo(7 - 2, 9); // id-less, but bounded exactly by P3's own entry fill
+    expect(run(2, "LONG", 4).net).toBeCloseTo(3 - 2, 9);
+    expect(run(3, "SHORT", 2).net).toBeCloseTo(-1 - 2, 9);
+    // With only P2's stamp (no ids for it at all), P1 is still bounded by it: pending, never P2's entry as its exit.
+    expect(positionPnl({ side: "LONG", entryTime: P[0]!.entryTime }, fills, [], { owner: ids[0], entryQty: 10, nextEntryTime: P[1]!.entryTime }).net).toBeNull();
+  });
+
+  it("a stop fill whose id was lost (restart, failed lookup) never books a wrong number", () => {
+    const stopFill = f({ time: T + 30_000, side: "SELL", realizedPnl: -20 }); // the algo-triggered order, id unknown
+    const withId = positionPnl(pos, [f({ clientOrderId: E }), { ...stopFill, clientOrderId: id(C, "S0") }], [], { owner, entryQty: 10 });
+    const lost = positionPnl(pos, [f({ clientOrderId: E }), stopFill], [], { owner, entryQty: 10, nextEntryTime: T + 3600_000 });
+    expect(lost.net).toBe(withId.net); // alone in its window: the same number
+    // Next to the following entry, it cannot be placed: pending.
+    const near = positionPnl(pos, [f({ clientOrderId: E }), stopFill, f({ time: T + 31_000, side: "SELL", qty: 10 })], [], { owner, entryQty: 10, nextEntryTime: T + 30_500 });
+    expect(near.net).toBeNull();
   });
 });
