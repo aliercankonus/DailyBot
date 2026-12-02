@@ -188,7 +188,13 @@ export class PaperExchange implements Exchange {
     if (this.reloadNeeded) {
       try { await this.reload(); } catch { return false; }
     }
-    await this.write();
+    try {
+      await this.write();
+    } catch (e) {
+      this.reloadNeeded = true; // it may have landed, or the store moved on: read it back before the next call
+      try { await this.reload(); } catch { /* retried at the start of the next call */ }
+      throw e;
+    }
     return true;
   }
   /** A persist failed and the store could not be read back yet: reload before doing anything else. */
