@@ -16,8 +16,8 @@ const SLACK_MS = 2 * 60_000;
  * the exchange clock. Returns null unless the position's fills bring it back to flat (an unrelated trade
  * can never be merged in) and the exit lies within 2 minutes of the recorded exit.
  */
-export function repairFromFills(p: PositionRow, fills: TradeFill[], funding: FundingFee[] = []): Partial<PositionRow> | null {
-  const pnl = positionPnl({ side: p.side, entryTime: p.entryTime - SLACK_MS + FILL_SKEW_MS }, fills, funding);
+export function repairFromFills(p: PositionRow, fills: TradeFill[], funding: FundingFee[] = [], untilMs = Infinity): Partial<PositionRow> | null {
+  const pnl = positionPnl({ side: p.side, entryTime: p.entryTime - SLACK_MS + FILL_SKEW_MS }, fills, funding, untilMs);
   if (!pnl.flat || pnl.net === null || pnl.entryPrice === null) return null;
   if (p.exitTime !== null && pnl.exitTime! > p.exitTime + SLACK_MS) return null;
   return { entryPrice: pnl.entryPrice, exitPrice: pnl.exitPrice, exitTime: pnl.exitTime, realizedPnl: pnl.net, fees: pnl.fees };

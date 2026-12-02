@@ -11,7 +11,7 @@ import { sizePosition } from "../risk/sizing.js";
 import { floorToStep } from "../risk/precision.js";
 import { STRATEGY_WINDOW, type Strategy } from "../strategy/types.js";
 import { attachFunding } from "../data/funding.js";
-import { FILL_SKEW_MS, positionPnl, type PositionPnl } from "./pnl.js";
+import { FILL_SKEW_MS, nextEntryBound, positionPnl, type PositionPnl } from "./pnl.js";
 import type { Notifier } from "../notify/notifier.js";
 
 export interface EngineConfig {
@@ -560,7 +560,7 @@ export class Engine {
    * The one PnL computation (src/engine/pnl.ts) from the exchange's persisted fills and funding rows.
    * Null when the fills cannot be read (rethrown when `rethrow`); funding unreadable -> net null.
    */
-  private async computePnl(pos: PositionRow, rethrow = false): Promise<PositionPnl | null> {
+  private async computePnl(pos: PositionRow, rethrow = false, untilMs = Infinity): Promise<PositionPnl | null> {
     const ex = this.d.exchange;
     let fills;
     try {
@@ -578,7 +578,7 @@ export class Engine {
     } else {
       await this.event("warn", "FUNDING_UNKNOWN", pos.symbol, "this exchange does not report funding");
     }
-    return positionPnl(pos, fills, funding);
+    return positionPnl(pos, fills, funding, untilMs);
   }
 
   /**
@@ -590,9 +590,11 @@ export class Engine {
   private async bookPendingPnl(): Promise<void> {
     if (this.now() - this.lastPnlSweep < PNL_SWEEP_MS) return;
     this.lastPnlSweep = this.now();
-    const rows = (await this.d.repo.listClosedSince(this.now() - PNL_RETRY_WINDOW_MS)).filter((p) => p.realizedPnl === null);
-    for (const p of rows) {
-      const pnl = await this.computePnl(p);
+    const closed = await this.d.repo.listClosedSince(this.now() - PNL_RETRY_WINDOW_MS);
+    const all = [...closed, ...(await this.d.repo.listOpenPositions())];
+    for (const p of closed.filter((x) => x.realizedPnl === null)) {
+      // Bounded by the next position's entry on the symbol: its fills never complete this row.
+      const pnl = await this.computePnl(p, false, nextEntryBound(p, all));
       if (pnl?.net === null || pnl?.net === undefined) continue;
       await this.d.repo.updatePosition(p.id, { realizedPnl: pnl.net, fees: pnl.fees, exitPrice: pnl.exitPrice, exitTime: pnl.exitTime });
       await this.event("info", "PNL_BOOKED", p.symbol, `position ${p.id}: pnl ${pnl.net.toFixed(2)} USDT from ${pnl.fills.length} fills (fees ${pnl.fees.toFixed(2)}, funding ${pnl.funding!.toFixed(2)})`);

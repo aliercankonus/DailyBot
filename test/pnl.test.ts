@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { MemoryRepo } from "../src/db/repo.js";
 import { Engine, type EngineConfig } from "../src/engine/engine.js";
-import { positionPnl } from "../src/engine/pnl.js";
+import { nextEntryBound, positionPnl } from "../src/engine/pnl.js";
 import type { TradeFill } from "../src/exchange/types.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
 import type { Strategy } from "../src/strategy/types.js";
@@ -39,6 +39,21 @@ describe("positionPnl", () => {
     expect(noFunding.net).toBeNull();
     const over = positionPnl({ side: "LONG", entryTime: T }, [f({}), f({ time: T + 1, side: "SELL", qty: 12 })], []);
     expect(over.flat).toBe(false);
+  });
+});
+
+describe("security review 8a8955b: a row whose exit fills are missing never takes the next position's fills", () => {
+  it("bounds the slice at the next entry on the symbol", () => {
+    // P1 LONG 10 opened; its exit fill never appears. P2 SHORT on the same symbol opens with SELL 10:
+    // unbounded, that SELL would look like P1's exit and book P2's entry as P1's PnL.
+    const fills = [f({}), f({ time: T + 60_000, side: "SELL", qty: 10, price: 120, commission: 3 })];
+    const p1 = { id: "p1", symbol: "X", entryTime: T };
+    const until = nextEntryBound(p1, [p1, { id: "p2", symbol: "X", entryTime: T + 60_000 }, { id: "p3", symbol: "Y", entryTime: T + 1 }]);
+    expect(until).toBe(T + 60_000 - 5_000);
+    expect(positionPnl({ side: "LONG", entryTime: T }, fills, []).flat).toBe(true); // the old, unbounded slice
+    const bounded = positionPnl({ side: "LONG", entryTime: T }, fills, [], until);
+    expect(bounded.flat).toBe(false);
+    expect(bounded.net).toBeNull();
   });
 });
 

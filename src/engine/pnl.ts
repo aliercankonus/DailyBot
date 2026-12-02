@@ -8,6 +8,12 @@ import { closingSide, openingSide, type FundingFee, type TradeFill } from "./../
 
 /** Exchange fill times vs the local clock that stamped entryTime (before the entry order was sent). */
 export const FILL_SKEW_MS = 5_000;
+
+/** Fills at or after this time belong to a later position on the same symbol (Infinity when none). */
+export function nextEntryBound(pos: Pick<PositionRow, "id" | "symbol" | "entryTime">, others: Pick<PositionRow, "id" | "symbol" | "entryTime">[]): number {
+  const later = others.filter((o) => o.symbol === pos.symbol && o.id !== pos.id && o.entryTime > pos.entryTime).map((o) => o.entryTime);
+  return later.length ? Math.min(...later) - FILL_SKEW_MS : Infinity;
+}
 const QTY_EPS = 1e-9;
 
 export interface PositionPnl {
@@ -36,8 +42,10 @@ export interface PositionPnl {
  * (minus the clock-skew allowance) up to and including the fill that makes it flat. Fills of an earlier
  * position (before) and of a later one (after it was flat) are excluded.
  */
-export function positionSlice(fills: TradeFill[], pos: Pick<PositionRow, "side" | "entryTime">): { fills: TradeFill[]; flat: boolean } {
-  const sorted = fills.filter((f) => f.time >= pos.entryTime - FILL_SKEW_MS).sort((a, b) => a.time - b.time);
+export function positionSlice(fills: TradeFill[], pos: Pick<PositionRow, "side" | "entryTime">, untilMs = Infinity): { fills: TradeFill[]; flat: boolean } {
+  // untilMs: the next position's entry on the symbol (minus the skew). Its fills never count here, even
+  // when this position's own exit fills are missing (security review 8a8955b).
+  const sorted = fills.filter((f) => f.time >= pos.entryTime - FILL_SKEW_MS && f.time < untilMs).sort((a, b) => a.time - b.time);
   const first = sorted.findIndex((f) => f.side === openingSide(pos.side));
   if (first < 0) return { fills: [], flat: false };
   const out: TradeFill[] = [];
@@ -58,10 +66,11 @@ const vwap = (fs: TradeFill[]) => {
 
 /**
  * PnL of `pos` from the exchange's fills and funding rows. `funding` = the account's funding income
- * rows for the symbol (null when they cannot be read or the exchange does not report them).
+ * rows for the symbol (null when they cannot be read or the exchange does not report them). `untilMs`
+ * = the next position's entryTime - FILL_SKEW_MS on the same symbol when one exists.
  */
-export function positionPnl(pos: Pick<PositionRow, "side" | "entryTime">, fills: TradeFill[], funding: FundingFee[] | null): PositionPnl {
-  const { fills: own, flat } = positionSlice(fills, pos);
+export function positionPnl(pos: Pick<PositionRow, "side" | "entryTime">, fills: TradeFill[], funding: FundingFee[] | null, untilMs = Infinity): PositionPnl {
+  const { fills: own, flat } = positionSlice(fills, pos, untilMs);
   const entries = own.filter((f) => f.side === openingSide(pos.side));
   const exits = own.filter((f) => f.side === closingSide(pos.side));
   const exitTime = exits.length ? exits.at(-1)!.time : null;
