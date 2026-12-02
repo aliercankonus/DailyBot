@@ -567,6 +567,7 @@ export class Engine {
       fills = await ex.getFills(pos.symbol, pos.entryTime - FILL_SKEW_MS);
     } catch (e) {
       if (rethrow) throw e;
+      this.pnlReadFailed = true;
       await this.event("warn", "PNL_PENDING", pos.symbol, `position ${pos.id}: fills unavailable (${errMsg(e)}); PnL booked once they can be read`);
       return null;
     }
@@ -586,6 +587,7 @@ export class Engine {
       try {
         for (const cid of entryClientIds(pos, this.prefix, iv)) if ((orderQty = await ex.getOrderQty(pos.symbol, cid)) !== null) break;
       } catch (e) {
+        this.pnlReadFailed = true;
         await this.event("warn", "PNL_PENDING", pos.symbol, `position ${pos.id}: entry order unavailable (${errMsg(e)}); PnL booked once it can be read`);
       }
     }
@@ -603,12 +605,16 @@ export class Engine {
    * failure at the close never leaves a different number than an uninterrupted run would book.
    */
   private lastPnlSweep = 0;
+  /** Set when an exchange read for the PnL failed: the sweep stops for this round (no load during a rate limit). */
+  private pnlReadFailed = false;
   private async bookPendingPnl(): Promise<void> {
     if (this.now() - this.lastPnlSweep < PNL_SWEEP_MS) return;
     this.lastPnlSweep = this.now();
     const closed = await this.d.repo.listClosedSince(this.now() - PNL_RETRY_WINDOW_MS);
     const all = [...closed, ...(await this.d.repo.listOpenPositions())];
+    this.pnlReadFailed = false;
     for (const p of closed.filter((x) => x.realizedPnl === null)) {
+      if (this.pnlReadFailed) break;
       // Bounded by the next position's entry on the symbol: its fills never complete this row.
       const pnl = await this.computePnl(p, false, nextPosition(p, all));
       if (pnl?.net === null || pnl?.net === undefined) continue;

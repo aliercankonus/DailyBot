@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BinanceApiError, BinanceFutures, type BinanceFuturesOptions } from "../src/exchange/binanceFutures.js";
 
 type Reply = { status?: number; body?: unknown; headers?: Record<string, string>; hang?: boolean };
@@ -486,6 +486,9 @@ describe("review 7aad4e5: entry order quantity and triggered algo stops", () => 
     const c = client(impl);
     expect(await c.getOrderQty("BTCUSDT", "tA-X-1-E")).toBe(0.012);
     expect(await c.getOrderQty("BTCUSDT", "te-X-1-E")).toBeNull();
+    await c.getOrderQty("BTCUSDT", "tA-X-1-E");
+    await c.getOrderQty("BTCUSDT", "te-X-1-E");
+    expect(calls.filter((x) => x.path === "/fapi/v1/order")).toHaveLength(2); // both cached (security review 535dbb8)
     expect(calls.find((x) => x.path === "/fapi/v1/order")!.params.get("origClientOrderId")).toBe("tA-X-1-E");
   });
 
@@ -506,6 +509,28 @@ describe("review 7aad4e5: entry order quantity and triggered algo stops", () => 
     expect(f[0]!.clientOrderId).toBe("tA-BTCUSDT-abc-S0");
     await c.getFills("BTCUSDT", 0); // both algo stops settled: not queried again
     expect(calls.filter((x) => x.path === "/fapi/v1/algoOrder")).toHaveLength(2);
+  });
+
+  it("a stop caught while triggering (no actualOrderId yet) is asked again, not given up", async () => {
+    const trade = { id: 1, orderId: 900, time: 1, price: "1", qty: "1", side: "SELL", realizedPnl: "0", commission: "0" };
+    let triggered = false;
+    const { impl } = router({
+      "GET /fapi/v1/openAlgoOrders": { body: [{ algoId: 31, clientAlgoId: "tA-BTCUSDT-abc-S0", side: "SELL", triggerPrice: "100", quantity: "1" }] },
+      "GET /fapi/v1/userTrades": { body: [trade] },
+      "GET /fapi/v1/order": { body: { orderId: 900, clientOrderId: "autoclose-xyz" } },
+      "GET /fapi/v1/algoOrder": () => ({ body: triggered
+        ? { algoId: 31, clientAlgoId: "tA-BTCUSDT-abc-S0", algoStatus: "FINISHED", actualOrderId: 900 }
+        : { algoId: 31, clientAlgoId: "tA-BTCUSDT-abc-S0", algoStatus: "TRIGGERING", actualOrderId: "" } }),
+    });
+    const c = client(impl, { stopOrderApi: "algo" });
+    await c.getOpenStops("BTCUSDT");
+    expect((await c.getFills("BTCUSDT", 0))[0]!.clientOrderId).toBe("autoclose-xyz");
+    triggered = true;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 61_000);
+    try {
+      expect((await c.getFills("BTCUSDT", 0))[0]!.clientOrderId).toBe("tA-BTCUSDT-abc-S0");
+    } finally { vi.useRealTimers(); }
   });
 });
 

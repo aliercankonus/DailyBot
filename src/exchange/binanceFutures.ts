@@ -55,8 +55,12 @@ const FILLS_MAX_PAGES = 100;
 
 /** A client id written by one of our engines (src/engine/pnl.ts). */
 const OUR_ID = /^(t[A-Za-z0-9]{1,2}-|te-)/;
-/** Algo order states in which it has not triggered yet. */
-const ALGO_WORKING = new Set(["NEW", "WORKING"]);
+/** Algo order states that end without a triggered order (security review 535dbb8). */
+const ALGO_ENDED = new Set(["CANCELED", "CANCELLED", "EXPIRED", "REJECTED"]);
+/** "No such order" (or not yet filled) is asked again after this long. */
+const MISSING_ORDER_TTL_MS = 3600_000;
+/** A working (or triggering) algo stop is asked again after this long. */
+const ALGO_RECHECK_MS = 60_000;
 
 /** Algo endpoint not available on this account/environment: fall back to legacy. */
 function algoUnsupported(e: unknown): boolean {
@@ -531,16 +535,26 @@ export class BinanceFutures implements Exchange {
   }
 
   /** Executed quantity of the order with this client id; null when Binance has no such order (-2013). */
+  // Cached (security review 535dbb8): an executed quantity forever, "no such order" for an hour, a failed
+  // lookup is not repeated for 10 minutes (the pending-PnL sweep must not add load during a rate limit).
   async getOrderQty(symbol: string, clientOrderId: string): Promise<number | null> {
+    const key = `${symbol}:${clientOrderId}`, now = Date.now();
+    const hit = this.orderQtys.get(key);
+    if (hit && hit.until > now) return hit.qty;
+    if ((this.lookupFailed.get(`cid:${key}`) ?? 0) > now) throw new Error(`entry order lookup ${clientOrderId} backing off after a failure`);
     try {
       const o = await this.request<any>("GET", "/fapi/v1/order", { symbol, origClientOrderId: clientOrderId }, true);
       const q = Number(o?.executedQty);
-      return Number.isFinite(q) && q > 0 ? q : null;
+      const qty = Number.isFinite(q) && q > 0 ? q : null;
+      this.orderQtys.set(key, { qty, until: qty !== null && o?.status === "FILLED" ? Infinity : now + MISSING_ORDER_TTL_MS });
+      return qty;
     } catch (e) {
-      if (e instanceof BinanceApiError && e.code === -2013) return null;
+      if (e instanceof BinanceApiError && e.code === -2013) { this.orderQtys.set(key, { qty: null, until: now + MISSING_ORDER_TTL_MS }); return null; }
+      this.lookupFailed.set(`cid:${key}`, now + LOOKUP_RETRY_MS);
       throw e;
     }
   }
+  private orderQtys = new Map<string, { qty: number | null; until: number }>();
 
   /** orderId -> clientOrderId (immutable once known). */
   private clientIds = new Map<string, string>();
@@ -587,8 +601,10 @@ export class BinanceFutures implements Exchange {
           if (actual !== undefined && actual !== null && String(actual) !== "" && String(actual) !== "0") {
             this.clientIds.set(`${symbol}:${actual}`, String(a.clientAlgoId ?? clientAlgoId));
             this.algoDone.add(key);
-          } else if (a?.algoStatus && !ALGO_WORKING.has(String(a.algoStatus))) {
-            this.algoDone.add(key); // cancelled/expired without a fill
+          } else if (ALGO_ENDED.has(String(a?.algoStatus ?? ""))) {
+            this.algoDone.add(key); // ended without a fill; a triggering stop is asked again later
+          } else {
+            this.lookupFailed.set(`algo:${key}`, now + ALGO_RECHECK_MS); // still working: not every call
           }
         } catch {
           this.lookupFailed.set(`algo:${key}`, now + LOOKUP_RETRY_MS);
