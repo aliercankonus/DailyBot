@@ -22,6 +22,10 @@ export interface MarketData {
   getKlinesSince(symbol: string, interval: string, startTime: number): Promise<Candle[]>;
   /** Mark-price klines (Binance STOP_MARKET triggers on the mark). Optional: without it the contract klines stand in (counted). */
   getMarkKlinesSince?(symbol: string, interval: string, startTime: number): Promise<Candle[]>;
+  /** Mark price with the exchange's timestamp of it (instant stop trigger after a stop became active). */
+  getMarkPriceAt?(symbol: string): Promise<{ price: number; time: number }>;
+  /** Last contract price with its exchange timestamp (fills of instant triggers; reduce-only fallback). */
+  getContractPriceAt?(symbol: string): Promise<{ price: number; time: number }>;
   getFundingHistory(symbol: string, startTime: number): Promise<FundingPoint[]>;
 }
 
@@ -51,8 +55,14 @@ export interface PaperState {
    */
   ambiguous?: { symbol: string; ref: string; barOpenTime: number; kind: "stop" | "liquidation" }[];
   /** Bars where the contract kline stood in for a missing mark-price kline (count). */
+  /** Closed 1m bars skipped because their mark kline never arrived within 5 minutes (count; no decision). */
   markFallbacks?: number;
   lastFallbackBar?: Record<string, number>;
+  /**
+   * Cancelled stops kept with their validity window until every bar up to the cancel time is decided, so
+   * late market data is applied to the stop that was active at that moment (review 5795b4c #1).
+   */
+  cancelledStops?: { stop: StopOrder; createdAt: number; cancelledAt: number }[];
 }
 
 export const MAINT_MARGIN_RATE = 0.005;
@@ -167,7 +177,14 @@ export class PaperExchange implements Exchange {
     }
     await this.settleFunding(p.symbol, true); // settle what is due before the position changes
     const f = await this.md.getFilters(p.symbol);
-    const mark = await this.md.getMarkPrice(p.symbol);
+    let mark: number;
+    try {
+      mark = await this.md.getMarkPrice(p.symbol);
+    } catch (e) {
+      // An explicit reduce-only close is simulated at the current contract price when the mark is down.
+      if (!p.reduceOnly || !this.md.getContractPriceAt) throw e;
+      mark = (await this.md.getContractPriceAt(p.symbol)).price;
+    }
     const px = p.side === "BUY" ? mark * (1 + this.cfg.slippage) : mark * (1 - this.cfg.slippage);
     let qty = floorToStep(p.quantity, f.marketStepSize);
     const pos = this.state.positions[p.symbol];
@@ -214,10 +231,12 @@ export class PaperExchange implements Exchange {
   }
 
   async cancelStop(symbol: string, id: string): Promise<void> {
-    // The old stop is live until this moment: replay up to now first, so a move before the change can
-    // still trigger it (the forming 1m bar only holds prices up to now).
-    await this.checkStops(symbol);
-    this.removeStops((s) => s.id === id);
+    // The old stop is live until this moment: replay what is known now, then keep its window
+    // [created, now) so prices that arrive later are still applied to it.
+    try { await this.checkStops(symbol); } catch { /* the kept window covers it */ }
+    const s = this.state.stops.find((x) => x.id === id);
+    if (s) (this.state.cancelledStops ??= []).push({ stop: s, createdAt: this.state.stopCreatedAt[id] ?? 0, cancelledAt: Date.now() });
+    this.removeStops((x) => x.id === id);
   }
 
   async getOpenStops(symbol: string): Promise<StopOrder[]> {
@@ -275,19 +294,19 @@ export class PaperExchange implements Exchange {
       if (!pos) break;
       const markBar = marks?.get(b.openTime);
       // The forming minute without its mark kline: no decision from contract data; the current-mark check
-      // below still runs (review 5795b4c S1-02).
+      // below still runs.
       if (marks && !markBar && b.closeTime >= Date.now()) continue;
-      if (marks && !markBar && Date.now() - b.closeTime < MARK_WAIT_MS) {
-        // The mark kline for this minute has not arrived yet: decide nothing from here, retry later
-        // (never book a contract-price estimate as a definite fill).
-        resumeAt = b.openTime;
-        break;
+      if (marks && !markBar) {
+        if (Date.now() - b.closeTime < MARK_WAIT_MS) { resumeAt = b.openTime; break; } // late: retry from here
+        // Still missing after 5 minutes: a data gap. No estimated fill from contract prices; recorded.
+        if (b.openTime > (this.state.lastFallbackBar?.[symbol] ?? -Infinity)) {
+          this.state.markFallbacks = (this.state.markFallbacks ?? 0) + 1;
+          (this.state.lastFallbackBar ??= {})[symbol] = b.openTime;
+          this.noteAmbiguous(symbol, "mark-gap", b.openTime, "stop");
+        }
+        continue;
       }
-      const m = markBar ?? b;
-      if (!markBar && b.openTime > (this.state.lastFallbackBar?.[symbol] ?? -Infinity)) {
-        this.state.markFallbacks = (this.state.markFallbacks ?? 0) + 1; // once per bar (the forming bar is re-read)
-        (this.state.lastFallbackBar ??= {})[symbol] = b.openTime;
-      }
+      const m = markBar ?? b; // contract bars stand in only when the source has no mark klines at all
       const long = pos.side === "LONG";
       const opened = pos.openedAt ?? 0;
       if (b.closeTime < opened) continue; // entirely before the position existed
@@ -295,56 +314,71 @@ export class PaperExchange implements Exchange {
       const liq = liquidationPrice(pos);
       let liqHit = long ? m.low <= liq : m.high >= liq;
       if (liqHit && partialPos) { this.noteAmbiguous(symbol, "position", b.openTime, "liquidation"); liqHit = false; }
-      // Stops in trigger order: the one nearest the open is reached first.
-      const live = this.state.stops
-        .filter((s) => s.symbol === symbol && b.closeTime >= (this.state.stopCreatedAt[s.id] ?? 0))
-        .filter((s) => (s.side === "SELL" ? m.low <= s.stopPrice : m.high >= s.stopPrice))
-        .sort((a, c) => (long ? c.stopPrice - a.stopPrice : a.stopPrice - c.stopPrice));
-      for (const s of live) {
+      // Every stop active during this bar: live ones and cancelled ones whose window overlaps it.
+      const closeSide = closingSide(pos.side);
+      const cands = [
+        ...this.state.stops.filter((x) => x.symbol === symbol).map((x) => ({ s: x, created: this.state.stopCreatedAt[x.id] ?? 0, cancelled: undefined as number | undefined })),
+        ...(this.state.cancelledStops ?? []).filter((c) => c.stop.symbol === symbol && c.stop.side === closeSide).map((c) => ({ s: c.stop, created: c.createdAt, cancelled: c.cancelledAt as number | undefined })),
+      ]
+        .filter((c) => b.closeTime >= c.created && (c.cancelled === undefined || b.openTime < c.cancelled))
+        .filter((c) => (c.s.side === "SELL" ? m.low <= c.s.stopPrice : m.high >= c.s.stopPrice))
+        .sort((x, y) => (long ? y.s.stopPrice - x.s.stopPrice : x.s.stopPrice - y.s.stopPrice)); // nearest the open first
+      for (const c of cands) {
         const cur = this.state.positions[symbol];
         if (!cur) break;
-        const created = this.state.stopCreatedAt[s.id] ?? 0;
-        if (b.openTime < created || partialPos) { this.noteAmbiguous(symbol, s.id, b.openTime, "stop"); continue; }
+        const partialStop = b.openTime < c.created || (c.cancelled !== undefined && b.closeTime >= c.cancelled);
+        if (partialStop || partialPos) { this.noteAmbiguous(symbol, c.s.id, b.openTime, "stop"); continue; }
         // Liquidation first if the bar gaps through it or it lies before this stop.
         const gapLiq = long ? m.open <= liq : m.open >= liq;
-        const liqBefore = long ? liq > s.stopPrice : liq < s.stopPrice;
+        const liqBefore = long ? liq > c.s.stopPrice : liq < c.s.stopPrice;
         if (liqHit && (gapLiq || liqBefore)) break;
-        const gap = s.side === "SELL" ? m.open <= s.stopPrice : m.open >= s.stopPrice;
-        const raw = gap ? b.open : s.stopPrice + (b.open - m.open);
-        const px = s.side === "SELL" ? raw * (1 - this.cfg.slippage) : raw * (1 + this.cfg.slippage);
-        this.removeStops((x) => x.id === s.id);
-        const qty = Math.min(s.quantity, cur.quantity);
-        if (qty > 0) this.apply(symbol, s.side, qty, px, Math.max(b.openTime, created));
+        const gap = c.s.side === "SELL" ? m.open <= c.s.stopPrice : m.open >= c.s.stopPrice;
+        const raw = gap ? b.open : c.s.stopPrice + (b.open - m.open);
+        const px = c.s.side === "SELL" ? raw * (1 - this.cfg.slippage) : raw * (1 + this.cfg.slippage);
+        this.removeStops((x) => x.id === c.s.id);
+        this.state.cancelledStops = (this.state.cancelledStops ?? []).filter((x) => x.stop.id !== c.s.id);
+        const qty = Math.min(c.s.quantity, cur.quantity);
+        if (qty > 0) this.apply(symbol, c.s.side, qty, px, Math.max(b.openTime, c.created));
       }
       if (liqHit && this.state.positions[symbol]) this.liquidate(symbol, Math.max(b.openTime, opened));
     }
     const last = bars.at(-1);
     if (resumeAt !== null) this.state.lastStopCheck[symbol] = resumeAt;
     else if (last) this.state.lastStopCheck[symbol] = last.openTime; // re-check the forming bar next time
-    // The current mark is a verified, timestamped price: a stop already active that it has crossed has
-    // triggered (this also decides a stop's first minute, whose bar range is ambiguous). Fill at the
-    // latest contract price.
-    if (resumeAt === null && this.state.positions[symbol]) {
-      let mark: number | null = null;
-      try { mark = await this.md.getMarkPrice(symbol); } catch { /* no current mark: bars decide later */ }
-      const now = Date.now();
-      const contract = last?.close ?? mark;
-      if (mark !== null && contract !== null && contract !== undefined) {
+    // A cancelled stop's window is done once every bar up to its cancel minute has been decided.
+    const decidedBefore = this.state.lastStopCheck[symbol]!;
+    this.state.cancelledStops = (this.state.cancelledStops ?? []).filter((c) => c.stop.symbol !== symbol || minuteStart(c.cancelledAt) >= decidedBefore);
+    // Instant trigger from a verified, timestamped mark observation made after the stop became active
+    // (decides a stop's first minute too); filled at the first contract price observed at/after it.
+    if (resumeAt === null && this.state.positions[symbol] && this.md.getMarkPriceAt && this.md.getContractPriceAt) {
+      let obs: { price: number; time: number } | null = null;
+      try { obs = await this.md.getMarkPriceAt(symbol); } catch { /* bars decide later */ }
+      if (obs) {
+        const o = obs;
         const crossed = this.state.stops
-          .filter((s) => s.symbol === symbol && (this.state.stopCreatedAt[s.id] ?? 0) <= now)
-          .filter((s) => (s.side === "SELL" ? mark! <= s.stopPrice : mark! >= s.stopPrice))
-          .sort((a, c) => (a.side === "SELL" ? c.stopPrice - a.stopPrice : a.stopPrice - c.stopPrice));
-        for (const s of crossed) {
-          const cur = this.state.positions[symbol];
-          if (!cur) break;
-          const px = s.side === "SELL" ? contract * (1 - this.cfg.slippage) : contract * (1 + this.cfg.slippage);
-          this.removeStops((x) => x.id === s.id);
-          const qty = Math.min(s.quantity, cur.quantity);
-          if (qty > 0) this.apply(symbol, s.side, qty, px, now);
+          .filter((x) => x.symbol === symbol && (this.state.stopCreatedAt[x.id] ?? Infinity) <= o.time)
+          .filter((x) => (x.side === "SELL" ? o.price <= x.stopPrice : o.price >= x.stopPrice))
+          .sort((x, y) => (x.side === "SELL" ? y.stopPrice - x.stopPrice : x.stopPrice - y.stopPrice));
+        if (crossed.length) {
+          let fillAt: { price: number; time: number } | null = null;
+          try { fillAt = await this.md.getContractPriceAt(symbol); } catch { /* bars decide later */ }
+          if (fillAt && fillAt.time >= o.time) {
+            for (const x of crossed) {
+              const cur = this.state.positions[symbol];
+              if (!cur) break;
+              const px = x.side === "SELL" ? fillAt.price * (1 - this.cfg.slippage) : fillAt.price * (1 + this.cfg.slippage);
+              this.removeStops((y) => y.id === x.id);
+              const qty = Math.min(x.quantity, cur.quantity);
+              if (qty > 0) this.apply(symbol, x.side, qty, px, fillAt.time);
+            }
+          }
         }
       }
     }
-    if (!this.state.positions[symbol]) this.state.lastStopCheck[symbol] = minuteStart(Date.now());
+    if (!this.state.positions[symbol]) {
+      this.state.lastStopCheck[symbol] = minuteStart(Date.now());
+      this.state.cancelledStops = (this.state.cancelledStops ?? []).filter((c) => c.stop.symbol !== symbol);
+    }
     return resumeAt === null;
   }
 

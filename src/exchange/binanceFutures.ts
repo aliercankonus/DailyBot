@@ -195,6 +195,22 @@ export class BinanceFutures implements Exchange {
     return mark;
   }
 
+  /** Mark price with the exchange's own timestamp of that price (premiumIndex `time`). */
+  async getMarkPriceAt(symbol: string): Promise<{ price: number; time: number }> {
+    const r = await this.request<{ markPrice: string; time: number }>("GET", "/fapi/v1/premiumIndex", { symbol });
+    const price = Number(r.markPrice), time = Number(r.time);
+    if (!(Number.isFinite(price) && price > 0) || !(time > 0)) throw new Error(`invalid mark price for ${symbol}: ${String(r.markPrice)} @ ${String(r.time)}`);
+    return { price, time };
+  }
+
+  /** Last contract (trade) price with its exchange timestamp (/fapi/v1/ticker/price). */
+  async getContractPriceAt(symbol: string): Promise<{ price: number; time: number }> {
+    const r = await this.request<{ price: string; time: number }>("GET", "/fapi/v1/ticker/price", { symbol });
+    const price = Number(r.price), time = Number(r.time);
+    if (!(Number.isFinite(price) && price > 0) || !(time > 0)) throw new Error(`invalid contract price for ${symbol}: ${String(r.price)} @ ${String(r.time)}`);
+    return { price, time };
+  }
+
   /** Raw 1m mark-price klines including the forming one (paper: stops and liquidation trigger on the mark). */
   async getMarkKlinesSince(symbol: string, interval: string, startTime: number): Promise<Candle[]> {
     const rows = await this.request<any[][]>("GET", "/fapi/v1/markPriceKlines", { symbol, interval, startTime, limit: 1500 });

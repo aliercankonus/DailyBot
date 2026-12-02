@@ -418,6 +418,17 @@ describe("account and market data", () => {
     expect(second.at(-1)!.openTime).toBe(close - 1000); // next call: the final candle, once
   });
 
+  it("getMarkPriceAt / getContractPriceAt return the price with the exchange's own timestamp", async () => {
+    const { impl } = router({
+      "GET /fapi/v1/premiumIndex": { body: { markPrice: "94.5", time: 1700000000123 } },
+      "GET /fapi/v1/ticker/price": { body: { price: "94.4", time: 1700000000456 } },
+    });
+    expect(await client(impl).getMarkPriceAt("BTCUSDT")).toEqual({ price: 94.5, time: 1700000000123 });
+    expect(await client(impl).getContractPriceAt("BTCUSDT")).toEqual({ price: 94.4, time: 1700000000456 });
+    const bad = router({ "GET /fapi/v1/premiumIndex": { body: { markPrice: "0", time: 1 } } });
+    await expect(client(bad.impl).getMarkPriceAt("BTCUSDT")).rejects.toThrow(/invalid mark/);
+  });
+
   it("getClosedCandles rejects limit > 1499", async () => {
     const { impl } = router({});
     await expect(client(impl).getClosedCandles("BTCUSDT", "4h", 1500)).rejects.toThrow(/1499/);
