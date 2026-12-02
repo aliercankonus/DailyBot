@@ -239,6 +239,30 @@ describe("engine books the PnL of all exit fills", () => {
     await fresh.tick();
     expect(repo.events.filter((e) => e.kind === "PNL_AUDIT")).toHaveLength(1); // once per start
   });
+
+  it("validation 3c08e28: the audit stops at the first failed exchange read (no load during a rate limit)", async () => {
+    for (const k of [0, 1]) { // two closed positions
+      at(signalIdx + 2 * k);
+      exitOn = null;
+      await engine.tick();
+      exitOn = candles[signalIdx + 2 * k + 1]!.openTime;
+      at(signalIdx + 2 * k + 1);
+      await engine.tick();
+    }
+    const closedN = repo.positions.filter((p) => p.status === "CLOSED").length;
+    expect(closedN).toBeGreaterThanOrEqual(1);
+    let n = 0, reads = 0;
+    const fresh = new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `q${++n}`, sleep: async () => {} });
+    const orig = ex.getFills.bind(ex);
+    let auditing = false;
+    ex.getFills = async (s: string, since: number) => { if (auditing) { reads++; throw new Error("429"); } return orig(s, since); };
+    const origAudit = (fresh as any).auditPnl.bind(fresh);
+    (fresh as any).auditPnl = async () => { auditing = true; try { await origAudit(); } finally { auditing = false; } };
+    ex.now += 60_000;
+    await fresh.tick();
+    expect(reads).toBe(1);
+    expect(repo.events.filter((e) => e.kind === "PNL_AUDIT")).toHaveLength(0);
+  });
 });
 
 describe("validation round 3c08e28", () => {

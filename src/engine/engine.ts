@@ -271,7 +271,6 @@ export class Engine {
       }
     }
     try { await this.bookPendingPnl(); } catch (e) { await this.event("warn", "PNL_SWEEP_FAILED", null, errMsg(e)); }
-    try { await this.auditPnl(); } catch (e) { await this.event("warn", "PNL_AUDIT_FAILED", null, errMsg(e)); }
     if (!balance) return this.tickResult(false);
     // 2) Candle work (exits, trailing stops, entries). Entries are gated on this.issues.
     for (const symbol of this.d.cfg.symbols) {
@@ -283,6 +282,11 @@ export class Engine {
         if (!this.issues.has(symbol)) this.issues.set(symbol, `candle handling failed: ${errMsg(e)}`);
         await this.event("error", "SYMBOL_ERROR", symbol, errMsg(e));
       }
+    }
+    // After the candle work, and only on a clean tick (security review 10cd897): never delays exits or
+    // stops, never adds load while the exchange is failing.
+    if (!failed.size && !this.exFailed) {
+      try { await this.auditPnl(); } catch (e) { await this.event("warn", "PNL_AUDIT_FAILED", null, errMsg(e)); }
     }
     return this.tickResult(true);
   }
@@ -569,7 +573,11 @@ export class Engine {
     let stop: StopRecord | null = null;
     if (pos.stopOrderId && typeof ex.describeStop === "function") {
       try { stop = await ex.describeStop(pos.symbol, pos.stopOrderId); } catch (e) {
-        await ev("warn", "PNL_STOP_UNKNOWN", pos.symbol, `position ${pos.id}: stop ${pos.stopOrderId} record unavailable (${errMsg(e)})`);
+        // Once per position and process: the PnL simply stays pending if the stop's fill cannot be tied.
+        if (!this.stopUnknownLogged.has(pos.id)) {
+          this.stopUnknownLogged.add(pos.id);
+          await ev("info", "PNL_STOP_UNKNOWN", pos.symbol, `position ${pos.id}: stop ${pos.stopOrderId} record unavailable (${errMsg(e)})`);
+        }
       }
     }
     let fills;
@@ -619,6 +627,7 @@ export class Engine {
     return pnl;
   }
   private lastEvidence: Record<string, unknown> | null = null;
+  private stopUnknownLogged = new Set<string>();
 
   /**
    * Once per process start, read-only: recompute the PnL of the recent closed rows from the exchange's
@@ -631,9 +640,11 @@ export class Engine {
     this.audited = true;
     const closed = await this.d.repo.listClosedSince(this.now() - PNL_AUDIT_WINDOW_MS);
     const all = [...closed, ...(await this.d.repo.listOpenPositions())];
+    this.pnlReadFailed = false;
     for (const p of closed.slice(-PNL_AUDIT_MAX)) {
       this.lastEvidence = null;
       const pnl = await this.computePnl(p, false, nextPosition(p, all), true);
+      if (this.pnlReadFailed) { console.log(JSON.stringify({ level: "warn", msg: "PNL_AUDIT stopped: an exchange read failed", position: p.id })); break; }
       const diff = pnl?.net != null && p.realizedPnl !== null ? pnl.net - p.realizedPnl : null;
       const line = { level: "info", msg: "PNL_AUDIT", booked: p.realizedPnl, recomputed: pnl?.net ?? null, diff, exitReason: p.exitReason, ...(this.lastEvidence ?? { position: p.id, symbol: p.symbol, fills: "unavailable" }) };
       console.log(JSON.stringify(line));

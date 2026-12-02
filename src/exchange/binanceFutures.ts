@@ -572,12 +572,19 @@ export class BinanceFutures implements Exchange {
     const key = `${symbol}:${id}`, now = Date.now();
     const hit = this.stopRecords.get(key);
     if (hit) return hit;
+    if (this.algoUnsupportedUntil > now) return null;
+    // A working stop asked again within ALGO_RECHECK_MS: its last record, no request.
+    const last = this.stopLast.get(key);
+    if (last && last.until > now) return last.rec;
     if ((this.lookupFailed.get(`algo:${key}`) ?? 0) > now) throw new Error(`algo stop ${id} lookup backing off after a failure`);
     let a: any;
     try {
       a = await this.request<any>("GET", "/fapi/v1/algoOrder", { algoId: id }, true);
     } catch (e) {
-      if (this.stopApi !== "algo" && e instanceof BinanceApiError && algoUnsupported(e)) return null;
+      if (this.stopApi !== "algo" && e instanceof BinanceApiError && algoUnsupported(e)) {
+        this.algoUnsupportedUntil = now + MISSING_ORDER_TTL_MS; // cached (security review 10cd897)
+        return null;
+      }
       this.lookupFailed.set(`algo:${key}`, now + LOOKUP_RETRY_MS);
       throw e;
     }
@@ -591,9 +598,11 @@ export class BinanceFutures implements Exchange {
       this.algoDone.add(key);
     }
     if (triggeredOrderId || ALGO_ENDED.has(rec.status)) this.stopRecords.set(key, rec); // final: cached
-    else this.lookupFailed.set(`algo:${key}`, now + ALGO_RECHECK_MS);
+    else this.stopLast.set(key, { rec, until: now + ALGO_RECHECK_MS });
     return rec;
   }
+  private stopLast = new Map<string, { rec: StopRecord; until: number }>();
+  private algoUnsupportedUntil = 0;
   private stopRecords = new Map<string, StopRecord>();
   /** "<symbol>:<triggered orderId>" -> algo id. */
   private algoOf = new Map<string, string>();

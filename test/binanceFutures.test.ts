@@ -512,6 +512,19 @@ describe("review 7aad4e5: entry order quantity and triggered algo stops", () => 
     expect(f.algoId).toBe("31");
   });
 
+  it("describeStop: an unsupported algo API and a working stop are not asked again at once (security review 10cd897)", async () => {
+    const { impl, calls } = router({ "GET /fapi/v1/algoOrder": { status: 404, body: { code: -5000, msg: "Not found" } } });
+    const auto = client(impl, { stopOrderApi: "auto" });
+    expect(await auto.describeStop("BTCUSDT", "31")).toBeNull();
+    expect(await auto.describeStop("BTCUSDT", "32")).toBeNull();
+    expect(calls.filter((x) => x.path === "/fapi/v1/algoOrder")).toHaveLength(1);
+    const w = router({ "GET /fapi/v1/algoOrder": { body: { algoId: 31, clientAlgoId: "tA-BTCUSDT-abc-S0", algoStatus: "NEW", actualOrderId: "" } } });
+    const c = client(w.impl, { stopOrderApi: "algo" });
+    const r1 = await c.describeStop("BTCUSDT", "31");
+    expect(await c.describeStop("BTCUSDT", "31")).toEqual(r1); // last record, no throw, no request
+    expect(w.calls.filter((x) => x.path === "/fapi/v1/algoOrder")).toHaveLength(1);
+  });
+
   it("legacy stops need no algo record", async () => {
     const { impl, calls } = router({});
     expect(await client(impl, { stopOrderApi: "legacy" }).describeStop("BTCUSDT", "31")).toBeNull();
