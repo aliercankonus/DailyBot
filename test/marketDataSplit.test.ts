@@ -20,6 +20,10 @@ describe("MarketDataSplit", () => {
     const ex = new MarketDataSplit(trading, new FakeExchange());
     expect((await ex.getOrder("BTCUSDT", "tA-E"))!.executedQty).toBe(2);
     expect(await ex.describeStop("BTCUSDT", "1")).toBeNull();
+    // Wallet reconciliation reads the trading account's income, never the market-data source.
+    (trading as any).getIncome = async () => [{ time: 1, type: "TRANSFER", asset: "USDT", amount: 5, symbol: "", tranId: "1", tradeId: "" }];
+    expect(await ex.getIncome(0, 2)).toHaveLength(1);
+    await expect(new MarketDataSplit(new FakeExchange(), new FakeExchange()).getIncome(0, 1)).rejects.toThrow(/not supported/);
   });
 
   it("reads candles and funding from market data, everything else from the trading exchange", async () => {

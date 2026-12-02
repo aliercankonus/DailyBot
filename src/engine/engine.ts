@@ -11,6 +11,7 @@ import { sizePosition } from "../risk/sizing.js";
 import { floorToStep } from "../risk/precision.js";
 import { STRATEGY_WINDOW, type Strategy } from "../strategy/types.js";
 import { attachFunding } from "../data/funding.js";
+import { reconcileWallet } from "../report/walletRecon.js";
 import { APPROVED_PNL_CORRECTIONS, CORRECTION_TOLERANCE, PNL_CALC_VERSION, type ApprovedCorrection } from "./pnlCorrections.js";
 import { entryClientIds, FILL_SKEW_MS, nextPosition, positionIds, positionPnl, verifiedEntryQty, type PositionPnl } from "./pnl.js";
 import type { Notifier } from "../notify/notifier.js";
@@ -245,6 +246,7 @@ export class Engine {
       }
     }
     let balance: AccountBalance | null = null;
+    const balanceAt = this.now();
     try {
       balance = await this.d.exchange.getBalance();
       await this.trackEquity(balance);
@@ -290,6 +292,9 @@ export class Engine {
     // stops, never adds load while the exchange is failing.
     if (!failed.size && !this.exFailed) {
       try { await this.auditPnl(); } catch (e) { await this.event("warn", "PNL_AUDIT_FAILED", null, errMsg(e)); }
+      if (!this.exFailed && !this.pnlReadFailed) {
+        try { await this.reconcileWallet(balance, balanceAt); } catch (e) { await this.event("warn", "WALLET_RECON_FAILED", null, errMsg(e)); }
+      }
     }
     return this.tickResult(true);
   }
@@ -624,7 +629,7 @@ export class Engine {
       ambiguous: pnl.ambiguous, flat: pnl.flat, net: pnl.net, realized: pnl.realized, fees: pnl.fees, funding: pnl.funding,
       entryOrderIds: [...new Set(pnl.fills.filter((f) => f.side === openingSide(pos.side)).map((f) => f.orderId ?? null))],
       exitOrderIds: [...new Set(pnl.fills.filter((f) => f.side !== openingSide(pos.side)).map((f) => f.orderId ?? null))],
-      fills: pnl.fills.map((f) => ({ time: f.time, tradeId: f.tradeId ?? null, orderId: f.orderId ?? null, clientOrderId: f.clientOrderId ?? null, algoId: f.algoId ?? null, side: f.side, qty: f.qty, price: f.price, realizedPnl: f.realizedPnl, commission: f.commission })),
+      fills: pnl.fills.map((f) => ({ time: f.time, tradeId: f.tradeId ?? null, orderId: f.orderId ?? null, clientOrderId: f.clientOrderId ?? null, algoId: f.algoId ?? null, side: f.side, qty: f.qty, price: f.price, realizedPnl: f.realizedPnl, commission: f.commission, commissionAsset: f.commissionAsset ?? null })),
       fundingRows: funding === null || pnl.exitTime === null ? null
         : funding.filter((x) => x.time >= pos.entryTime && x.time <= pnl.exitTime!).map((x) => ({ id: x.id ?? null, time: x.time, amount: x.amount })),
       calcVersion: PNL_CALC_VERSION,
@@ -649,7 +654,13 @@ export class Engine {
     const closed = await this.d.repo.listClosedSince(this.now() - PNL_AUDIT_WINDOW_MS);
     const all = [...closed, ...(await this.d.repo.listOpenPositions())];
     // Compared with the number the statistics use: the latest audited correction, else the booked one.
-    const corrected = new Map((await this.d.repo.listPnlCorrections()).map((c) => [c.positionId, c.newPnl]));
+    // A correction whose booked row or record changed since it was written is stale: not used, reported.
+    const corrections = await this.d.repo.listPnlCorrections();
+    const latest = new Map(corrections.map((c) => [c.positionId, c]));
+    const corrected = new Map([...latest.values()].filter((c) => c.valid !== false).map((c) => [c.positionId, c.newPnl]));
+    for (const c of latest.values()) {
+      if (c.valid === false) await this.event("warn", "PNL_CORRECTION_STALE", null, `position ${c.positionId}: the booked row or the correction record changed after the correction (${c.calcVersion}, ${new Date(c.createdAt).toISOString()}); not applied, the booked number is used until the owner decides again`);
+    }
     this.pnlReadFailed = false;
     for (const p of closed.slice(-PNL_AUDIT_MAX)) {
       this.lastEvidence = null;
@@ -666,6 +677,36 @@ export class Engine {
         await this.event("warn", "PNL_CORRECTION_FAILED", p.symbol, `position ${p.id}: ${errMsg(e)} (retried at the next start)`);
       }
     }
+  }
+
+  /**
+   * Wallet reconciliation from the exchange's account ledger (owner, 2026-12-02): once per start and then
+   * daily, read every income row since the first equity snapshot and explain the wallet change by
+   * category (realized, funding, fees, deposits/withdrawals, other). Read-only; the report prints it next
+   * to the booked trades. Needs the exchange's wallet balance and income history (Binance), else skipped.
+   */
+  private walletReconAt: number | null = null;
+  private async reconcileWallet(balance: AccountBalance, balanceAt: number): Promise<void> {
+    const ex = this.d.exchange;
+    if (!ex.getIncome || balance.wallet === undefined) return;
+    if (this.walletReconAt !== null && balanceAt - this.walletReconAt < WALLET_RECON_EVERY_MS) return;
+    this.walletReconAt = balanceAt; // a failure is retried at the next interval, never every tick
+    const anchor = await this.d.repo.firstEquity();
+    if (!anchor) return;
+    if (balanceAt - anchor.time > INCOME_HISTORY_MS) {
+      await this.event("warn", "WALLET_RECON_SKIPPED", null, `first equity snapshot ${new Date(anchor.time).toISOString()} is older than the exchange's income history (3 months)`);
+      return;
+    }
+    // The first snapshot is a wallet balance only if no position was open then (equity = wallet + unrealized).
+    const open = await this.d.repo.listOpenPositions();
+    const heldAtStart = [...(await this.d.repo.listClosedSince(anchor.time)), ...open].some((p) => p.entryTime < anchor.time);
+    const rows = await ex.getIncome(anchor.time, balanceAt);
+    const w = reconcileWallet(rows, { since: anchor.time, until: balanceAt, walletStart: anchor.equity, walletEnd: balance.wallet });
+    const ok = !heldAtStart && Math.abs(w.residual) < WALLET_RECON_TOLERANCE;
+    const others = Object.keys(w.otherAssets).length ? `; other assets: ${JSON.stringify(w.otherAssets)}` : "";
+    await this.event(ok ? "info" : "warn", "WALLET_RECON", null,
+      `wallet ${w.walletStart.toFixed(2)} -> ${w.walletEnd.toFixed(2)} = realized ${w.realized.toFixed(4)} + funding ${w.funding.toFixed(4)} - fees ${w.fees.toFixed(4)} + deposits ${w.deposits.toFixed(2)} - withdrawals ${w.withdrawals.toFixed(2)} + other ${w.otherTotal.toFixed(4)}, residual ${w.residual.toFixed(4)}${heldAtStart ? " (NOT comparable: a position was open at the starting snapshot)" : ""}${others}`,
+      { ...w, openPositions: open.length, heldAtStart, incomeRows: rows.slice(-200) });
   }
 
   /**
@@ -1440,6 +1481,10 @@ const QTY_EPS = 1e-9;
 /** Startup PnL audit (read-only): closed rows of the last 30 days, at most 20. */
 const PNL_AUDIT_WINDOW_MS = 30 * 86_400_000;
 const PNL_AUDIT_MAX = 20;
+const WALLET_RECON_EVERY_MS = 86_400_000;
+/** Binance keeps income history for about 3 months. */
+const INCOME_HISTORY_MS = 85 * 86_400_000;
+const WALLET_RECON_TOLERANCE = 0.01;
 const PNL_SWEEP_MS = 5 * 60_000;
 const PNL_RETRY_WINDOW_MS = 14 * 86_400_000;
 /**

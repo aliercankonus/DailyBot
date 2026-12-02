@@ -64,6 +64,8 @@ export interface Repo {
   recordSignal(s: SignalRow): Promise<void>;
   recordEvent(e: EventRow): Promise<void>;
   recordEquity(time: number, equity: number): Promise<void>;
+  /** The oldest equity snapshot (the wallet reconciliation's starting balance), or null. */
+  firstEquity(): Promise<{ time: number; equity: number } | null>;
   getState<T>(key: string): Promise<T | null>;
   setState<T>(key: string, value: T): Promise<void>;
   /**
@@ -81,13 +83,28 @@ export class MemoryRepo implements Repo {
   positions: PositionRow[] = [];
   signals: SignalRow[] = [];
   events: EventRow[] = [];
-  corrections: PnlCorrection[] = [];
+  /** Each correction with the snapshot of its booked row and record (same rule as PgRepo's hashes). */
+  corrections: (PnlCorrection & { source?: string; record?: string })[] = [];
+  private static rowKey(p: PositionRow | undefined) {
+    return p ? JSON.stringify([p.id, p.symbol, p.side, p.status, p.quantity, p.entryQuantity ?? null, p.entryPrice, p.entryTime, p.exitPrice, p.exitTime, p.exitReason, p.realizedPnl, p.fees, p.strategy]) : "";
+  }
+  private static recordKey(c: PnlCorrection) {
+    return JSON.stringify([c.positionId, c.calcVersion, c.oldPnl, c.newPnl, c.oldFees, c.newFees, c.evidence, c.approvedBy]);
+  }
   async recordPnlCorrection(c: PnlCorrection) {
     if (this.corrections.some((x) => x.positionId === c.positionId && x.calcVersion === c.calcVersion)) return false;
-    this.corrections.push(structuredClone(c));
+    const p = this.positions.find((x) => x.id === c.positionId);
+    if (!p || p.realizedPnl !== c.oldPnl || (p.fees ?? null) !== (c.oldFees ?? null)) return false;
+    const { valid: _ignored, ...rec } = structuredClone(c);
+    this.corrections.push({ ...rec, source: MemoryRepo.rowKey(p), record: MemoryRepo.recordKey(rec) });
     return true;
   }
-  async listPnlCorrections() { return structuredClone(this.corrections); }
+  async listPnlCorrections(): Promise<PnlCorrection[]> {
+    return this.corrections.map(({ source, record, ...c }) => ({
+      ...structuredClone(c),
+      valid: source === MemoryRepo.rowKey(this.positions.find((x) => x.id === c.positionId)) && record === MemoryRepo.recordKey(c),
+    }));
+  }
   equity: { time: number; equity: number }[] = [];
   state = new Map<string, unknown>();
 
@@ -127,6 +144,10 @@ export class MemoryRepo implements Repo {
   }
   async recordEvent(e: EventRow) {
     this.events.push(structuredClone(e));
+  }
+  async firstEquity() {
+    const e = [...this.equity].sort((a, b) => a.time - b.time)[0];
+    return e ? { ...e } : null;
   }
   async recordEquity(time: number, equity: number) {
     const existing = this.equity.find((x) => x.time === time);

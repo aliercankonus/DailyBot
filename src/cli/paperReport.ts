@@ -12,6 +12,11 @@ import { getStrategy } from "../strategy/registry.js";
 import { briefLines, type LatestDecision, type LiqSum } from "../report/brief.js";
 import { BinanceFutures } from "../exchange/binanceFutures.js";
 import { p3Report, pgP3Store } from "../report/p3Report.js";
+import { reconLines, type WalletRecon } from "../report/walletRecon.js";
+import { evidenceLines, type TradeEvidence } from "../report/tradeEvidence.js";
+
+/** Trades closed after the evidence release are printed with their raw exchange fills and funding (owner, 2026-12-02). */
+const EVIDENCE_SINCE = Date.UTC(2026, 11, 2, 22, 0);
 
 const pct = (x: number | null, d = 1) => (x === null ? "n/a" : `${(x * 100).toFixed(d)}%`);
 const num = (x: number | null, d = 2) => (x === null ? "n/a" : Number.isFinite(x) ? x.toFixed(d) : "inf");
@@ -56,11 +61,28 @@ for (const { bot, url } of dbs) {
     const w = walletCheck(trades, equity, open.length, pendingPnl);
     if (w) {
       const body = `wallet change ${w.walletChange.toFixed(2)} vs booked net ${w.bookedNet.toFixed(2)} (difference ${w.diff.toFixed(2)})`;
-      console.log(`accounting: ${body}${w.comparable ? (Math.abs(w.diff) < 0.5 ? " | matches" : " | CHECK: does not match") : ` | not comparable now (${w.why})`}`);
+      console.log(`accounting (equity snapshots; not proof on its own if money moved in or out): ${body}${w.comparable ? (Math.abs(w.diff) < 0.5 ? " | matches" : " | CHECK: does not match") : ` | not comparable now (${w.why})`}`);
     }
+    // Exchange ledger reconciliation (engine WALLET_RECON event, Binance income history): every wallet
+    // movement by category, and the booked trades against the exchange's trade income.
+    const reconEv = (await pool.query("SELECT data FROM events WHERE kind = 'WALLET_RECON' ORDER BY created_at DESC LIMIT 1")).rows[0]?.data as (WalletRecon & { openPositions: number; heldAtStart: boolean }) | undefined;
+    if (reconEv) {
+      const inWindow = closedRows.filter((r) => Number(r.exit_time) >= reconEv.since && Number(r.exit_time) <= reconEv.until);
+      const pendingIn = inWindow.filter((r) => r.realized_pnl === null).length;
+      const why = reconEv.heldAtStart ? "a position was open at the starting snapshot" : reconEv.openPositions ? `${reconEv.openPositions} position(s) open at the reconciliation` : pendingIn ? `${pendingIn} trade(s) pending` : null;
+      for (const l of reconLines(reconEv, { net: inWindow.reduce((a, r) => a + Number(r.realized_pnl ?? 0), 0), comparable: why === null, why })) console.log(l);
+    } else console.log("wallet reconciliation: no exchange income history (paper account, or not run yet)");
     for (const c of corrections) {
-      console.log(`PnL correction ${String(c.position_id).slice(0, 8)} ${c.symbol ?? ""}: booked ${Number(c.old_pnl).toFixed(4)} -> ${Number(c.new_pnl).toFixed(4)} (${Number(c.delta) >= 0 ? "+" : ""}${Number(c.delta).toFixed(4)}) | ${c.calc_version} | ${new Date(Number(c.created_at)).toISOString()} | ${c.approved_by} (booked row kept; statistics use the corrected number)`);
+      console.log(`PnL correction ${String(c.position_id).slice(0, 8)} ${c.symbol ?? ""}: booked ${Number(c.old_pnl).toFixed(4)} -> ${Number(c.new_pnl).toFixed(4)} (${Number(c.delta) >= 0 ? "+" : ""}${Number(c.delta).toFixed(4)}) | ${c.calc_version} | ${new Date(Number(c.created_at)).toISOString()} | ${c.approved_by} | source ${c.source_hash ? String(c.source_hash).slice(0, 12) : "none"} ${c.valid ? "(booked row kept; statistics use the corrected number)" : "| CHECK: STALE, the booked row or the record changed after the correction; NOT applied, statistics use the booked number"}`);
     }
+    // Raw exchange evidence of every trade closed since the evidence release (the first new stop close).
+    const evid = (await pool.query(
+      `SELECT DISTINCT ON (e.data->>'position') e.data, p.exit_reason FROM events e JOIN positions p ON p.id = e.data->>'position'
+        WHERE e.kind IN ('PNL_FILLS','PNL_AMBIGUOUS') AND p.status = 'CLOSED' AND p.exit_time >= $1
+        ORDER BY e.data->>'position', e.created_at DESC`, [EVIDENCE_SINCE])).rows;
+    for (const r of evid) for (const l of evidenceLines(r.data as TradeEvidence, r.exit_reason)) console.log(l);
+    const noEvid = closedRows.filter((r) => Number(r.exit_time) >= EVIDENCE_SINCE && !evid.some((x) => (x.data as TradeEvidence).position === r.id));
+    for (const r of noEvid) console.log(`trade ${String(r.id).slice(0, 8)} ${r.symbol} closed ${new Date(Number(r.exit_time)).toISOString()}: no fill evidence recorded yet (PnL ${r.realized_pnl ?? "pending"})`);
     console.log(`kill switch: ${ks?.on ? `ON (${ks.reason})` : "off"}`);
     console.log(`events last 7 days: ${kinds.map((k) => `${k.kind} ${k.n}`).join(", ") || "none"}`);
     for (const r of errors) console.log(`  error ${new Date(Number(r.created_at)).toISOString()} ${r.kind} ${r.symbol ?? ""} ${r.message}`);

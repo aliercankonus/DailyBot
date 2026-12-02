@@ -327,6 +327,35 @@ describe("owner 2026-12-02: audited PnL corrections", () => {
     expect((lastAudit.data as any).diff).toBeCloseTo(0, 9);
   });
 
+  it("goes stale when the booked row changes after the correction: not applied, warned, never rewritten (owner 2026-12-02 C)", async () => {
+    const { ex, repo, mk, truth, booked } = await closedTrade();
+    const approved = [{ positionId: "P1", expectedNet: truth, approvedBy: "owner test" }];
+    ex.now += 60_000;
+    await mk(approved).tick();
+    expect((await repo.listPnlCorrections())[0]!.valid).toBe(true);
+    repo.positions[0]!.exitPrice = repo.positions[0]!.exitPrice! + 1; // the source row is edited later
+    ex.now += 60_000;
+    await mk(approved).tick();
+    expect((await repo.listPnlCorrections())[0]!.valid).toBe(false);
+    expect(repo.corrections).toHaveLength(1); // no silent second correction
+    expect(repo.events.filter((e) => e.kind === "PNL_CORRECTION_STALE")).toHaveLength(1);
+    const audit = repo.events.filter((e) => e.kind === "PNL_AUDIT").at(-1)!.data as any;
+    expect(audit.corrected).toBeNull(); // compared with the booked number again
+    expect(audit.diff).toBeCloseTo(truth - booked, 9);
+    // A record edited after it was written is stale too.
+    repo.positions[0]!.exitPrice = repo.positions[0]!.exitPrice! - 1;
+    expect((await repo.listPnlCorrections())[0]!.valid).toBe(true);
+    repo.corrections[0]!.newPnl += 5;
+    expect((await repo.listPnlCorrections())[0]!.valid).toBe(false);
+  });
+
+  it("a commission paid in another asset keeps the PnL pending (never booked without it)", () => {
+    const fills = [f({ clientOrderId: E, commission: 0, commissionAsset: "BNB" }), f({ time: T + 1000, side: "SELL", price: 110, realizedPnl: 100, clientOrderId: X1 })];
+    const r = positionPnl(pos, fills, [], { owner, entryQty: 10 });
+    expect(r.net).toBeNull();
+    expect(r.ambiguous).toMatch(/commission paid in BNB/);
+  });
+
   it("is refused when the fresh computation does not reproduce the approved number", async () => {
     const { ex, repo, mk, truth } = await closedTrade();
     ex.now += 60_000;

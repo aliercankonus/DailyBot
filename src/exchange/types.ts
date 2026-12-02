@@ -18,6 +18,21 @@ export interface AccountBalance {
   equity: number;
   /** Free margin, USDT. */
   available: number;
+  /** Wallet balance without unrealized PnL, USDT (the number account income moves). Optional: not every exchange reports it. */
+  wallet?: number;
+}
+
+/** One account income row (Binance /fapi/v1/income): realized PnL, commission, funding, transfers, other adjustments. */
+export interface IncomeRow {
+  time: number;
+  /** Exchange income type, e.g. REALIZED_PNL, COMMISSION, FUNDING_FEE, TRANSFER. */
+  type: string;
+  asset: string;
+  /** Signed amount in `asset` (commission is negative, a withdrawal is negative). */
+  amount: number;
+  symbol: string;
+  tranId: string;
+  tradeId: string;
 }
 
 export interface ExchangePosition {
@@ -79,6 +94,8 @@ export interface TradeFill {
   clientOrderId?: string;
   /** Set when the client id came from a triggered algo stop (actualOrderId -> clientAlgoId): its algo id. */
   algoId?: string;
+  /** Asset the commission was paid in, when reported. `commission` counts only USDT; anything else makes the PnL pending. */
+  commissionAsset?: string;
 }
 
 /** The exchange's record of one order (entry-quantity verification, src/engine/pnl.ts). */
@@ -139,6 +156,8 @@ export interface Exchange {
    * triggered order's fill to the stop's client id after a restart (the stop id is stored on the row).
    */
   describeStop?(symbol: string, id: string): Promise<StopRecord | null>;
+  /** Every account income row in [sinceMs, untilMs], oldest first, all types and assets (wallet reconciliation). */
+  getIncome?(sinceMs: number, untilMs: number): Promise<IncomeRow[]>;
 }
 
 export const closingSide = (side: Side): "BUY" | "SELL" => (side === "LONG" ? "SELL" : "BUY");

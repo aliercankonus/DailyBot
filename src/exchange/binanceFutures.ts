@@ -9,7 +9,7 @@
 import { createHmac } from "node:crypto";
 import type { Candle } from "../core/types.js";
 import { ceilToStep, floorToStep, fmt } from "../risk/precision.js";
-import type { FundingFee, AccountBalance, Exchange, ExchangePosition, Fill, OrderRecord, StopOrder, StopRecord, SymbolFilters, TradeFill, FundingPoint } from "./types.js";
+import type { FundingFee, AccountBalance, Exchange, ExchangePosition, Fill, OrderRecord, StopOrder, StopRecord, SymbolFilters, TradeFill, FundingPoint, IncomeRow } from "./types.js";
 
 export type StopOrderApi = "algo" | "legacy";
 
@@ -274,7 +274,8 @@ export class BinanceFutures implements Exchange {
 
   async getBalance(): Promise<AccountBalance> {
     const a = await this.request<any>("GET", "/fapi/v2/account", {}, true);
-    return { equity: Number(a.totalMarginBalance), available: Number(a.availableBalance) };
+    const wallet = Number(a.totalWalletBalance);
+    return { equity: Number(a.totalMarginBalance), available: Number(a.availableBalance), ...(Number.isFinite(wallet) ? { wallet } : {}) };
   }
 
   async getPosition(symbol: string): Promise<ExchangePosition | null> {
@@ -514,6 +515,44 @@ export class BinanceFutures implements Exchange {
     return out;
   }
 
+  /**
+   * Every income row of the account in [sinceMs, untilMs] (all types, all assets), oldest first: the
+   * wallet reconciliation sorts them into realized PnL, commission, funding, transfers and other
+   * adjustments. 7-day windows (the endpoint's span), paged inside a window; a page is never truncated
+   * silently (throws instead). Rows at a page boundary are de-duplicated by type + tranId + asset + time.
+   */
+  async getIncome(sinceMs: number, untilMs: number): Promise<IncomeRow[]> {
+    const WEEK = 7 * 86_400_000;
+    const out: IncomeRow[] = [];
+    const seen = new Set<string>();
+    for (let from = sinceMs; from <= untilMs; ) {
+      const to = Math.min(from + WEEK - 1, untilMs);
+      let cursor = from;
+      for (let page = 0; ; page++) {
+        if (page >= 50) throw new Error("income history exceeds the page limit");
+        const rows = await this.request<any[]>("GET", "/fapi/v1/income", { startTime: cursor, endTime: to, limit: 1000 }, true);
+        for (const r of rows) {
+          const row: IncomeRow = {
+            time: Number(r.time), type: String(r.incomeType), asset: String(r.asset), amount: Number(r.income),
+            symbol: String(r.symbol ?? ""), tranId: String(r.tranId ?? ""), tradeId: String(r.tradeId ?? ""),
+          };
+          if (!Number.isFinite(row.amount) || !Number.isFinite(row.time)) throw new Error(`income row unreadable: ${JSON.stringify(r).slice(0, 200)}`);
+          const key = `${row.type}|${row.tranId}|${row.asset}|${row.time}|${row.symbol}|${row.tradeId}|${row.amount}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push(row);
+        }
+        if (rows.length < 1000) break;
+        const last = Number(rows.at(-1).time);
+        // Resume AT the last time (not +1): rows sharing that millisecond on the next page are kept, repeats skipped.
+        if (last <= cursor) throw new Error("income history: a full page within one millisecond, cannot page further");
+        cursor = last;
+      }
+      from = to + 1;
+    }
+    return out.sort((a, b) => a.time - b.time);
+  }
+
   async getFills(symbol: string, sinceMs: number): Promise<TradeFill[]> {
     const out: TradeFill[] = [];
     let page = await this.request<any[]>("GET", "/fapi/v1/userTrades", { symbol, startTime: sinceMs, limit: FILLS_PAGE }, true);
@@ -526,6 +565,7 @@ export class BinanceFutures implements Exchange {
           commission: asset === undefined || asset === "USDT" ? Number(x.commission) : 0,
           ...(x.orderId !== undefined ? { orderId: String(x.orderId) } : {}),
           ...(x.id !== undefined ? { tradeId: String(x.id) } : {}),
+          ...(asset !== undefined ? { commissionAsset: String(asset) } : {}),
         });
       }
       if (page.length < FILLS_PAGE) break;

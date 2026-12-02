@@ -1,6 +1,6 @@
 import type pg from "pg";
 import type { EventRow, PositionRow, Repo, SignalRow } from "./repo.js";
-import type { PnlCorrection } from "./corrections.js";
+import { CORRECTION_VALID_SQL, POSITION_HASH_SQL, RECORD_HASH_SQL, type PnlCorrection } from "./corrections.js";
 
 const COLS: Record<keyof PositionRow, string> = {
   id: "id", symbol: "symbol", side: "side", status: "status", quantity: "quantity",
@@ -64,20 +64,35 @@ export class PgRepo implements Repo {
     );
   }
   async recordPnlCorrection(c: PnlCorrection) {
+    // Written only while the booked row still holds the PnL/fees the correction was computed against, with
+    // the fingerprints of that row and of the record itself (a later change of either = stale correction).
+    const record = RECORD_HASH_SQL({
+      positionId: "$1::text", calcVersion: "$2::text", oldPnl: "$3::double precision", newPnl: "$4::double precision",
+      oldFees: "$6::double precision", newFees: "$7::double precision", evidence: "$8::jsonb", approvedBy: "$9::text",
+    });
     const r = await this.pool.query(
-      `INSERT INTO pnl_corrections (position_id,calc_version,old_pnl,new_pnl,delta,old_fees,new_fees,evidence,approved_by,created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (position_id, calc_version) DO NOTHING`,
+      `INSERT INTO pnl_corrections (position_id,calc_version,old_pnl,new_pnl,delta,old_fees,new_fees,evidence,approved_by,created_at,source_hash,record_hash)
+       SELECT $1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10, ${POSITION_HASH_SQL("p")}, ${record}
+         FROM positions p
+        WHERE p.id = $1 AND p.realized_pnl IS NOT DISTINCT FROM $3::double precision AND p.fees IS NOT DISTINCT FROM $6::double precision
+       ON CONFLICT (position_id, calc_version) DO NOTHING`,
       [c.positionId, c.calcVersion, c.oldPnl, c.newPnl, c.delta, c.oldFees, c.newFees, JSON.stringify(c.evidence), c.approvedBy, c.createdAt],
     );
     return r.rowCount === 1;
   }
   async listPnlCorrections(): Promise<PnlCorrection[]> {
-    const r = await this.pool.query("SELECT * FROM pnl_corrections ORDER BY created_at, id");
+    const r = await this.pool.query(`SELECT c.*, COALESCE(${CORRECTION_VALID_SQL("c", "p")}, false) AS valid
+       FROM pnl_corrections c LEFT JOIN positions p ON p.id = c.position_id ORDER BY c.created_at, c.id`);
     const n = (v: unknown) => (v === null ? null : Number(v));
     return r.rows.map((x) => ({
       positionId: x.position_id, calcVersion: x.calc_version, oldPnl: n(x.old_pnl), newPnl: Number(x.new_pnl), delta: Number(x.delta),
       oldFees: n(x.old_fees), newFees: n(x.new_fees), evidence: x.evidence, approvedBy: x.approved_by, createdAt: Number(x.created_at),
+      valid: x.valid === true,
     }));
+  }
+  async firstEquity() {
+    const r = await this.pool.query("SELECT time, equity FROM equity ORDER BY time LIMIT 1");
+    return r.rows[0] ? { time: Number(r.rows[0].time), equity: Number(r.rows[0].equity) } : null;
   }
   async recordEquity(time: number, equity: number) {
     await this.pool.query(

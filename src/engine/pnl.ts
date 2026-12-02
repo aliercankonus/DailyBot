@@ -177,6 +177,9 @@ export function positionPnl(pos: Pick<PositionRow, "side" | "entryTime">, fills:
   const flat = flatAt > 0 && v !== null && same(entryQty, v) && same(exitQty, v);
   if (flatAt > 0 && v === null) ambiguous ??= "entry quantity not verified (no stored entry fill, entry order not found)";
   else if (flatAt > 0 && !same(entryQty, v!)) ambiguous ??= `entry fills ${entryQty} vs verified entry ${v}`;
+  // A commission paid in another asset (e.g. BNB) is not in `commission`: pending, never booked too high.
+  const foreignFee = used.find((f) => f.commissionAsset !== undefined && f.commissionAsset !== "USDT");
+  if (foreignFee) ambiguous ??= `commission paid in ${foreignFee.commissionAsset} (not valued in USDT)`;
   const exitTime = exits.length ? exits.at(-1)!.time : null;
   const realized = exits.reduce((a, f) => a + f.realizedPnl, 0);
   const fees = used.reduce((a, f) => a + f.commission, 0);

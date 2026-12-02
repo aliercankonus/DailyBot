@@ -1,0 +1,64 @@
+// Raw exchange evidence of a booked trade (the engine's PNL_FILLS / PNL_AMBIGUOUS event data) as report
+// lines, with the chain the owner asked to see verified at the first new stop close (2026-12-02):
+// algo stop -> actualOrderId -> exit fill -> clientAlgoId -> position -> net PnL, and the entry/exit
+// quantities, commissions and funding attached to the same position.
+
+interface EvFill { time: number; tradeId: string | null; orderId: string | null; clientOrderId: string | null; algoId: string | null; side: string; qty: number; price: number; realizedPnl: number; commission: number; commissionAsset?: string | null }
+export interface TradeEvidence {
+  position: string; symbol: string; side: string; verifiedEntryQty: number | null; entryQtySource: string;
+  stop: { id: string; clientId: string | null; status: string; triggeredOrderId: string | null } | null;
+  ambiguous: string | null; flat: boolean; net: number | null; realized: number; fees: number; funding: number | null;
+  fills: EvFill[]; fundingRows: { id: string | null; time: number; amount: number }[] | null; calcVersion: string;
+}
+
+const iso = (ms: number) => new Date(ms).toISOString().replace(".000Z", "Z");
+const QTY_EPS = 1e-9;
+
+/** Checks every link of the chain; each failed link is named (no silent pass). */
+export function evidenceChecks(e: TradeEvidence): string[] {
+  const issues: string[] = [];
+  const opening = e.side === "LONG" ? "BUY" : "SELL";
+  const entries = e.fills.filter((f) => f.side === opening), exits = e.fills.filter((f) => f.side !== opening);
+  const q = (fs: EvFill[]) => fs.reduce((a, f) => a + f.qty, 0);
+  if (e.verifiedEntryQty === null) issues.push("entry quantity not verified");
+  else {
+    if (Math.abs(q(entries) - e.verifiedEntryQty) > QTY_EPS) issues.push(`entry fills ${q(entries)} vs verified entry ${e.verifiedEntryQty}`);
+    if (Math.abs(q(exits) - e.verifiedEntryQty) > QTY_EPS) issues.push(`exit fills ${q(exits)} vs entry ${e.verifiedEntryQty}`);
+  }
+  for (const f of e.fills) {
+    if (!f.tradeId) issues.push(`fill at ${iso(f.time)} has no exchange trade id`);
+    if (!f.clientOrderId) issues.push(`fill ${f.tradeId ?? iso(f.time)} has no client id (not tied to the position by id)`);
+    if (f.commissionAsset && f.commissionAsset !== "USDT") issues.push(`fill ${f.tradeId} commission in ${f.commissionAsset}`);
+  }
+  if (e.stop?.triggeredOrderId) {
+    const byStop = exits.filter((f) => f.orderId === e.stop!.triggeredOrderId);
+    if (!byStop.length) issues.push(`stop ${e.stop.id} actualOrderId ${e.stop.triggeredOrderId} has no exit fill`);
+    for (const f of byStop) {
+      if (f.algoId !== e.stop.id) issues.push(`exit fill ${f.tradeId} algoId ${f.algoId ?? "none"} vs stop ${e.stop.id}`);
+      if (e.stop.clientId && f.clientOrderId !== e.stop.clientId) issues.push(`exit fill ${f.tradeId} client id ${f.clientOrderId ?? "none"} vs clientAlgoId ${e.stop.clientId}`);
+    }
+  }
+  if (e.fundingRows === null) issues.push("funding not read");
+  else if (e.funding !== null && Math.abs(e.fundingRows.reduce((a, r) => a + r.amount, 0) - e.funding) > 1e-9) issues.push("funding rows do not add up to the funding total");
+  const fees = e.fills.reduce((a, f) => a + f.commission, 0);
+  if (Math.abs(fees - e.fees) > 1e-9) issues.push("commissions do not add up to the fee total");
+  if (e.net !== null && e.funding !== null && Math.abs(e.realized - e.fees + e.funding - e.net) > 1e-9) issues.push("net != realized - fees + funding");
+  if (e.ambiguous) issues.push(`ambiguous: ${e.ambiguous}`);
+  return issues;
+}
+
+export function evidenceLines(e: TradeEvidence, exitReason: string | null): string[] {
+  const n = (x: number | null, d = 8) => (x === null ? "pending" : String(Number(x.toFixed(d))));
+  const out = [`trade ${e.position.slice(0, 8)} ${e.symbol} ${e.side} (${exitReason ?? "?"}): entry qty ${e.verifiedEntryQty ?? "?"} [${e.entryQtySource}] | realized ${n(e.realized)} - fees ${n(e.fees)} + funding ${n(e.funding)} = net ${n(e.net)} | ${e.calcVersion}`];
+  out.push(e.stop
+    ? `  stop: algoId ${e.stop.id} clientAlgoId ${e.stop.clientId ?? "?"} status ${e.stop.status} actualOrderId ${e.stop.triggeredOrderId ?? "none (not triggered)"}`
+    : "  stop: no stop record");
+  for (const f of e.fills) {
+    out.push(`  fill ${iso(f.time)} tradeId ${f.tradeId ?? "?"} orderId ${f.orderId ?? "?"} clientId ${f.clientOrderId ?? "?"}${f.algoId ? ` algoId ${f.algoId}` : ""} ${f.side} ${f.qty} @ ${f.price} realized ${f.realizedPnl} commission ${f.commission}${f.commissionAsset ? ` ${f.commissionAsset}` : ""}`);
+  }
+  for (const r of e.fundingRows ?? []) out.push(`  funding ${iso(r.time)} tranId ${r.id ?? "?"} ${r.amount}`);
+  if (e.fundingRows && !e.fundingRows.length) out.push("  funding: no settlement while the position was open");
+  const issues = evidenceChecks(e);
+  out.push(issues.length ? `  CHECK: ${issues.join("; ")}` : `  chain verified: ${e.stop?.triggeredOrderId ? "algo stop -> actualOrderId -> exit fill -> clientAlgoId -> position" : "entry/exit order ids -> fills -> position"}, quantities, commissions and funding add up to the net`);
+  return out;
+}

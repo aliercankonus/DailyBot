@@ -98,6 +98,67 @@ describe.skipIf(!url)("PgRepo (postgres)", () => {
     expect(audit[0]).toMatchObject({ position_id: "pc1", symbol: "C", calc_version: "pnl-fills-v2" });
   });
 
+  it("a correction is tied to its booked row and its own record: a later change of either makes it stale (owner 2026-12-02 C)", async () => {
+    const base = { symbol: "D", side: "LONG" as const, status: "CLOSED" as const, quantity: 1, entryPrice: 100, entryTime: 1,
+      entryCandleOpenTime: 0, initialStop: 90, stop: 90, stopOrderId: null, leverage: 2, riskAmount: 10, exitPrice: 110, exitTime: 2,
+      exitReason: "X", realizedPnl: 10, fees: 0.5, strategy: "t", plannedRisk: null, entryQuantity: 1 };
+    const corr = (id: string) => ({ positionId: id, calcVersion: "v", oldPnl: 10, newPnl: 9.25, delta: -0.75, oldFees: 0.5, newFees: 0.75,
+      evidence: { fills: [{ tradeId: "7", price: 110.1 }], funding: -0.000123456789 }, approvedBy: "owner", createdAt: 5 });
+    const eff = async (id: string) => (await pool.query(`${CLOSED_EFFECTIVE_SQL} AND p.id = $1`, [id])).rows[0];
+    const valid = async (id: string) => (await repo.listPnlCorrections()).find((c) => c.positionId === id)!.valid;
+
+    // Booked row changed between the engine's read and the write: nothing written.
+    await repo.insertPosition({ ...base, id: "h0", realizedPnl: 11 });
+    expect(await repo.recordPnlCorrection(corr("h0"))).toBe(false);
+
+    await repo.insertPosition({ ...base, id: "h1" });
+    expect(await repo.recordPnlCorrection(corr("h1"))).toBe(true);
+    expect(await valid("h1")).toBe(true);
+    expect(Number((await eff("h1")).effective_pnl)).toBe(9.25);
+    // The source row changes later (any accounting field): stale, the booked number is used again.
+    await repo.updatePosition("h1", { exitPrice: 111 });
+    expect(await valid("h1")).toBe(false);
+    let e = await eff("h1");
+    expect([Number(e.effective_pnl), Number(e.effective_fees), e.pnl_corrected, e.correction_stale]).toEqual([10, 0.5, false, true]);
+    expect((await pool.query(CORRECTIONS_SQL)).rows.find((r) => r.position_id === "h1").valid).toBe(false);
+    await repo.updatePosition("h1", { exitPrice: 110 }); // back exactly as it was: valid again
+    expect(await valid("h1")).toBe(true);
+
+    // The record itself is edited (number or evidence): stale.
+    await pool.query("UPDATE pnl_corrections SET new_pnl = 99 WHERE position_id = 'h1'");
+    expect(await valid("h1")).toBe(false);
+    e = await eff("h1");
+    expect([Number(e.effective_pnl), e.correction_stale]).toEqual([10, true]);
+    await pool.query("UPDATE pnl_corrections SET new_pnl = 9.25 WHERE position_id = 'h1'");
+    expect(await valid("h1")).toBe(true);
+    await pool.query(`UPDATE pnl_corrections SET evidence = jsonb_set(evidence, '{fills,0,price}', '110.2') WHERE position_id = 'h1'`);
+    expect(await valid("h1")).toBe(false);
+  });
+
+  it("backfills the hashes of corrections written before them, only while the booked row still holds the corrected originals", async () => {
+    const { BACKFILL_HASHES_SQL } = await import("../src/db/corrections.js");
+    const sql = await readFile(new URL("../src/db/schema.sql", import.meta.url), "utf8");
+    expect(sql).toContain(BACKFILL_HASHES_SQL(Date.UTC(2026, 11, 3)).trim() + ";"); // schema.sql = generated statement
+    const base = { symbol: "E", side: "LONG" as const, status: "CLOSED" as const, quantity: 1, entryPrice: 100, entryTime: 1,
+      entryCandleOpenTime: 0, initialStop: 90, stop: 90, stopOrderId: null, leverage: 2, riskAmount: 10, exitPrice: 110, exitTime: 2,
+      exitReason: "X", realizedPnl: 10, fees: null, strategy: "t", plannedRisk: null, entryQuantity: null };
+    await repo.insertPosition({ ...base, id: "b1" });
+    await repo.insertPosition({ ...base, id: "b2", realizedPnl: 12 }); // booked row no longer the original
+    await repo.insertPosition({ ...base, id: "b3" });
+    const legacy = (id: string, createdAt: number) => pool.query(
+      `INSERT INTO pnl_corrections (position_id,calc_version,old_pnl,new_pnl,delta,old_fees,new_fees,evidence,approved_by,created_at)
+       VALUES ($1,'v',10,9,-1,NULL,1,'{"a":1}',$2,$3)`, [id, "owner", createdAt]);
+    await legacy("b1", Date.UTC(2026, 11, 2, 22, 32));
+    await legacy("b2", Date.UTC(2026, 11, 2, 22, 32));
+    await legacy("b3", Date.UTC(2026, 11, 3, 1)); // after the cutoff: never blessed by the backfill
+    const before = await repo.listPnlCorrections();
+    expect(["b1", "b2", "b3"].map((id) => before.find((c) => c.positionId === id)!.valid)).toEqual([false, false, false]);
+    await pool.query(sql); // migration (idempotent)
+    await pool.query(sql);
+    const after = await repo.listPnlCorrections();
+    expect(["b1", "b2", "b3"].map((id) => after.find((c) => c.positionId === id)!.valid)).toEqual([true, false, false]);
+  });
+
   it("keeps one IN_POSITION row per symbol and candle; other gates may repeat", async () => {
     const sig = (gate: string, t: number) => ({ symbol: "Y", candleOpenTime: 7, side: null, accepted: false, gate, detail: "d", createdAt: t });
     await repo.recordSignal(sig("IN_POSITION", 1));
