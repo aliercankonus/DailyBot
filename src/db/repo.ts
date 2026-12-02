@@ -1,3 +1,4 @@
+import type { PnlCorrection } from "./corrections.js";
 import type { Side } from "../core/types.js";
 
 export interface PositionRow {
@@ -70,6 +71,9 @@ export interface Repo {
    * value's `version` (missing = 0; no row = 0) equals expectedVersion. Returns false on a conflict.
    */
   casState<T extends { version?: number }>(key: string, expectedVersion: number, value: T): Promise<boolean>;
+  /** Stores an audited PnL correction; false (nothing written) when this position already has one of that calc version. */
+  recordPnlCorrection(c: PnlCorrection): Promise<boolean>;
+  listPnlCorrections(): Promise<PnlCorrection[]>;
 }
 
 /** In-memory Repo with the same observable behaviour as PgRepo: getters return copies, ordering matches the SQL. */
@@ -77,6 +81,13 @@ export class MemoryRepo implements Repo {
   positions: PositionRow[] = [];
   signals: SignalRow[] = [];
   events: EventRow[] = [];
+  corrections: PnlCorrection[] = [];
+  async recordPnlCorrection(c: PnlCorrection) {
+    if (this.corrections.some((x) => x.positionId === c.positionId && x.calcVersion === c.calcVersion)) return false;
+    this.corrections.push(structuredClone(c));
+    return true;
+  }
+  async listPnlCorrections() { return structuredClone(this.corrections); }
   equity: { time: number; equity: number }[] = [];
   state = new Map<string, unknown>();
 

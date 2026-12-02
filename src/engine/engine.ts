@@ -11,6 +11,7 @@ import { sizePosition } from "../risk/sizing.js";
 import { floorToStep } from "../risk/precision.js";
 import { STRATEGY_WINDOW, type Strategy } from "../strategy/types.js";
 import { attachFunding } from "../data/funding.js";
+import { APPROVED_PNL_CORRECTIONS, CORRECTION_TOLERANCE, PNL_CALC_VERSION, type ApprovedCorrection } from "./pnlCorrections.js";
 import { entryClientIds, FILL_SKEW_MS, nextPosition, positionIds, positionPnl, verifiedEntryQty, type PositionPnl } from "./pnl.js";
 import type { Notifier } from "../notify/notifier.js";
 
@@ -49,6 +50,8 @@ export interface EngineDeps {
    * another engine's stops.
    */
   clientPrefix?: string;
+  /** Owner-approved PnL corrections (default: pnlCorrections.ts; tests pass their own). */
+  approvedCorrections?: ApprovedCorrection[];
   /** Short waits while re-checking a fresh fill (tests pass an instant one). */
   sleep?: (ms: number) => Promise<void>;
   /**
@@ -618,8 +621,13 @@ export class Engine {
       position: pos.id, symbol: pos.symbol, side: pos.side, verifiedEntryQty: entryQty,
       entryQtySource: pos.entryQuantity && pos.entryQuantity > 0 ? "row" : entryOrder ? `order ${entryOrder.clientOrderId} ${entryOrder.status}` : "none",
       stop: stop ? { id: stop.id, clientId: stop.clientId, status: stop.status, triggeredOrderId: stop.triggeredOrderId } : null,
-      ambiguous: pnl.ambiguous, flat: pnl.flat, net: pnl.net, fees: pnl.fees, funding: pnl.funding,
-      fills: pnl.fills.map((f) => ({ time: f.time, orderId: f.orderId ?? null, clientOrderId: f.clientOrderId ?? null, algoId: f.algoId ?? null, side: f.side, qty: f.qty, price: f.price, realizedPnl: f.realizedPnl, commission: f.commission })),
+      ambiguous: pnl.ambiguous, flat: pnl.flat, net: pnl.net, realized: pnl.realized, fees: pnl.fees, funding: pnl.funding,
+      entryOrderIds: [...new Set(pnl.fills.filter((f) => f.side === openingSide(pos.side)).map((f) => f.orderId ?? null))],
+      exitOrderIds: [...new Set(pnl.fills.filter((f) => f.side !== openingSide(pos.side)).map((f) => f.orderId ?? null))],
+      fills: pnl.fills.map((f) => ({ time: f.time, tradeId: f.tradeId ?? null, orderId: f.orderId ?? null, clientOrderId: f.clientOrderId ?? null, algoId: f.algoId ?? null, side: f.side, qty: f.qty, price: f.price, realizedPnl: f.realizedPnl, commission: f.commission })),
+      fundingRows: funding === null || pnl.exitTime === null ? null
+        : funding.filter((x) => x.time >= pos.entryTime && x.time <= pnl.exitTime!).map((x) => ({ id: x.id ?? null, time: x.time, amount: x.amount })),
+      calcVersion: PNL_CALC_VERSION,
     };
     if (pnl.ambiguous) await ev("warn", "PNL_AMBIGUOUS", pos.symbol, `position ${pos.id}: ${pnl.ambiguous}; PnL stays pending`, this.lastEvidence);
     // The fills behind every booked number, to compare with the exchange's own order history.
@@ -640,17 +648,46 @@ export class Engine {
     this.audited = true;
     const closed = await this.d.repo.listClosedSince(this.now() - PNL_AUDIT_WINDOW_MS);
     const all = [...closed, ...(await this.d.repo.listOpenPositions())];
+    // Compared with the number the statistics use: the latest audited correction, else the booked one.
+    const corrected = new Map((await this.d.repo.listPnlCorrections()).map((c) => [c.positionId, c.newPnl]));
     this.pnlReadFailed = false;
     for (const p of closed.slice(-PNL_AUDIT_MAX)) {
       this.lastEvidence = null;
       const pnl = await this.computePnl(p, false, nextPosition(p, all), true);
       if (this.pnlReadFailed) { console.log(JSON.stringify({ level: "warn", msg: "PNL_AUDIT stopped: an exchange read failed", position: p.id })); break; }
-      const diff = pnl?.net != null && p.realizedPnl !== null ? pnl.net - p.realizedPnl : null;
-      const line = { level: "info", msg: "PNL_AUDIT", booked: p.realizedPnl, recomputed: pnl?.net ?? null, diff, exitReason: p.exitReason, ...(this.lastEvidence ?? { position: p.id, symbol: p.symbol, fills: "unavailable" }) };
+      const effective = corrected.get(p.id) ?? p.realizedPnl;
+      const diff = pnl?.net != null && effective !== null ? pnl.net - effective : null;
+      const line = { level: "info", msg: "PNL_AUDIT", booked: p.realizedPnl, corrected: corrected.get(p.id) ?? null, recomputed: pnl?.net ?? null, diff, exitReason: p.exitReason, ...(this.lastEvidence ?? { position: p.id, symbol: p.symbol, fills: "unavailable" }) };
       console.log(JSON.stringify(line));
       const ok = diff !== null && Math.abs(diff) < 0.01;
       await this.event(ok || p.realizedPnl === null ? "info" : "warn", "PNL_AUDIT", p.symbol,
-        `position ${p.id}: booked ${p.realizedPnl ?? "pending"} recomputed ${pnl?.net ?? "pending"}${pnl?.ambiguous ? ` (${pnl.ambiguous})` : ""}`, line);
+        `position ${p.id}: booked ${p.realizedPnl ?? "pending"}${corrected.has(p.id) ? ` corrected ${corrected.get(p.id)}` : ""} recomputed ${pnl?.net ?? "pending"}${pnl?.ambiguous ? ` (${pnl.ambiguous})` : ""}`, line);
+      await this.applyApprovedCorrection(p, pnl, this.lastEvidence);
+    }
+  }
+
+  /**
+   * An owner-approved correction (pnlCorrections.ts) is written as an audited pnl_corrections row, only
+   * when this fresh computation is verified (flat, unambiguous, funding known, entry quantity verified)
+   * and reproduces the approved number. The booked row is never changed; a repeat writes nothing.
+   */
+  private async applyApprovedCorrection(p: PositionRow, pnl: PositionPnl | null, evidence: Record<string, unknown> | null): Promise<void> {
+    const approved = (this.d.approvedCorrections ?? APPROVED_PNL_CORRECTIONS).find((a) => a.positionId === p.id);
+    if (!approved || p.realizedPnl === null) return;
+    if (!pnl || pnl.net === null || !pnl.flat || pnl.ambiguous !== null || evidence?.verifiedEntryQty == null) {
+      await this.event("warn", "PNL_CORRECTION_REFUSED", p.symbol, `position ${p.id}: approved correction not applied, the fills do not verify now (${pnl?.ambiguous ?? "pending"})`, evidence);
+      return;
+    }
+    if (Math.abs(pnl.net - approved.expectedNet) > CORRECTION_TOLERANCE) {
+      await this.event("warn", "PNL_CORRECTION_REFUSED", p.symbol, `position ${p.id}: recomputed ${pnl.net} differs from the approved ${approved.expectedNet}; not applied`, evidence);
+      return;
+    }
+    const written = await this.d.repo.recordPnlCorrection({
+      positionId: p.id, calcVersion: PNL_CALC_VERSION, oldPnl: p.realizedPnl, newPnl: pnl.net, delta: pnl.net - p.realizedPnl,
+      oldFees: p.fees, newFees: pnl.fees, evidence, approvedBy: approved.approvedBy, createdAt: this.now(),
+    });
+    if (written) {
+      await this.event("info", "PNL_CORRECTED", p.symbol, `position ${p.id}: ${p.realizedPnl} -> ${pnl.net} (${(pnl.net - p.realizedPnl).toFixed(8)}), ${PNL_CALC_VERSION}, ${approved.approvedBy}; booked row kept`, evidence);
     }
   }
 

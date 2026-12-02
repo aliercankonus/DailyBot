@@ -4,6 +4,7 @@
 // recent errors and the kill switch, next to the backtest expectation, plus deviation flags and
 // whether a 30-trade post-mortem is due.
 import pg from "pg";
+import { CLOSED_EFFECTIVE_SQL, CORRECTIONS_SQL } from "../db/corrections.js";
 import { deviations, EXPECTATIONS, paperStats, POST_MORTEM_EVERY, splitPending, walletCheck, type PaperStats } from "../report/paperStats.js";
 import { decisionCoverage, distinctReasons, IN_POSITION, tagCounts } from "../report/decisions.js";
 import { INTERVAL_MS } from "../config.js";
@@ -27,7 +28,10 @@ for (const { bot, url } of dbs) {
   const pool = new pg.Pool({ connectionString: url, max: 2 });
   pool.on("error", () => {});
   try {
-    const closedRows = (await pool.query("SELECT realized_pnl, risk_amount, fees, exit_time FROM positions WHERE status = 'CLOSED' ORDER BY exit_time")).rows;
+    // Statistics use the audited corrected PnL where one exists; the booked rows stay as they were.
+    const closedRows = (await pool.query(`${CLOSED_EFFECTIVE_SQL} ORDER BY p.exit_time`)).rows
+      .map((r) => ({ ...r, realized_pnl: r.effective_pnl, fees: r.effective_fees }));
+    const corrections = (await pool.query(CORRECTIONS_SQL)).rows;
     // A closed trade whose PnL is still pending (fills not attributable yet) is not a zero: it is left out
     // of the statistics and counted on its own (review 9d53654).
     const split = splitPending(closedRows.map((r) => ({ realizedPnl: r.realized_pnl === null ? null : Number(r.realized_pnl), riskAmount: Number(r.risk_amount ?? 0), fees: Number(r.fees ?? 0), exitTime: Number(r.exit_time ?? 0) })));
@@ -53,6 +57,9 @@ for (const { bot, url } of dbs) {
     if (w) {
       const body = `wallet change ${w.walletChange.toFixed(2)} vs booked net ${w.bookedNet.toFixed(2)} (difference ${w.diff.toFixed(2)})`;
       console.log(`accounting: ${body}${w.comparable ? (Math.abs(w.diff) < 0.5 ? " | matches" : " | CHECK: does not match") : ` | not comparable now (${w.why})`}`);
+    }
+    for (const c of corrections) {
+      console.log(`PnL correction ${String(c.position_id).slice(0, 8)} ${c.symbol ?? ""}: booked ${Number(c.old_pnl).toFixed(4)} -> ${Number(c.new_pnl).toFixed(4)} (${Number(c.delta) >= 0 ? "+" : ""}${Number(c.delta).toFixed(4)}) | ${c.calc_version} | ${new Date(Number(c.created_at)).toISOString()} | ${c.approved_by} (booked row kept; statistics use the corrected number)`);
     }
     console.log(`kill switch: ${ks?.on ? `ON (${ks.reason})` : "off"}`);
     console.log(`events last 7 days: ${kinds.map((k) => `${k.kind} ${k.n}`).join(", ") || "none"}`);

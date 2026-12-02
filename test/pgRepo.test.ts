@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CLOSED_EFFECTIVE_SQL, CORRECTIONS_SQL } from "../src/db/corrections.js";
 import { PgRepo } from "../src/db/pgRepo.js";
 import type { PositionRow } from "../src/db/repo.js";
 
@@ -13,7 +14,7 @@ describe.skipIf(!url)("PgRepo (postgres)", () => {
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url });
-    await pool.query("DROP TABLE IF EXISTS positions, signals, events, equity, bot_state");
+    await pool.query("DROP TABLE IF EXISTS positions, signals, events, equity, bot_state, pnl_corrections");
     const sql = await readFile(new URL("../src/db/schema.sql", import.meta.url), "utf8");
     await pool.query(sql);
     await pool.query(sql); // idempotent
@@ -73,6 +74,28 @@ describe.skipIf(!url)("PgRepo (postgres)", () => {
     expect(await repo.casState("legacy", 1, { version: 2 })).toBe(false);
     expect(await repo.casState("legacy", 0, { version: 1, a: 9 })).toBe(true);
     expect(await repo.getState("legacy")).toEqual({ version: 1, a: 9 });
+  });
+
+  it("PnL corrections: stored once per position and calc version; statistics read the corrected number, the booked row stays", async () => {
+    const row = { id: "pc1", symbol: "C", side: "SHORT" as const, status: "CLOSED" as const, quantity: 1, entryPrice: 100, entryTime: 1,
+      entryCandleOpenTime: 0, initialStop: 110, stop: 110, stopOrderId: null, leverage: 2, riskAmount: 10, exitPrice: 90, exitTime: 2,
+      exitReason: "X", realizedPnl: 10, fees: null, strategy: "t", plannedRisk: null, entryQuantity: null };
+    await repo.insertPosition(row);
+    const c = { positionId: "pc1", calcVersion: "pnl-fills-v2", oldPnl: 10, newPnl: 9.2, delta: -0.8, oldFees: null, newFees: 0.8,
+      evidence: { fills: [{ tradeId: "1", orderId: "9" }] }, approvedBy: "owner", createdAt: 5 };
+    expect(await repo.recordPnlCorrection(c)).toBe(true);
+    expect(await repo.recordPnlCorrection({ ...c, newPnl: 1, createdAt: 6 })).toBe(false); // idempotent
+    const list = await repo.listPnlCorrections();
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ newPnl: 9.2, delta: -0.8, evidence: { fills: [{ tradeId: "1", orderId: "9" }] } });
+    const eff = (await pool.query(`${CLOSED_EFFECTIVE_SQL} AND p.id = 'pc1'`)).rows[0];
+    expect(Number(eff.effective_pnl)).toBe(9.2);
+    expect(Number(eff.effective_fees)).toBe(0.8);
+    expect(Number(eff.original_pnl)).toBe(10);
+    expect(eff.pnl_corrected).toBe(true);
+    expect((await repo.listClosed(10)).find((p) => p.id === "pc1")!.realizedPnl).toBe(10); // booked row kept
+    const audit = (await pool.query(CORRECTIONS_SQL)).rows;
+    expect(audit[0]).toMatchObject({ position_id: "pc1", symbol: "C", calc_version: "pnl-fills-v2" });
   });
 
   it("keeps one IN_POSITION row per symbol and candle; other gates may repeat", async () => {

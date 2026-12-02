@@ -505,7 +505,7 @@ export class BinanceFutures implements Exchange {
       for (let page = 0; ; page++) {
         if (page >= 50) throw new Error(`funding income for ${symbol} exceeds the page limit`); // never truncate silently
         const rows = await this.request<any[]>("GET", "/fapi/v1/income", { symbol, incomeType: "FUNDING_FEE", startTime: cursor, endTime: to, limit: 1000 }, true);
-        for (const r of rows) out.push({ time: Number(r.time), amount: Number(r.income) });
+        for (const r of rows) out.push({ time: Number(r.time), amount: Number(r.income), ...(r.tranId !== undefined ? { id: String(r.tranId) } : {}) });
         if (rows.length < 1000) break;
         cursor = Number(rows.at(-1).time) + 1;
       }
@@ -525,6 +525,7 @@ export class BinanceFutures implements Exchange {
           realizedPnl: Number(x.realizedPnl),
           commission: asset === undefined || asset === "USDT" ? Number(x.commission) : 0,
           ...(x.orderId !== undefined ? { orderId: String(x.orderId) } : {}),
+          ...(x.id !== undefined ? { tradeId: String(x.id) } : {}),
         });
       }
       if (page.length < FILLS_PAGE) break;

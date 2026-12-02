@@ -1,6 +1,7 @@
 // Read-only queries for the operations dashboard. One pool per engine database.
 import type pg from "pg";
 import { EXPECTATIONS, splitPending } from "../report/paperStats.js";
+import { CLOSED_EFFECTIVE_SQL } from "../db/corrections.js";
 
 export interface EngineSource {
   key: string;            // BOT_NAME: A, GC, TS
@@ -19,7 +20,9 @@ function position(r: Record<string, unknown>) {
     quantity: num(r.quantity)!, entryPrice: num(r.entry_price)!, entryTime: num(r.entry_time)!,
     initialStop: num(r.initial_stop)!, stop: num(r.stop)!, leverage: num(r.leverage)!, riskAmount: num(r.risk_amount)!,
     exitPrice: num(r.exit_price), exitTime: num(r.exit_time), exitReason: r.exit_reason === null ? null : String(r.exit_reason),
-    realizedPnl: num(r.realized_pnl), fees: num(r.fees),
+    // Closed rows carry the audited corrected PnL (CLOSED_EFFECTIVE_SQL) next to the booked one.
+    realizedPnl: num(r.effective_pnl !== undefined ? r.effective_pnl : r.realized_pnl), fees: num(r.effective_fees !== undefined ? r.effective_fees : r.fees),
+    bookedPnl: num(r.realized_pnl), pnlCorrected: r.pnl_corrected === true,
   };
 }
 export type DashPosition = ReturnType<typeof position>;
@@ -44,7 +47,7 @@ export async function engineSnapshot(src: EngineSource, now: number) {
   const since30d = now - 30 * 86_400_000;
   const [open, closed, decisions, events, eq, first, killSwitch, peak, dayStart] = await Promise.all([
     pool.query("SELECT * FROM positions WHERE status='OPEN' ORDER BY entry_time"),
-    pool.query("SELECT * FROM positions WHERE status='CLOSED' ORDER BY exit_time DESC LIMIT 100"),
+    pool.query(`${CLOSED_EFFECTIVE_SQL} ORDER BY p.exit_time DESC LIMIT 100`),
     pool.query("SELECT symbol, candle_open_time, side, accepted, gate, detail, created_at FROM signals ORDER BY created_at DESC LIMIT 200"),
     pool.query("SELECT level, kind, symbol, message, created_at FROM events ORDER BY created_at DESC LIMIT 50"),
     pool.query("SELECT time, equity FROM equity WHERE time >= $1 ORDER BY time", [since30d]),

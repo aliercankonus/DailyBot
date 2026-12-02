@@ -62,7 +62,7 @@ export interface FundingPoint {
 }
 
 /** A funding settlement booked on the account: paid (negative) or received (positive), USDT. */
-export interface FundingFee { time: number; amount: number }
+export interface FundingFee { time: number; amount: number; /** Exchange transaction id, when reported. */ id?: string }
 
 export interface TradeFill {
   time: number;
@@ -73,6 +73,8 @@ export interface TradeFill {
   commission: number;
   /** Exchange order id of the fill, when the exchange reports it. */
   orderId?: string;
+  /** Exchange trade id of the fill, when reported. */
+  tradeId?: string;
   /** Client id of the order (or stop) that produced the fill, when known: ties the fill to its position. */
   clientOrderId?: string;
   /** Set when the client id came from a triggered algo stop (actualOrderId -> clientAlgoId): its algo id. */

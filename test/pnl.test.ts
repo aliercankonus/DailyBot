@@ -265,6 +265,77 @@ describe("engine books the PnL of all exit fills", () => {
   });
 });
 
+describe("owner 2026-12-02: audited PnL corrections", () => {
+  const cfg: EngineConfig = {
+    symbols: ["BTCUSDT"], interval: "4h", intervalMs: H4, riskPerTrade: 0.01, maxLeverage: 3,
+    maxOpenPositions: 3, dailyLossLimit: 0.03, maxDrawdown: 0.15, maxCandleDelayMs: 15 * 60_000, roundTripCostPct: 0.002,
+  };
+  const base = createTrendBreakout();
+  const candles = candlesFromCloses(uptrend());
+  const signalIdx = (() => {
+    for (let i = base.warmup; i <= candles.length; i++) if (base.evaluate("BTCUSDT", candles.slice(0, i))) return i - 1;
+    throw new Error("fixture never signals");
+  })();
+
+  async function closedTrade() {
+    const ex = new FakeExchange();
+    ex.candles.BTCUSDT = candles;
+    ex.commissionRate = 0.0005;
+    const repo = new MemoryRepo();
+    let exitOn: number | null = null;
+    const strategy: Strategy = { ...base, shouldExit: (_p, c) => c.at(-1)!.openTime === exitOn };
+    const at = (i: number) => { ex.now = candles[i]!.closeTime + 60_000; ex.mark.BTCUSDT = candles[i]!.close; };
+    const mk = (approved: { positionId: string; expectedNet: number; approvedBy: string }[]) =>
+      new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => "P1", sleep: async () => {}, approvedCorrections: approved });
+    const e = mk([]);
+    at(signalIdx);
+    await e.tick();
+    exitOn = candles[signalIdx + 1]!.openTime;
+    at(signalIdx + 1);
+    await e.tick();
+    const row = repo.positions[0]!;
+    const truth = row.realizedPnl!;
+    row.realizedPnl = truth + 0.9; // as booked by the old code
+    return { ex, repo, mk, truth, booked: truth + 0.9 };
+  }
+
+  it("is written once with the evidence, never overwrites the booked row, and is what the statistics use", async () => {
+    const { ex, repo, mk, truth, booked } = await closedTrade();
+    const approved = [{ positionId: "P1", expectedNet: truth, approvedBy: "owner test" }];
+    ex.now += 60_000;
+    await mk(approved).tick();
+    expect(repo.corrections).toHaveLength(1);
+    const c = repo.corrections[0]!;
+    expect(c).toMatchObject({ positionId: "P1", calcVersion: "pnl-fills-v2", oldPnl: booked, approvedBy: "owner test" });
+    expect(c.newPnl).toBeCloseTo(truth, 9);
+    expect(c.delta).toBeCloseTo(-0.9, 9);
+    const ev = c.evidence as any;
+    expect(ev.fills.length).toBe(2);
+    expect(ev.entryOrderIds.length).toBe(1);
+    expect(ev.exitOrderIds.length).toBe(1);
+    expect(ev.fundingRows).toEqual([]);
+    expect(ev.calcVersion).toBe("pnl-fills-v2");
+    expect(repo.positions[0]!.realizedPnl).toBe(booked); // booked row kept
+    expect(repo.events.some((e) => e.kind === "PNL_CORRECTED")).toBe(true);
+    // Idempotent: another start writes nothing, and the audit now compares with the corrected number.
+    ex.now += 60_000;
+    await mk(approved).tick();
+    expect(repo.corrections).toHaveLength(1);
+    expect(repo.events.filter((e) => e.kind === "PNL_CORRECTED")).toHaveLength(1);
+    const lastAudit = repo.events.filter((e) => e.kind === "PNL_AUDIT").at(-1)!;
+    expect(lastAudit.level).toBe("info");
+    expect((lastAudit.data as any).diff).toBeCloseTo(0, 9);
+  });
+
+  it("is refused when the fresh computation does not reproduce the approved number", async () => {
+    const { ex, repo, mk, truth } = await closedTrade();
+    ex.now += 60_000;
+    await mk([{ positionId: "P1", expectedNet: truth + 0.01, approvedBy: "owner test" }]).tick();
+    expect(repo.corrections).toHaveLength(0);
+    expect(repo.events.some((e) => e.kind === "PNL_CORRECTION_REFUSED")).toBe(true);
+  });
+});
+
 describe("validation round 3c08e28", () => {
   const order = (o: Partial<OrderRecord> = {}): OrderRecord => ({ clientOrderId: E, side: "BUY", reduceOnly: false, status: "FILLED", executedQty: 10, ...o });
   const legacy = { side: "LONG" as const, entryQuantity: null };

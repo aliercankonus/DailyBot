@@ -92,3 +92,22 @@ CREATE TABLE IF NOT EXISTS liquidations (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS liquidations_dedupe ON liquidations (symbol, trade_time, side, quantity, price);
 CREATE INDEX IF NOT EXISTS liquidations_time ON liquidations (trade_time);
+
+-- Audited PnL corrections (owner, 2026-12-02): the booked row is never overwritten. A correction keeps
+-- the old and the new number, the exchange evidence it was computed from (trade/order ids, commissions,
+-- funding rows), the calculation version and who approved it. Statistics use the latest correction of a
+-- position; (position_id, calc_version) makes applying the same correction twice a no-op.
+CREATE TABLE IF NOT EXISTS pnl_corrections (
+  id            BIGSERIAL PRIMARY KEY,
+  position_id   TEXT NOT NULL,
+  calc_version  TEXT NOT NULL,
+  old_pnl       DOUBLE PRECISION,
+  new_pnl       DOUBLE PRECISION NOT NULL,
+  delta         DOUBLE PRECISION NOT NULL,
+  old_fees      DOUBLE PRECISION,
+  new_fees      DOUBLE PRECISION,
+  evidence      JSONB NOT NULL,
+  approved_by   TEXT NOT NULL,
+  created_at    BIGINT NOT NULL,
+  UNIQUE (position_id, calc_version)
+);

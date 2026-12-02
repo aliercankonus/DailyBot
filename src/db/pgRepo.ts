@@ -1,5 +1,6 @@
 import type pg from "pg";
 import type { EventRow, PositionRow, Repo, SignalRow } from "./repo.js";
+import type { PnlCorrection } from "./corrections.js";
 
 const COLS: Record<keyof PositionRow, string> = {
   id: "id", symbol: "symbol", side: "side", status: "status", quantity: "quantity",
@@ -61,6 +62,22 @@ export class PgRepo implements Repo {
       "INSERT INTO events (level,kind,symbol,message,data,created_at) VALUES ($1,$2,$3,$4,$5,$6)",
       [e.level, e.kind, e.symbol, e.message, e.data === undefined ? null : JSON.stringify(e.data), e.createdAt],
     );
+  }
+  async recordPnlCorrection(c: PnlCorrection) {
+    const r = await this.pool.query(
+      `INSERT INTO pnl_corrections (position_id,calc_version,old_pnl,new_pnl,delta,old_fees,new_fees,evidence,approved_by,created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (position_id, calc_version) DO NOTHING`,
+      [c.positionId, c.calcVersion, c.oldPnl, c.newPnl, c.delta, c.oldFees, c.newFees, JSON.stringify(c.evidence), c.approvedBy, c.createdAt],
+    );
+    return r.rowCount === 1;
+  }
+  async listPnlCorrections(): Promise<PnlCorrection[]> {
+    const r = await this.pool.query("SELECT * FROM pnl_corrections ORDER BY created_at, id");
+    const n = (v: unknown) => (v === null ? null : Number(v));
+    return r.rows.map((x) => ({
+      positionId: x.position_id, calcVersion: x.calc_version, oldPnl: n(x.old_pnl), newPnl: Number(x.new_pnl), delta: Number(x.delta),
+      oldFees: n(x.old_fees), newFees: n(x.new_fees), evidence: x.evidence, approvedBy: x.approved_by, createdAt: Number(x.created_at),
+    }));
   }
   async recordEquity(time: number, equity: number) {
     await this.pool.query(
