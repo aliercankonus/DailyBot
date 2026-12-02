@@ -2,7 +2,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { MemoryRepo } from "../src/db/repo.js";
 import { Engine, type EngineConfig } from "../src/engine/engine.js";
-import { nextEntryBound, positionPnl } from "../src/engine/pnl.js";
+import { positionIds, positionPnl } from "../src/engine/pnl.js";
+import { repairFromFills } from "../src/report/repairTrades.js";
 import type { TradeFill } from "../src/exchange/types.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
 import type { Strategy } from "../src/strategy/types.js";
@@ -11,19 +12,26 @@ import { candlesFromCloses, FakeExchange, H4, uptrend } from "./helpers.js";
 const T = 1_700_000_000_000;
 const f = (o: Partial<TradeFill>): TradeFill => ({ time: T, price: 100, qty: 10, side: "BUY", realizedPnl: 0, commission: 1, ...o });
 
+const H = 4 * 3600_000;
+const C = T - (T % H); // entry candle
+const pos = { side: "LONG" as const, entryTime: T, symbol: "X", entryCandleOpenTime: C };
+const owner = positionIds(pos, "tA-", H);
+const id = (candle: number, sfx: string) => `tA-X-${candle.toString(36)}-${sfx}`;
+const E = id(C - H, "E"), S0 = id(C, "S0"), X1 = id(C, "Xa"), T1 = id(C, "T1");
+
 describe("positionPnl", () => {
   it("includes partial exits, every commission and only the funding of the holding period", () => {
     const fills = [
-      f({ time: T - 60_000, side: "SELL", qty: 3, realizedPnl: 99, commission: 9 }), // earlier position's exit
-      f({}),                                                                            // entry 10 @ 100
-      f({ time: T + 1000, side: "SELL", qty: 4, price: 110, realizedPnl: 40, commission: 0.5 }),
-      f({ time: T + 2000, side: "SELL", qty: 6, price: 90, realizedPnl: -60, commission: 0.5 }),
-      f({ time: T + 3000, side: "BUY", qty: 2, realizedPnl: 0, commission: 7 }),        // next position
+      f({ time: T - 60_000, side: "SELL", qty: 3, realizedPnl: 99, commission: 9, clientOrderId: id(C - 2 * H, "X1") }), // earlier position
+      f({ clientOrderId: E }),                                                                              // entry 10 @ 100
+      f({ time: T + 1000, side: "SELL", qty: 4, price: 110, realizedPnl: 40, commission: 0.5, clientOrderId: T1 }),
+      f({ time: T + 2000, side: "SELL", qty: 6, price: 90, realizedPnl: -60, commission: 0.5, clientOrderId: X1 }),
+      f({ time: T + 3000, side: "BUY", qty: 2, realizedPnl: 0, commission: 7, clientOrderId: id(C, "E") }), // next position
     ];
     const funding = [{ time: T - 1, amount: -50 }, { time: T + 1500, amount: -2 }, { time: T + 9000, amount: -50 }];
-    const p = positionPnl({ side: "LONG", entryTime: T }, fills, funding);
+    const p = positionPnl(pos, fills, funding, { owner, entryQty: 10 });
     expect(p.flat).toBe(true);
-    expect(p.exitQty).toBe(10);
+    expect(p.ambiguous).toBeNull();
     expect(p.exitPrice).toBeCloseTo((4 * 110 + 6 * 90) / 10, 9);
     expect(p.fees).toBeCloseTo(2, 9);
     expect(p.funding).toBe(-2);
@@ -31,29 +39,65 @@ describe("positionPnl", () => {
   });
 
   it("is not final while the exit fills do not add up, or while funding is unknown", () => {
-    const open = positionPnl({ side: "LONG", entryTime: T }, [f({}), f({ time: T + 1, side: "SELL", qty: 4 })], []);
-    expect(open.flat).toBe(false);
+    const open = positionPnl(pos, [f({ clientOrderId: E }), f({ time: T + 1, side: "SELL", qty: 4, clientOrderId: X1 })], [], { owner, entryQty: 10 });
     expect(open.net).toBeNull();
-    const noFunding = positionPnl({ side: "LONG", entryTime: T }, [f({}), f({ time: T + 1, side: "SELL" })], null);
+    const noFunding = positionPnl(pos, [f({ clientOrderId: E }), f({ time: T + 1, side: "SELL", clientOrderId: X1 })], null, { owner, entryQty: 10 });
     expect(noFunding.flat).toBe(true);
     expect(noFunding.net).toBeNull();
-    const over = positionPnl({ side: "LONG", entryTime: T }, [f({}), f({ time: T + 1, side: "SELL", qty: 12 })], []);
-    expect(over.flat).toBe(false);
+  });
+
+  it("an unattributed stop fill (no client id) counts when nothing else could own it", () => {
+    const p = positionPnl(pos, [f({ clientOrderId: E }), f({ time: T + 5000, side: "SELL", realizedPnl: -30 })], [], { owner, entryQty: 10 });
+    expect(p.ambiguous).toBeNull();
+    expect(p.net).toBeCloseTo(-30 - 2, 9);
   });
 });
 
-describe("security review 8a8955b: a row whose exit fills are missing never takes the next position's fills", () => {
-  it("bounds the slice at the next entry on the symbol", () => {
-    // P1 LONG 10 opened; its exit fill never appears. P2 SHORT on the same symbol opens with SELL 10:
-    // unbounded, that SELL would look like P1's exit and book P2's entry as P1's PnL.
-    const fills = [f({}), f({ time: T + 60_000, side: "SELL", qty: 10, price: 120, commission: 3 })];
-    const p1 = { id: "p1", symbol: "X", entryTime: T };
-    const until = nextEntryBound(p1, [p1, { id: "p2", symbol: "X", entryTime: T + 60_000 }, { id: "p3", symbol: "Y", entryTime: T + 1 }]);
-    expect(until).toBe(T + 60_000 - 5_000);
-    expect(positionPnl({ side: "LONG", entryTime: T }, fills, []).flat).toBe(true); // the old, unbounded slice
-    const bounded = positionPnl({ side: "LONG", entryTime: T }, fills, [], until);
-    expect(bounded.flat).toBe(false);
-    expect(bounded.net).toBeNull();
+describe("review 9d53654: fills are attributed to the right position", () => {
+  it("#1 repair: a 2-minute look-back never picks the previous same-side trade", () => {
+    // Previous LONG (no client ids: legacy) 90 s before this one: 10 bought, sold for +20. This one: +100.
+    const prev = [f({ time: T - 90_000 }), f({ time: T - 80_000, side: "SELL", realizedPnl: 20 })];
+    const mine = [f({ time: T + 100 }), f({ time: T + 60_000, side: "SELL", realizedPnl: 100 })];
+    const row = { id: "p", symbol: "X", side: "LONG" as const, status: "CLOSED" as const, quantity: 10, entryPrice: 0, entryTime: T,
+      entryCandleOpenTime: C, initialStop: 90, stop: 90, stopOrderId: null, leverage: 2, riskAmount: 10, exitPrice: 0, exitTime: T + 60_000,
+      exitReason: "X", realizedPnl: null, fees: null, strategy: "s" };
+    expect(repairFromFills(row, [...prev, ...mine], [])).toBeNull(); // ambiguous: left for a human, never 20
+    expect(repairFromFills(row, mine, [])!.realizedPnl).toBeCloseTo(100 - 2, 9); // unambiguous: the engine's number
+    // With client ids the previous trade is excluded and this one is repaired exactly.
+    const tagged = [f({ time: T - 90_000, clientOrderId: id(C - 2 * H, "E") }), f({ time: T - 80_000, side: "SELL", realizedPnl: 20, clientOrderId: id(C - H, "X1") }),
+      f({ time: T + 100, clientOrderId: E }), f({ time: T + 60_000, side: "SELL", realizedPnl: 100, clientOrderId: X1 })];
+    expect(repairFromFills(row, tagged, [], Infinity, owner)!.realizedPnl).toBeCloseTo(100 - 2, 9);
+  });
+
+  it("#2 a next entry 2 s after the exit does not cut off the real exit", () => {
+    const exitAt = T + 60_000;
+    const fills = [f({ clientOrderId: E }), f({ time: exitAt, side: "SELL", realizedPnl: 100, clientOrderId: X1 }),
+      f({ time: exitAt + 2000, side: "BUY", clientOrderId: id(C + H, "E") })];
+    const p = positionPnl(pos, fills, [], { owner, entryQty: 10, nextEntryTime: exitAt + 1500 });
+    expect(p.net).toBeCloseTo(100 - 2, 9);
+    // Without ids the stop fill right next to the following entry cannot be placed: pending, never cut off silently.
+    const bare = positionPnl(pos, [f({}), f({ time: exitAt, side: "SELL", realizedPnl: 100 }), f({ time: exitAt + 2000 })], [], { entryQty: 10, nextEntryTime: exitAt + 1500 });
+    expect(bare.net).toBeNull();
+    expect(bare.ambiguous).not.toBeNull();
+  });
+
+  it("#3 missing fills on both sides never look like a closed position", () => {
+    const p = positionPnl(pos, [f({ qty: 4, clientOrderId: E }), f({ time: T + 1, side: "SELL", qty: 4, realizedPnl: 40, clientOrderId: X1 })], [], { owner, entryQty: 10 });
+    expect(p.flat).toBe(false);
+    expect(p.net).toBeNull();
+  });
+
+  it("an opposite-side next position's entry is never taken as this position's exit", () => {
+    const fills = [f({ clientOrderId: E }), f({ time: T + 60_000, side: "SELL", qty: 10, price: 120, commission: 3, clientOrderId: id(C + H, "E") })];
+    expect(positionPnl(pos, fills, [], { owner, entryQty: 10 }).net).toBeNull();
+    const bare = [f({}), f({ time: T + 60_000, side: "SELL", qty: 10, price: 120 })];
+    expect(positionPnl(pos, bare, [], { entryQty: 10, nextEntryTime: T + 59_000 }).net).toBeNull();
+  });
+
+  it("another engine's fills on the same symbol are never counted", () => {
+    const fills = [f({ clientOrderId: E }), f({ time: T + 10, side: "SELL", qty: 5, realizedPnl: 999, clientOrderId: "tGC-X-abc-X1" }),
+      f({ time: T + 20, side: "SELL", realizedPnl: 10, clientOrderId: X1 })];
+    expect(positionPnl(pos, fills, [], { owner, entryQty: 10 }).net).toBeCloseTo(10 - 2, 9);
   });
 });
 

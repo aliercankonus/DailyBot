@@ -73,6 +73,8 @@ export interface TradeFill {
   commission: number;
   /** Exchange order id of the fill, when the exchange reports it. */
   orderId?: string;
+  /** Client id of the order (or stop) that produced the fill, when known: ties the fill to its position. */
+  clientOrderId?: string;
 }
 
 /**

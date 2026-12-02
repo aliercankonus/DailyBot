@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS positions (
 );
 -- Planned risk of the entry (USDT): a reduction that fell short is resumed from it (idempotent upgrade).
 ALTER TABLE positions ADD COLUMN IF NOT EXISTS planned_risk DOUBLE PRECISION;
+ALTER TABLE positions ADD COLUMN IF NOT EXISTS entry_quantity DOUBLE PRECISION;
 -- At most one open position per symbol, enforced by the database.
 CREATE UNIQUE INDEX IF NOT EXISTS positions_one_open_per_symbol ON positions (symbol) WHERE status = 'OPEN';
 CREATE INDEX IF NOT EXISTS positions_exit_time ON positions (exit_time);

@@ -46,6 +46,8 @@ const TIME_RESYNC_MS = 3600_000;
 const GET_MAX_RETRIES = 2;
 const RETRY_AFTER_CAP_MS = 10_000;
 const MAX_KLINES = 1499; // +1 is requested to make room for the forming candle (Binance max 1500).
+/** Order lookups per getFills call (most recent orders first). */
+const CLIENT_ID_LOOKUPS = 20;
 const FILLS_PAGE = 1000;
 const FILLS_MAX_PAGES = 100;
 
@@ -515,7 +517,29 @@ export class BinanceFutures implements Exchange {
       const lastId = Number(page[page.length - 1].id);
       page = await this.request<any[]>("GET", "/fapi/v1/userTrades", { symbol, fromId: lastId + 1, limit: FILLS_PAGE }, true);
     }
+    await this.attachClientIds(symbol, out);
     return out;
+  }
+
+  /** orderId -> clientOrderId (immutable once known). */
+  private clientIds = new Map<string, string>();
+  /**
+   * userTrades has no client order id; the order query does. It ties each fill to its position
+   * (src/engine/pnl.ts). Best effort, bounded per call: a fill whose id could not be looked up stays
+   * unattributed, and the PnL waits rather than guessing.
+   */
+  private async attachClientIds(symbol: string, fills: TradeFill[]): Promise<void> {
+    const missing = [...new Set(fills.map((f) => f.orderId).filter((id): id is string => !!id && !this.clientIds.has(`${symbol}:${id}`)))];
+    for (const id of missing.slice(-CLIENT_ID_LOOKUPS)) {
+      try {
+        const o = await this.request<any>("GET", "/fapi/v1/order", { symbol, orderId: id }, true);
+        if (typeof o?.clientOrderId === "string" && o.clientOrderId) this.clientIds.set(`${symbol}:${id}`, o.clientOrderId);
+      } catch { /* stays unattributed */ }
+    }
+    for (const f of fills) {
+      const c = f.orderId ? this.clientIds.get(`${symbol}:${f.orderId}`) : undefined;
+      if (c) f.clientOrderId = c;
+    }
   }
 }
 

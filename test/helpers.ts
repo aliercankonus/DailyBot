@@ -95,7 +95,7 @@ export class FakeExchange implements Exchange {
       this.positions[p.symbol] = { symbol: p.symbol, side: p.side === "BUY" ? "LONG" : "SHORT", quantity: p.quantity, entryPrice: px };
     }
     const orderId = `O${this.seq++}`;
-    (this.fills[p.symbol] ??= []).push({ time: this.now, price: px, qty, side: p.side, realizedPnl: realized, commission: px * qty * this.commissionRate, orderId });
+    (this.fills[p.symbol] ??= []).push({ time: this.now, price: px, qty, side: p.side, realizedPnl: realized, commission: px * qty * this.commissionRate, orderId, clientOrderId: p.clientOrderId });
     const f: Fill = { orderId, clientOrderId: p.clientOrderId, status: qty < p.quantity - 1e-12 ? "PARTIALLY_FILLED" : "FILLED", executedQty: qty, avgPrice: this.zeroFillPrice ? 0 : px };
     this.orders.set(p.clientOrderId, f);
     return f;

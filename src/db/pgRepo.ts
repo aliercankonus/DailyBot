@@ -5,7 +5,7 @@ const COLS: Record<keyof PositionRow, string> = {
   id: "id", symbol: "symbol", side: "side", status: "status", quantity: "quantity",
   entryPrice: "entry_price", entryTime: "entry_time", entryCandleOpenTime: "entry_candle_open_time",
   initialStop: "initial_stop", stop: "stop", stopOrderId: "stop_order_id", leverage: "leverage",
-  riskAmount: "risk_amount", plannedRisk: "planned_risk", exitPrice: "exit_price", exitTime: "exit_time", exitReason: "exit_reason",
+  riskAmount: "risk_amount", plannedRisk: "planned_risk", entryQuantity: "entry_quantity", exitPrice: "exit_price", exitTime: "exit_time", exitReason: "exit_reason",
   realizedPnl: "realized_pnl", fees: "fees", strategy: "strategy",
 };
 // BIGINT columns come back from pg as strings.

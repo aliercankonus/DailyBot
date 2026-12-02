@@ -19,6 +19,11 @@ export interface PositionRow {
    * resumed after any failure or restart (review 78a19c7 #1). Null for rows written before it existed.
    */
   plannedRisk?: number | null;
+  /**
+   * Quantity the entry order filled (before any risk reduction): the position's fills must add up to it
+   * before its PnL is final (review 9d53654 #3). Null for rows written before it existed.
+   */
+  entryQuantity?: number | null;
   exitPrice: number | null;
   exitTime: number | null;
   exitReason: string | null;

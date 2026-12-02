@@ -57,9 +57,11 @@ export async function engineSnapshot(src: EngineSource, now: number) {
   const startEquity = first.rows[0] ? Number(first.rows[0].equity) : null;
   const lastEquity = series.at(-1)?.v ?? startEquity;
   const closedRows = closed.rows.map(position);
-  const wins = closedRows.filter((p) => (p.realizedPnl ?? 0) > 0);
-  const grossWin = wins.reduce((a, p) => a + (p.realizedPnl ?? 0), 0);
-  const grossLoss = -closedRows.filter((p) => (p.realizedPnl ?? 0) <= 0).reduce((a, p) => a + (p.realizedPnl ?? 0), 0);
+  // Pending PnL (fills not attributable yet) is not a zero: kept out of the statistics, counted apart.
+  const booked = closedRows.filter((p) => p.realizedPnl !== null);
+  const wins = booked.filter((p) => p.realizedPnl! > 0);
+  const grossWin = wins.reduce((a, p) => a + p.realizedPnl!, 0);
+  const grossLoss = -booked.filter((p) => p.realizedPnl! <= 0).reduce((a, p) => a + p.realizedPnl!, 0);
   return {
     key: src.key, label: src.label, mode: src.mode, strategy: src.strategy, exitRule: src.exitRule,
     expectation: EXPECTATIONS[src.key] ?? null,
@@ -69,10 +71,11 @@ export async function engineSnapshot(src: EngineSource, now: number) {
       series: thin(series, 240),
     },
     stats: {
-      closedTrades: closedRows.length, winRate: closedRows.length ? wins.length / closedRows.length : null,
+      closedTrades: booked.length, pendingPnl: closedRows.length - booked.length,
+      winRate: booked.length ? wins.length / booked.length : null,
       profitFactor: grossLoss > 0 ? grossWin / grossLoss : null,
-      avgR: closedRows.length ? closedRows.reduce((a, p) => a + (p.realizedPnl ?? 0) / (p.riskAmount || 1), 0) / closedRows.length : null,
-      netPnl: closedRows.reduce((a, p) => a + (p.realizedPnl ?? 0), 0),
+      avgR: booked.length ? booked.reduce((a, p) => a + p.realizedPnl! / (p.riskAmount || 1), 0) / booked.length : null,
+      netPnl: booked.reduce((a, p) => a + p.realizedPnl!, 0),
     },
     open: open.rows.map(position),
     closed: closedRows,

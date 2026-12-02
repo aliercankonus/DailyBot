@@ -27,8 +27,12 @@ for (const { bot, url } of dbs) {
   const pool = new pg.Pool({ connectionString: url, max: 2 });
   pool.on("error", () => {});
   try {
-    const trades = (await pool.query("SELECT realized_pnl, risk_amount, fees, exit_time FROM positions WHERE status = 'CLOSED' ORDER BY exit_time")).rows
-      .map((r) => ({ realizedPnl: Number(r.realized_pnl ?? 0), riskAmount: Number(r.risk_amount ?? 0), fees: Number(r.fees ?? 0), exitTime: Number(r.exit_time ?? 0) }));
+    const closedRows = (await pool.query("SELECT realized_pnl, risk_amount, fees, exit_time FROM positions WHERE status = 'CLOSED' ORDER BY exit_time")).rows;
+    // A closed trade whose PnL is still pending (fills not attributable yet) is not a zero: it is left out
+    // of the statistics and counted on its own (review 9d53654).
+    const pendingPnl = closedRows.filter((r) => r.realized_pnl === null).length;
+    const trades = closedRows.filter((r) => r.realized_pnl !== null)
+      .map((r) => ({ realizedPnl: Number(r.realized_pnl), riskAmount: Number(r.risk_amount ?? 0), fees: Number(r.fees ?? 0), exitTime: Number(r.exit_time ?? 0) }));
     const equity = (await pool.query("SELECT time, equity FROM equity ORDER BY time")).rows.map((r) => ({ time: Number(r.time), equity: Number(r.equity) }));
     const open = (await pool.query("SELECT symbol, side, quantity, entry_price, stop FROM positions WHERE status = 'OPEN' ORDER BY symbol")).rows;
     const errors = (await pool.query("SELECT kind, symbol, message, created_at FROM events WHERE level = 'error' ORDER BY created_at DESC LIMIT 5")).rows;
@@ -41,8 +45,9 @@ for (const { bot, url } of dbs) {
     console.log(`==================== ${bot} (${process.env[`REPORT_MODE_${bot}`] || "mode unknown"}): ${e?.label ?? "unknown engine"} ====================`);
     console.log(`period ${s.days.toFixed(1)} days | equity ${s.startEquity.toFixed(2)} -> ${s.endEquity.toFixed(2)} (${pct(s.returnPct, 2)}) | max DD ${pct(s.maxDrawdown)} (backtest max ${pct(e?.maxDrawdown ?? null)}) | vol ${pct(s.annualVol, 0)} (backtest ${pct(e?.annualVol ?? null, 0)})`);
     if (e?.tradesPer30d !== undefined || s.trades) {
-      console.log(`closed trades ${s.trades} (${num(s.tradesPer30d, 1)}/30d, backtest ${num(e?.tradesPer30d ?? null, 1)}) | win ${pct(s.winRate)} (backtest ${pct(e?.winRate ?? null)}) | PF ${num(s.profitFactor)} (backtest ${num(e?.profitFactor ?? null)}) | avg R ${num(s.avgR)} (backtest ${num(e?.avgR ?? null)}) | fees ${s.fees.toFixed(2)}`);
+      console.log(`closed trades ${s.trades} (${num(s.tradesPer30d, 1)}/30d, backtest ${num(e?.tradesPer30d ?? null, 1)}) | win ${pct(s.winRate)} (backtest ${pct(e?.winRate ?? null)}) | PF ${num(s.profitFactor)} (backtest ${num(e?.profitFactor ?? null)}) | avg R ${num(s.avgR)} (backtest ${num(e?.avgR ?? null)}) | fees ${s.fees.toFixed(2)}${pendingPnl ? ` | PnL pending: ${pendingPnl} closed trade(s) not in these numbers` : ""}`);
     }
+    else if (pendingPnl) console.log(`PnL pending: ${pendingPnl} closed trade(s), not in the statistics`);
     console.log(`open positions: ${open.length ? open.map((p) => `${p.symbol} ${p.side} ${Number(p.quantity)} @ ${Number(p.entry_price)} stop ${Number(p.stop)}`).join(" | ") : bot === "GLS" ? "kept on the exchange only (weight engine; see the paper account)" : "none"}`);
     console.log(`kill switch: ${ks?.on ? `ON (${ks.reason})` : "off"}`);
     console.log(`events last 7 days: ${kinds.map((k) => `${k.kind} ${k.n}`).join(", ") || "none"}`);

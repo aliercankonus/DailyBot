@@ -338,7 +338,7 @@ export class PaperExchange implements Exchange {
     }
 
     const fill: Fill = { orderId: `P${this.state.seq++}`, clientOrderId: p.clientOrderId, status: "FILLED", executedQty: qty, avgPrice: px };
-    this.apply(p.symbol, p.side, qty, px, Date.now());
+    this.apply(p.symbol, p.side, qty, px, Date.now(), p.clientOrderId);
     this.state.orders[p.clientOrderId] = fill;
     return fill;
   }
@@ -469,7 +469,7 @@ export class PaperExchange implements Exchange {
         this.removeStops((x) => x.id === c.s.id);
         this.state.cancelledStops = (this.state.cancelledStops ?? []).filter((x) => x.stop.id !== c.s.id);
         const qty = Math.min(c.s.quantity, cur.quantity);
-        if (qty > 0) this.apply(symbol, c.s.side, qty, px, Math.max(b.openTime, c.created));
+        if (qty > 0) this.apply(symbol, c.s.side, qty, px, Math.max(b.openTime, c.created), c.s.clientId);
       }
       if (liqHit && this.state.positions[symbol]) this.liquidate(symbol, Math.max(b.openTime, opened));
     }
@@ -500,7 +500,7 @@ export class PaperExchange implements Exchange {
               const px = x.side === "SELL" ? fillAt.price * (1 - this.cfg.slippage) : fillAt.price * (1 + this.cfg.slippage);
               this.removeStops((y) => y.id === x.id);
               const qty = Math.min(x.quantity, cur.quantity);
-              if (qty > 0) this.apply(symbol, x.side, qty, px, fillAt.time);
+              if (qty > 0) this.apply(symbol, x.side, qty, px, fillAt.time, x.clientId);
             }
           }
         }
@@ -550,13 +550,13 @@ export class PaperExchange implements Exchange {
   }
 
   /** Execute a fill. An opposite-side qty above the position closes it, then opens the rest. */
-  private apply(symbol: string, side: "BUY" | "SELL", qty: number, px: number, time: number) {
+  private apply(symbol: string, side: "BUY" | "SELL", qty: number, px: number, time: number, clientOrderId?: string) {
     const pos = this.state.positions[symbol];
     const opening = !pos || (pos.side === "LONG") === (side === "BUY");
     if (!opening) {
       const closeQty = Math.min(qty, pos.quantity);
       const realized = (pos.side === "LONG" ? px - pos.entryPrice : pos.entryPrice - px) * closeQty;
-      this.book(symbol, side, closeQty, px, time, realized);
+      this.book(symbol, side, closeQty, px, time, realized, clientOrderId);
       pos.quantity = Number((pos.quantity - closeQty).toFixed(12));
       if (pos.quantity <= 0) {
         delete this.state.positions[symbol];
@@ -577,12 +577,13 @@ export class PaperExchange implements Exchange {
       cur.entryPrice = (cur.entryPrice * cur.quantity + px * qty) / q;
       cur.quantity = q;
     }
-    this.book(symbol, side, qty, px, time, 0);
+    this.book(symbol, side, qty, px, time, 0, clientOrderId);
   }
 
-  private book(symbol: string, side: "BUY" | "SELL", qty: number, px: number, time: number, realized: number) {
+  private book(symbol: string, side: "BUY" | "SELL", qty: number, px: number, time: number, realized: number, clientOrderId?: string) {
     const fee = px * qty * this.cfg.takerFee;
     this.state.wallet += realized - fee;
-    (this.state.fills[symbol] ??= []).push({ time, price: px, qty, side, realizedPnl: realized, commission: fee });
+    // The client id of the order (or stop) behind the fill ties it to its position (src/engine/pnl.ts).
+    (this.state.fills[symbol] ??= []).push({ time, price: px, qty, side, realizedPnl: realized, commission: fee, ...(clientOrderId ? { clientOrderId } : {}) });
   }
 }
