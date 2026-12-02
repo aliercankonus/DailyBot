@@ -51,6 +51,8 @@ export class FakeExchange implements Exchange {
   failBalance = false;
   /** Commission charged on market fills as a fraction of notional (0 = none, the default). */
   commissionRate = 0;
+  /** Set to e.g. "BNB" to report the commission in another asset (like a BNB fee discount on Binance). */
+  commissionAsset: string | undefined = undefined;
   lastCandleLimit = 0;
   leverage: Record<string, number> = {};
   private seq = 1;
@@ -95,7 +97,7 @@ export class FakeExchange implements Exchange {
       this.positions[p.symbol] = { symbol: p.symbol, side: p.side === "BUY" ? "LONG" : "SHORT", quantity: p.quantity, entryPrice: px };
     }
     const orderId = `O${this.seq++}`;
-    (this.fills[p.symbol] ??= []).push({ time: this.now, price: px, qty, side: p.side, realizedPnl: realized, commission: px * qty * this.commissionRate, orderId, clientOrderId: p.clientOrderId });
+    (this.fills[p.symbol] ??= []).push({ time: this.now, price: px, qty, side: p.side, realizedPnl: realized, commission: px * qty * this.commissionRate, orderId, clientOrderId: p.clientOrderId, ...(this.commissionAsset ? { commissionAsset: this.commissionAsset } : {}) });
     const f: Fill = { orderId, clientOrderId: p.clientOrderId, status: qty < p.quantity - 1e-12 ? "PARTIALLY_FILLED" : "FILLED", executedQty: qty, avgPrice: this.zeroFillPrice ? 0 : px };
     this.orders.set(p.clientOrderId, f);
     return f;
@@ -132,7 +134,9 @@ export class FakeExchange implements Exchange {
     const pos = this.positions[symbol]!;
     const side = pos.side === "LONG" ? "SELL" : "BUY";
     const pnl = (pos.side === "LONG" ? price - pos.entryPrice : pos.entryPrice - price) * pos.quantity;
-    (this.fills[symbol] ??= []).push({ time: this.now, price, qty: pos.quantity, side, realizedPnl: pnl, commission: 0.5 });
+    // Like Binance: the stop's fill carries the stop's client id (the PnL chain needs it).
+    const stop = this.stops.find((s) => s.symbol === symbol);
+    (this.fills[symbol] ??= []).push({ time: this.now, price, qty: pos.quantity, side, realizedPnl: pnl, commission: 0.5, ...(stop ? { clientOrderId: stop.clientId, orderId: `stop-${stop.id}` } : {}) });
     delete this.positions[symbol];
     this.stops = this.stops.filter((s) => s.symbol !== symbol);
   }

@@ -544,7 +544,8 @@ export class BinanceFutures implements Exchange {
           out.push(row);
         }
         if (rows.length < 1000) break;
-        const last = Number(rows.at(-1).time);
+        // Page by the newest time in the page (not the last element): correct whatever order the rows come in.
+        const last = Math.max(...rows.map((x) => Number(x.time)));
         // Resume AT the last time (not +1): rows sharing that millisecond on the next page are kept, repeats skipped.
         if (last <= cursor) throw new Error("income history: a full page within one millisecond, cannot page further");
         cursor = last;

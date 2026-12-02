@@ -4,11 +4,12 @@ import { MemoryRepo } from "../src/db/repo.js";
 import { Engine, type EngineConfig } from "../src/engine/engine.js";
 import { BinanceFutures } from "../src/exchange/binanceFutures.js";
 import type { IncomeRow } from "../src/exchange/types.js";
-import { reconcileWallet, reconLines } from "../src/report/walletRecon.js";
+import { incomeCoverage, reconcileWallet, reconLines, type ReconContext } from "../src/report/walletRecon.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
 import { candlesFromCloses, FakeExchange, H4, uptrend } from "./helpers.js";
 
-const r = (type: string, amount: number, time = 10, asset = "USDT"): IncomeRow => ({ time, type, asset, amount, symbol: "BTCUSDT", tranId: `${type}${time}${amount}`, tradeId: "" });
+const r = (type: string, amount: number, time = 10, asset = "USDT", tradeId = ""): IncomeRow => ({ time, type, asset, amount, symbol: "BTCUSDT", tranId: `${type}${time}${amount}`, tradeId });
+const full = (o: Partial<ReconContext> = {}): ReconContext => ({ bookedNet: 0, notComparable: null, coverage: { matched: 1, fills: 1, missing: [], mismatched: [], unattributed: [] }, truncated: false, ...o });
 
 describe("reconcileWallet", () => {
   it("explains the wallet change by category: realized + funding - fees + deposits - withdrawals + other", () => {
@@ -23,23 +24,69 @@ describe("reconcileWallet", () => {
     expect(w.otherAssets).toEqual({ BNB: { COMMISSION: -0.01 } }); // listed, never mixed into the USDT wallet
     expect(w.tradeNet).toBeCloseTo(39.91, 9);
     expect(w.residual).toBeCloseTo(0, 9); // the row at t=99 is outside the window
-    const lines = reconLines(w, { net: 39.91, comparable: true, why: null });
-    expect(lines[0]).toContain("every movement explained");
+    const lines = reconLines(w, full({ bookedNet: 39.91 }));
+    expect(lines[0]).toContain("residual 0.00");
     expect(lines[0]).toContain("deposits 100.00 - withdrawals 30.00");
     expect(lines[1]).toContain("BNB");
-    expect(lines[2]).toContain("| matches");
+    // A BNB commission is never converted or added: the verdict is not a match.
+    expect(lines.at(-1)).toMatch(/NOT MATCHED .*other assets not valued in USDT/);
   });
 
   it("a deposit makes a plain wallet match impossible to fake: the transfer is shown, the trade part is compared alone", () => {
     // Wallet +38.59 from trades and a 50 USDT deposit: the old check (wallet change vs booked) would say 88.59 vs 38.59.
     const w = reconcileWallet([r("REALIZED_PNL", 40), r("COMMISSION", -1.41), r("TRANSFER", 50)], { since: 0, until: 50, walletStart: 5000, walletEnd: 5088.59 });
     expect(w.residual).toBeCloseTo(0, 9);
-    expect(reconLines(w, { net: 38.59, comparable: true, why: null })[1]).toContain("| matches");
+    expect(reconLines(w, full({ bookedNet: 38.59 })).at(-1)).toMatch(/^  verdict: MATCH/);
     // An unexplained movement (no income row for it) is flagged.
     const bad = reconcileWallet([r("REALIZED_PNL", 40), r("COMMISSION", -1.41)], { since: 0, until: 50, walletStart: 5000, walletEnd: 5088.59 });
     expect(bad.residual).toBeCloseTo(50, 9);
-    expect(reconLines(bad, { net: 38.59, comparable: true, why: null })[0]).toContain("CHECK: unexplained wallet movement");
-    expect(reconLines(bad, { net: 30, comparable: true, why: null })[1]).toContain("CHECK: does not match");
+    expect(reconLines(bad, full({ bookedNet: 38.59 }))[0]).toContain("CHECK: unexplained wallet movement");
+    expect(reconLines(bad, full({ bookedNet: 38.59 })).at(-1)).toMatch(/NOT MATCHED/);
+    expect(reconLines(w, full({ bookedNet: 30 })).at(-1)).toMatch(/NOT MATCHED .*booked net differs/);
+    expect(reconLines(w, full({ bookedNet: 38.59, truncated: true })).at(-1)).toMatch(/NOT MATCHED .*truncated/);
+    expect(reconLines(w, full({ bookedNet: 38.59, coverage: null })).at(-1)).toMatch(/NOT MATCHED/);
+    expect(reconLines(w, full({ bookedNet: 38.59, notComparable: "1 position(s) open" })).at(-1)).toMatch(/NOT MATCHED .*position/);
+  });
+});
+
+describe("ledger vs booked fills, one by one (partial data never matches)", () => {
+  const fills = [
+    { position: "p1", tradeId: "11", commission: 0.5, realizedPnl: 0 },
+    { position: "p1", tradeId: "12", commission: 0.6, realizedPnl: 40 },
+  ];
+  const funding = [{ position: "p1", id: "F1", amount: -0.1 }];
+  const ledger = () => [r("COMMISSION", -0.5, 1, "USDT", "11"), r("COMMISSION", -0.6, 2, "USDT", "12"), r("REALIZED_PNL", 40, 2, "USDT", "12"), { ...r("FUNDING_FEE", -0.1, 3), tranId: "F1" }];
+
+  it("matches every booked fill and funding row to its ledger row", () => {
+    expect(incomeCoverage(ledger(), fills, funding)).toEqual({ matched: 2, fills: 2, missing: [], mismatched: [], unattributed: [] });
+  });
+
+  it("a ledger page that came back short (rows missing) is named, so the verdict cannot be a match", () => {
+    const short = ledger().filter((x) => !(x.type === "REALIZED_PNL"));
+    const c = incomeCoverage(short, fills, funding);
+    expect(c.missing).toEqual(["realized PnL row of trade 12"]);
+    const noFunding = incomeCoverage(ledger().filter((x) => x.type !== "FUNDING_FEE"), fills, funding);
+    expect(noFunding.missing).toEqual(["funding row F1"]);
+    const w = reconcileWallet(short, { since: 0, until: 50, walletStart: 5000, walletEnd: 4998.8 });
+    expect(w.residual).toBeCloseTo(0, 9); // the wallet sum alone would look fine with 40 USDT missing on both sides...
+    expect(reconLines(w, full({ bookedNet: -1.2, coverage: c })).at(-1)).toMatch(/NOT MATCHED .*ledger and booked fills differ/); // ...the row match does not
+  });
+
+  it("names different amounts, ledger rows of no booked trade, and fills without ids", () => {
+    const l = ledger();
+    l[0] = { ...l[0]!, amount: -0.55 };
+    l.push(r("COMMISSION", -0.2, 4, "USDT", "99"), { ...r("FUNDING_FEE", 0.3, 5), tranId: "F9" });
+    const c = incomeCoverage(l, [...fills, { position: "p2", tradeId: null, commission: 0.1, realizedPnl: 0 }], funding);
+    expect(c.mismatched).toEqual(["trade 11 commission 0.5 vs ledger 0.55"]);
+    expect(c.unattributed).toEqual(["ledger trade 99", "ledger funding F9 (BTCUSDT 0.3)"]);
+    expect(c.missing).toEqual(["fill of p2 without a trade id"]);
+  });
+
+  it("a BNB-paid commission is compared in BNB, never mixed with USDT", () => {
+    const c = incomeCoverage([r("COMMISSION", -0.001, 1, "BNB", "11")], [{ position: "p1", tradeId: "11", commission: 0.001, commissionAsset: "BNB", realizedPnl: 0 }], []);
+    expect(c.matched).toBe(1);
+    const w = reconcileWallet([r("COMMISSION", -0.001, 1, "BNB", "11")], { since: 0, until: 50, walletStart: 5000, walletEnd: 5000 });
+    expect([w.fees, w.otherAssets]).toEqual([0, { BNB: { COMMISSION: -0.001 } }]);
   });
 });
 
@@ -65,6 +112,34 @@ describe("Binance income history", () => {
     expect(rows).toHaveLength(1002); // 1000 + the transfer sharing the last millisecond + funding in the 2nd window
     expect(rows.filter((x) => x.type === "TRANSFER")[0]!.amount).toBe(25);
     expect(rows.at(-1)!.type).toBe("FUNDING_FEE");
+  });
+
+  it("windows are contiguous (a row at a window's last millisecond and at the next one are both read), pages in any order", async () => {
+    const WEEK = 7 * 86_400_000, now = Date.now(), since = now - 10 * 86_400_000;
+    const all = [since + WEEK - 1, since + WEEK].map((time, i) => ({ incomeType: "FUNDING_FEE", asset: "USDT", income: "0.1", time, tranId: i, symbol: "X" }));
+    // A full first page returned newest-first: paging must continue from the newest time, not the last element.
+    const page1 = Array.from({ length: 1000 }, (_, i) => ({ incomeType: "COMMISSION", asset: "USDT", income: "-0.01", time: since + 999 - i, tranId: 100 + i, tradeId: 100 + i, symbol: "X" }));
+    const impl = (async (url: string) => {
+      const p = new URL(url).searchParams;
+      const a = Number(p.get("startTime")), b = Number(p.get("endTime"));
+      let body: unknown[] = all.filter((x) => x.time >= a && x.time <= b);
+      if (a === since) body = page1;
+      else if (a === since + 999) body = [page1[0], ...body];
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as unknown as typeof fetch;
+    const c = new BinanceFutures({ apiKey: "k", apiSecret: "s", baseUrl: "https://x.test", fetchImpl: impl, sleepImpl: async () => {} });
+    const rows = await c.getIncome(since, now);
+    expect(rows.filter((x) => x.type === "FUNDING_FEE").map((x) => x.time)).toEqual([since + WEEK - 1, since + WEEK]);
+    expect(rows.filter((x) => x.type === "COMMISSION")).toHaveLength(1000);
+  });
+
+  it("never truncates: more pages than the limit throws", async () => {
+    const impl = (async (url: string) => {
+      const a = Number(new URL(url).searchParams.get("startTime"));
+      return new Response(JSON.stringify(Array.from({ length: 1000 }, (_, i) => ({ incomeType: "COMMISSION", asset: "USDT", income: "-1", time: a + i + 1, tranId: `${a}-${i}` }))), { status: 200 });
+    }) as unknown as typeof fetch;
+    const c = new BinanceFutures({ apiKey: "k", apiSecret: "s", baseUrl: "https://x.test", fetchImpl: impl, sleepImpl: async () => {} });
+    await expect(c.getIncome(Date.now() - 86_400_000, Date.now())).rejects.toThrow(/page limit/);
   });
 
   it("refuses an unreadable row instead of reconciling around it, and reports the wallet balance", async () => {

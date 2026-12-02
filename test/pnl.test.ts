@@ -356,12 +356,99 @@ describe("owner 2026-12-02: audited PnL corrections", () => {
     expect(r.ambiguous).toMatch(/commission paid in BNB/);
   });
 
+  it("a deleted correction is reported, never recreated (owner 2026-12-02 C)", async () => {
+    const { ex, repo, mk, truth } = await closedTrade();
+    const approved = [{ positionId: "P1", expectedNet: truth, approvedBy: "owner test" }];
+    ex.now += 60_000;
+    await mk(approved).tick();
+    expect(repo.corrections).toHaveLength(1);
+    repo.corrections.length = 0; // someone deletes the row
+    ex.now += 60_000;
+    await mk(approved).tick();
+    expect(repo.corrections).toHaveLength(0);
+    expect(repo.events.filter((e) => e.kind === "PNL_CORRECTED")).toHaveLength(1);
+    expect(repo.events.some((e) => e.kind === "PNL_CORRECTION_MISSING")).toBe(true);
+    expect((repo.events.filter((e) => e.kind === "PNL_AUDIT").at(-1)!.data as any).corrected).toBeNull();
+  });
+
+  it("two engines starting at the same time write one correction (no duplicate, one PNL_CORRECTED)", async () => {
+    const { ex, repo, mk, truth } = await closedTrade();
+    const approved = [{ positionId: "P1", expectedNet: truth, approvedBy: "owner test" }];
+    ex.now += 60_000;
+    await Promise.all([mk(approved).tick(), mk(approved).tick(), mk(approved).tick()]);
+    expect(repo.corrections).toHaveLength(1);
+    expect(repo.events.filter((e) => e.kind === "PNL_CORRECTED")).toHaveLength(1);
+  });
+
+  it("a stale correction is never silently applied: listed as stale and the statistics source uses the booked number", async () => {
+    const { ex, repo, mk, truth, booked } = await closedTrade();
+    ex.now += 60_000;
+    await mk([{ positionId: "P1", expectedNet: truth, approvedBy: "owner test" }]).tick();
+    repo.positions[0]!.fees = (repo.positions[0]!.fees ?? 0) + 0.01;
+    const c = (await repo.listPnlCorrections())[0]!;
+    expect(c.valid).toBe(false);
+    expect(repo.positions[0]!.realizedPnl).toBe(booked);
+  });
+
   it("is refused when the fresh computation does not reproduce the approved number", async () => {
     const { ex, repo, mk, truth } = await closedTrade();
     ex.now += 60_000;
     await mk([{ positionId: "P1", expectedNet: truth + 0.01, approvedBy: "owner test" }]).tick();
     expect(repo.corrections).toHaveLength(0);
     expect(repo.events.some((e) => e.kind === "PNL_CORRECTION_REFUSED")).toBe(true);
+  });
+});
+
+describe("owner 2026-12-02 A: one missing link of the exchange chain keeps the PnL pending", () => {
+  const cfg: EngineConfig = {
+    symbols: ["BTCUSDT"], interval: "4h", intervalMs: H4, riskPerTrade: 0.01, maxLeverage: 3,
+    maxOpenPositions: 3, dailyLossLimit: 0.03, maxDrawdown: 0.15, maxCandleDelayMs: 15 * 60_000, roundTripCostPct: 0.002,
+  };
+  const base = createTrendBreakout();
+  const candles = candlesFromCloses(uptrend());
+  const signalIdx = (() => {
+    for (let i = base.warmup; i <= candles.length; i++) if (base.evaluate("BTCUSDT", candles.slice(0, i))) return i - 1;
+    throw new Error("fixture never signals");
+  })();
+  async function stopOut(mutate: (ex: FakeExchange) => void) {
+    const ex = new FakeExchange();
+    ex.candles.BTCUSDT = candles;
+    ex.commissionRate = 0.0005;
+    const repo = new MemoryRepo();
+    const e = new Engine({ exchange: ex, repo, strategy: base, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => "P1", sleep: async () => {} });
+    ex.now = candles[signalIdx]!.closeTime + 60_000; ex.mark.BTCUSDT = candles[signalIdx]!.close;
+    await e.tick();
+    ex.now += 60_000;
+    ex.triggerStop("BTCUSDT", ex.stops[0]!.stopPrice);
+    mutate(ex);
+    await e.tick();
+    return repo;
+  }
+
+  it("control: the stop fill carries the stop's client id -> booked", async () => {
+    const repo = await stopOut(() => {});
+    expect(repo.positions[0]!.status).toBe("CLOSED");
+    expect(repo.positions[0]!.realizedPnl).not.toBeNull();
+  });
+
+  it("stop fill tied to an algo stop whose exchange record is missing -> pending", async () => {
+    const repo = await stopOut((ex) => { ex.fills.BTCUSDT!.at(-1)!.algoId = "9001"; });
+    expect(repo.positions[0]!.status).toBe("CLOSED");
+    expect(repo.positions[0]!.realizedPnl).toBeNull();
+    expect(repo.events.find((e) => e.kind === "PNL_AMBIGUOUS")!.message).toMatch(/exchange chain incomplete: .*algo stop 9001.*record is missing/);
+  });
+
+  it("the exchange reports trade ids but one fill has none -> pending", async () => {
+    const repo = await stopOut((ex) => { ex.fills.BTCUSDT!.forEach((f, i) => { if (i === 0) f.tradeId = "1"; }); });
+    expect(repo.positions[0]!.realizedPnl).toBeNull();
+    expect(repo.events.find((e) => e.kind === "PNL_AMBIGUOUS")!.message).toMatch(/has no exchange trade id/);
+  });
+
+  it("commission paid in BNB -> pending, never booked with the fee as zero", async () => {
+    const ex0 = (ex: FakeExchange) => { for (const f of ex.fills.BTCUSDT!) { f.commissionAsset = "BNB"; } };
+    const repo = await stopOut(ex0);
+    expect(repo.positions[0]!.realizedPnl).toBeNull();
+    expect(repo.events.find((e) => e.kind === "PNL_AMBIGUOUS")!.message).toMatch(/commission paid in BNB/);
   });
 });
 

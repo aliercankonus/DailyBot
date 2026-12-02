@@ -12,6 +12,7 @@ import { floorToStep } from "../risk/precision.js";
 import { STRATEGY_WINDOW, type Strategy } from "../strategy/types.js";
 import { attachFunding } from "../data/funding.js";
 import { reconcileWallet } from "../report/walletRecon.js";
+import { evidenceChecks, type TradeEvidence } from "../report/tradeEvidence.js";
 import { APPROVED_PNL_CORRECTIONS, CORRECTION_TOLERANCE, PNL_CALC_VERSION, type ApprovedCorrection } from "./pnlCorrections.js";
 import { entryClientIds, FILL_SKEW_MS, nextPosition, positionIds, positionPnl, verifiedEntryQty, type PositionPnl } from "./pnl.js";
 import type { Notifier } from "../notify/notifier.js";
@@ -618,7 +619,7 @@ export class Engine {
       }
     }
     const entryQty = verifiedEntryQty(pos, entryOrder);
-    const pnl = positionPnl(pos, fills, funding, {
+    let pnl = positionPnl(pos, fills, funding, {
       owner, entryQty,
       nextEntryTime: next?.entryTime ?? Infinity, nextOwner: next ? positionIds(next, this.prefix, iv) : undefined,
     });
@@ -634,6 +635,16 @@ export class Engine {
         : funding.filter((x) => x.time >= pos.entryTime && x.time <= pnl.exitTime!).map((x) => ({ id: x.id ?? null, time: x.time, amount: x.amount })),
       calcVersion: PNL_CALC_VERSION,
     };
+    // Owner 2026-12-02: a number is final only when every link of the exchange chain holds (algo stop ->
+    // actualOrderId -> exit fill -> clientAlgoId -> position; ids, quantities, commissions, funding).
+    // One missing link keeps it pending, so the statistics never contain a number the chain cannot prove.
+    if (pnl.net !== null && !pnl.ambiguous) {
+      const issues = evidenceChecks(this.lastEvidence as unknown as TradeEvidence, { requireTradeIds: pnl.fills.some((f) => f.tradeId !== undefined) });
+      if (issues.length) {
+        pnl = { ...pnl, ambiguous: `exchange chain incomplete: ${issues.join("; ")}`, net: null };
+        this.lastEvidence = { ...this.lastEvidence, ambiguous: pnl.ambiguous, net: null };
+      }
+    }
     if (pnl.ambiguous) await ev("warn", "PNL_AMBIGUOUS", pos.symbol, `position ${pos.id}: ${pnl.ambiguous}; PnL stays pending`, this.lastEvidence);
     // The fills behind every booked number, to compare with the exchange's own order history.
     else if (pnl.net !== null) await ev("info", "PNL_FILLS", pos.symbol, `position ${pos.id}: net ${pnl.net.toFixed(4)} from ${pnl.fills.length} fills`, this.lastEvidence);
@@ -710,7 +721,8 @@ export class Engine {
     const others = Object.keys(w.otherAssets).length ? `; other assets: ${JSON.stringify(w.otherAssets)}` : "";
     await this.event(ok ? "info" : "warn", "WALLET_RECON", null,
       `wallet ${w.walletStart.toFixed(2)} -> ${w.walletEnd.toFixed(2)} = realized ${w.realized.toFixed(4)} + funding ${w.funding.toFixed(4)} - fees ${w.fees.toFixed(4)} + deposits ${w.deposits.toFixed(2)} - withdrawals ${w.withdrawals.toFixed(2)} + other ${w.otherTotal.toFixed(4)}, residual ${w.residual.toFixed(4)}${heldAtStart ? " (NOT comparable: a position was open at the starting snapshot)" : ""}${others}`,
-      { ...w, openPositions: open.length, heldAtStart, incomeRows: rows.slice(-200) });
+      // All rows are kept (the report matches them one by one against the booked fills); a cut list is flagged.
+      { ...w, openPositions: open.length, heldAtStart, incomeRows: rows.slice(0, INCOME_ROWS_KEPT), incomeRowsTruncated: rows.length > INCOME_ROWS_KEPT });
   }
 
   /**
@@ -721,6 +733,17 @@ export class Engine {
   private async applyApprovedCorrection(p: PositionRow, pnl: PositionPnl | null, evidence: Record<string, unknown> | null): Promise<void> {
     const approved = (this.d.approvedCorrections ?? APPROVED_PNL_CORRECTIONS).find((a) => a.positionId === p.id);
     if (!approved || p.realizedPnl === null) return;
+    // Written once, ever: the marker outlives the row, so a deleted correction is reported, never recreated.
+    const marker = `pnlCorrection:${p.id}:${PNL_CALC_VERSION}`;
+    const existing = (await this.d.repo.listPnlCorrections()).some((c) => c.positionId === p.id && c.calcVersion === PNL_CALC_VERSION);
+    if (existing) {
+      if (!(await this.d.repo.getState(marker))) await this.d.repo.setState(marker, { at: this.now() });
+      return;
+    }
+    if (await this.d.repo.getState(marker)) {
+      await this.event("warn", "PNL_CORRECTION_MISSING", p.symbol, `position ${p.id}: the correction written earlier (${PNL_CALC_VERSION}) is gone from pnl_corrections; not recreated, the booked number is used until the owner decides again`);
+      return;
+    }
     if (!pnl || pnl.net === null || !pnl.flat || pnl.ambiguous !== null || evidence?.verifiedEntryQty == null) {
       await this.event("warn", "PNL_CORRECTION_REFUSED", p.symbol, `position ${p.id}: approved correction not applied, the fills do not verify now (${pnl?.ambiguous ?? "pending"})`, evidence);
       return;
@@ -734,6 +757,7 @@ export class Engine {
       oldFees: p.fees, newFees: pnl.fees, evidence, approvedBy: approved.approvedBy, createdAt: this.now(),
     });
     if (written) {
+      await this.d.repo.setState(marker, { at: this.now() });
       await this.event("info", "PNL_CORRECTED", p.symbol, `position ${p.id}: ${p.realizedPnl} -> ${pnl.net} (${(pnl.net - p.realizedPnl).toFixed(8)}), ${PNL_CALC_VERSION}, ${approved.approvedBy}; booked row kept`, evidence);
     }
   }
@@ -1490,6 +1514,7 @@ const WALLET_RECON_EVERY_MS = 86_400_000;
 const INCOME_HISTORY_MS = 85 * 86_400_000;
 const WALLET_RECON_TOLERANCE = 0.01;
 const WALLET_RECON_BUDGET_MS = 20_000;
+const INCOME_ROWS_KEPT = 5000;
 const WALLET_RECON_STATE = "walletReconAt";
 const PNL_SWEEP_MS = 5 * 60_000;
 const PNL_RETRY_WINDOW_MS = 14 * 86_400_000;

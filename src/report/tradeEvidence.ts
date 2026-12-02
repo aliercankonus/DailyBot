@@ -14,8 +14,13 @@ export interface TradeEvidence {
 const iso = (ms: number) => new Date(ms).toISOString().replace(".000Z", "Z");
 const QTY_EPS = 1e-9;
 
-/** Checks every link of the chain; each failed link is named (no silent pass). */
-export function evidenceChecks(e: TradeEvidence): string[] {
+/**
+ * Checks every link of the chain; each failed link is named (no silent pass). The engine runs this before
+ * booking: any issue keeps the PnL pending (PNL_AMBIGUOUS). `requireTradeIds`: the exchange reports trade
+ * ids (Binance), so a fill without one is a missing link; the paper exchange has none.
+ */
+export function evidenceChecks(e: TradeEvidence, o: { requireTradeIds?: boolean } = {}): string[] {
+  const requireTradeIds = o.requireTradeIds ?? true;
   const issues: string[] = [];
   const opening = e.side === "LONG" ? "BUY" : "SELL";
   const entries = e.fills.filter((f) => f.side === opening), exits = e.fills.filter((f) => f.side !== opening);
@@ -26,9 +31,15 @@ export function evidenceChecks(e: TradeEvidence): string[] {
     if (Math.abs(q(exits) - e.verifiedEntryQty) > QTY_EPS) issues.push(`exit fills ${q(exits)} vs entry ${e.verifiedEntryQty}`);
   }
   for (const f of e.fills) {
-    if (!f.tradeId) issues.push(`fill at ${iso(f.time)} has no exchange trade id`);
+    if (requireTradeIds && !f.tradeId) issues.push(`fill at ${iso(f.time)} has no exchange trade id`);
     if (!f.clientOrderId) issues.push(`fill ${f.tradeId ?? iso(f.time)} has no client id (not tied to the position by id)`);
     if (f.commissionAsset && f.commissionAsset !== "USDT") issues.push(`fill ${f.tradeId} commission in ${f.commissionAsset}`);
+  }
+  // An exit fill produced by an algo stop needs that stop's exchange record, triggered into exactly this order.
+  for (const f of exits.filter((x) => x.algoId)) {
+    if (!e.stop) issues.push(`exit fill ${f.tradeId ?? iso(f.time)} came from algo stop ${f.algoId} but the stop's exchange record is missing`);
+    else if (e.stop.id !== f.algoId) issues.push(`exit fill ${f.tradeId ?? iso(f.time)} algo stop ${f.algoId} is not the position's stop ${e.stop.id}`);
+    else if (e.stop.triggeredOrderId !== f.orderId) issues.push(`exit fill ${f.tradeId ?? iso(f.time)} order ${f.orderId} is not the stop's actualOrderId ${e.stop.triggeredOrderId ?? "none"}`);
   }
   if (e.stop?.triggeredOrderId) {
     const byStop = exits.filter((f) => f.orderId === e.stop!.triggeredOrderId);
@@ -44,6 +55,7 @@ export function evidenceChecks(e: TradeEvidence): string[] {
   if (Math.abs(fees - e.fees) > 1e-9) issues.push("commissions do not add up to the fee total");
   if (e.net !== null && e.funding !== null && Math.abs(e.realized - e.fees + e.funding - e.net) > 1e-9) issues.push("net != realized - fees + funding");
   if (e.ambiguous) issues.push(`ambiguous: ${e.ambiguous}`);
+  if (e.fills.length && e.net === null && !e.ambiguous && e.flat) issues.push("net not computed");
   return issues;
 }
 
