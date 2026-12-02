@@ -32,7 +32,7 @@ export class MarketDataSplit implements Exchange {
   // order nor the stop record on the testnet rehearsal (found by the PnL audit, 2026-12-02).
   getOrder(symbol: string, clientOrderId: string) { return this.trading.getOrder ? this.trading.getOrder(symbol, clientOrderId) : Promise.resolve(null); }
   describeStop(symbol: string, id: string) { return this.trading.describeStop ? this.trading.describeStop(symbol, id) : Promise.resolve(null); }
-  getIncome(sinceMs: number, untilMs: number) {
-    return this.trading.getIncome ? this.trading.getIncome(sinceMs, untilMs) : Promise.reject(new Error("income history not supported by the trading exchange"));
+  getIncome(sinceMs: number, untilMs: number, deadline?: number) {
+    return this.trading.getIncome ? this.trading.getIncome(sinceMs, untilMs, deadline) : Promise.reject(new Error("income history not supported by the trading exchange"));
   }
 }

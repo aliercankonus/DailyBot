@@ -73,6 +73,7 @@ describe("Binance income history", () => {
     const c = new BinanceFutures({ apiKey: "k", apiSecret: "s", baseUrl: "https://x.test", fetchImpl: impl, sleepImpl: async () => {} });
     await expect(c.getIncome(Date.now() - 1000, Date.now())).rejects.toThrow(/unreadable/);
     expect(await c.getBalance()).toEqual({ equity: 5040, available: 5000, wallet: 5038.59 });
+    await expect(c.getIncome(Date.now() - 1000, Date.now(), Date.now() - 1)).rejects.toThrow(/time budget/);
   });
 });
 
@@ -114,6 +115,11 @@ describe("engine wallet reconciliation", () => {
     ex.now += 86_400_000;
     await e.tick();
     expect(recon(repo)).toHaveLength(2);
+    // A restarted engine keeps the daily rhythm (last attempt in bot_state): no burst of reads on restart.
+    const again = new Engine({ exchange: ex, repo, strategy: { ...createTrendBreakout(), evaluate: () => null }, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => "P2", sleep: async () => {} });
+    ex.now += 60_000;
+    await again.tick();
+    expect(asked).toHaveLength(2);
   });
 
   it("warns on an unexplained movement and when a position was open at the starting snapshot", async () => {
@@ -128,6 +134,15 @@ describe("engine wallet reconciliation", () => {
     const ev = recon(b.repo)[0]!;
     expect(ev.level).toBe("warn");
     expect((ev.data as any).heldAtStart).toBe(true);
+  });
+
+  it("an income read failure does not degrade the tick", async () => {
+    const { ex, repo, e } = setup([], 5000);
+    ex.getIncome = async () => { throw new Error("418 banned"); };
+    const res = await e.tick();
+    expect(repo.events.some((x) => x.kind === "WALLET_RECON_FAILED")).toBe(true);
+    expect(res.healthy).toBe(true);
+    expect(res.status).toBe("healthy");
   });
 
   it("is skipped without the exchange's wallet balance (paper)", async () => {

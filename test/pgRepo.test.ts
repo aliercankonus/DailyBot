@@ -135,28 +135,35 @@ describe.skipIf(!url)("PgRepo (postgres)", () => {
     expect(await valid("h1")).toBe(false);
   });
 
-  it("backfills the hashes of corrections written before them, only while the booked row still holds the corrected originals", async () => {
+  it("backfills the hashes of the two approved corrections written before them, nothing else", async () => {
     const { BACKFILL_HASHES_SQL } = await import("../src/db/corrections.js");
+    const { APPROVED_PNL_CORRECTIONS } = await import("../src/engine/pnlCorrections.js");
     const sql = await readFile(new URL("../src/db/schema.sql", import.meta.url), "utf8");
-    expect(sql).toContain(BACKFILL_HASHES_SQL(Date.UTC(2026, 11, 3)).trim() + ";"); // schema.sql = generated statement
+    expect(sql).toContain(BACKFILL_HASHES_SQL(Date.UTC(2026, 11, 3), APPROVED_PNL_CORRECTIONS).trim() + ";"); // schema.sql = generated statement
+    const [A, B] = APPROVED_PNL_CORRECTIONS.map((a) => a.positionId) as [string, string];
     const base = { symbol: "E", side: "LONG" as const, status: "CLOSED" as const, quantity: 1, entryPrice: 100, entryTime: 1,
       entryCandleOpenTime: 0, initialStop: 90, stop: 90, stopOrderId: null, leverage: 2, riskAmount: 10, exitPrice: 110, exitTime: 2,
       exitReason: "X", realizedPnl: 10, fees: null, strategy: "t", plannedRisk: null, entryQuantity: null };
-    await repo.insertPosition({ ...base, id: "b1" });
-    await repo.insertPosition({ ...base, id: "b2", realizedPnl: 12 }); // booked row no longer the original
-    await repo.insertPosition({ ...base, id: "b3" });
-    const legacy = (id: string, createdAt: number) => pool.query(
+    await repo.insertPosition({ ...base, id: A });
+    await repo.insertPosition({ ...base, id: B, realizedPnl: 12 }); // booked row no longer the corrected original
+    await repo.insertPosition({ ...base, id: "not-approved" });
+    const legacy = (id: string, net: number, createdAt = Date.UTC(2026, 11, 2, 22, 32), evNet = net) => pool.query(
       `INSERT INTO pnl_corrections (position_id,calc_version,old_pnl,new_pnl,delta,old_fees,new_fees,evidence,approved_by,created_at)
-       VALUES ($1,'v',10,9,-1,NULL,1,'{"a":1}',$2,$3)`, [id, "owner", createdAt]);
-    await legacy("b1", Date.UTC(2026, 11, 2, 22, 32));
-    await legacy("b2", Date.UTC(2026, 11, 2, 22, 32));
-    await legacy("b3", Date.UTC(2026, 11, 3, 1)); // after the cutoff: never blessed by the backfill
-    const before = await repo.listPnlCorrections();
-    expect(["b1", "b2", "b3"].map((id) => before.find((c) => c.positionId === id)!.valid)).toEqual([false, false, false]);
+       VALUES ($1,'legacy',10,$2,0,NULL,1,$3,'owner',$4)`, [id, net, JSON.stringify({ net: evNet }), createdAt]);
+    const exp = (id: string) => APPROVED_PNL_CORRECTIONS.find((a) => a.positionId === id)!.expectedNet;
+    await legacy(A, exp(A));
+    await legacy(B, exp(B));
+    await legacy("not-approved", 9);
+    const valid = async () => Object.fromEntries((await repo.listPnlCorrections()).filter((c) => c.calcVersion === "legacy").map((c) => [c.positionId, c.valid]));
+    expect(await valid()).toEqual({ [A]: false, [B]: false, "not-approved": false });
     await pool.query(sql); // migration (idempotent)
     await pool.query(sql);
-    const after = await repo.listPnlCorrections();
-    expect(["b1", "b2", "b3"].map((id) => after.find((c) => c.positionId === id)!.valid)).toEqual([true, false, false]);
+    expect(await valid()).toEqual({ [A]: true, [B]: false, "not-approved": false });
+    // A record edited before the migration (number differs from the approval) is never blessed.
+    await pool.query("DELETE FROM pnl_corrections WHERE calc_version = 'legacy'");
+    await legacy(A, exp(A) + 1);
+    await pool.query(sql);
+    expect(await valid()).toEqual({ [A]: false });
   });
 
   it("keeps one IN_POSITION row per symbol and candle; other gates may repeat", async () => {

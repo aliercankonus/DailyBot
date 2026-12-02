@@ -212,7 +212,7 @@ export class Engine {
         const v = Reflect.get(target, prop, recv);
         if (typeof v !== "function") return v;
         // Funding reads are informational (their failure is handled and flagged where used).
-        const informational = prop === "getFundingHistory" || prop === "getFundingFees";
+        const informational = prop === "getFundingHistory" || prop === "getFundingFees" || prop === "getIncome";
         return (...args: unknown[]) => {
           const gen = this.gen;
           return Promise.resolve().then(() => (v as (...a: unknown[]) => unknown).apply(target, args))
@@ -689,8 +689,11 @@ export class Engine {
   private async reconcileWallet(balance: AccountBalance, balanceAt: number): Promise<void> {
     const ex = this.d.exchange;
     if (!ex.getIncome || balance.wallet === undefined) return;
-    if (this.walletReconAt !== null && balanceAt - this.walletReconAt < WALLET_RECON_EVERY_MS) return;
+    // The last attempt is kept in bot_state too: a restart loop never repeats the (weight-30 per page) reads.
+    this.walletReconAt ??= (await this.d.repo.getState<{ at: number }>(WALLET_RECON_STATE))?.at ?? 0;
+    if (balanceAt - this.walletReconAt < WALLET_RECON_EVERY_MS) return;
     this.walletReconAt = balanceAt; // a failure is retried at the next interval, never every tick
+    await this.d.repo.setState(WALLET_RECON_STATE, { at: balanceAt });
     const anchor = await this.d.repo.firstEquity();
     if (!anchor) return;
     if (balanceAt - anchor.time > INCOME_HISTORY_MS) {
@@ -700,7 +703,8 @@ export class Engine {
     // The first snapshot is a wallet balance only if no position was open then (equity = wallet + unrealized).
     const open = await this.d.repo.listOpenPositions();
     const heldAtStart = [...(await this.d.repo.listClosedSince(anchor.time)), ...open].some((p) => p.entryTime < anchor.time);
-    const rows = await ex.getIncome(anchor.time, balanceAt);
+    // Bounded: a slow (not failing) exchange must not hold the tick and the next stop/exit work.
+    const rows = await ex.getIncome(anchor.time, balanceAt, this.now() + WALLET_RECON_BUDGET_MS);
     const w = reconcileWallet(rows, { since: anchor.time, until: balanceAt, walletStart: anchor.equity, walletEnd: balance.wallet });
     const ok = !heldAtStart && Math.abs(w.residual) < WALLET_RECON_TOLERANCE;
     const others = Object.keys(w.otherAssets).length ? `; other assets: ${JSON.stringify(w.otherAssets)}` : "";
@@ -1485,6 +1489,8 @@ const WALLET_RECON_EVERY_MS = 86_400_000;
 /** Binance keeps income history for about 3 months. */
 const INCOME_HISTORY_MS = 85 * 86_400_000;
 const WALLET_RECON_TOLERANCE = 0.01;
+const WALLET_RECON_BUDGET_MS = 20_000;
+const WALLET_RECON_STATE = "walletReconAt";
 const PNL_SWEEP_MS = 5 * 60_000;
 const PNL_RETRY_WINDOW_MS = 14 * 86_400_000;
 /**

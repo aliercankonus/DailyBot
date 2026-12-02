@@ -42,12 +42,17 @@ export const CORRECTION_VALID_SQL = (c: string, p: string) =>
   `(${c}.source_hash IS NOT NULL AND ${c}.source_hash = ${POSITION_HASH_SQL(p)} AND ${c}.record_hash IS NOT NULL AND ${c}.record_hash = ${RECORD_HASH_OF(c)})`;
 
 /** Backfill for corrections written before the hashes existed (schema.sql), see there. */
-export const BACKFILL_HASHES_SQL = (cutoff: number) => `
+export const BACKFILL_HASHES_SQL = (cutoff: number, approved: { positionId: string; expectedNet: number }[]) => {
+  for (const a of approved) if (!/^[0-9a-f-]{36}$/.test(a.positionId) || !Number.isFinite(a.expectedNet)) throw new Error("backfill: bad approved correction");
+  const list = approved.map((a) => `('${a.positionId}', ${a.expectedNet})`).join(", ");
+  return `
 UPDATE pnl_corrections c
    SET source_hash = ${POSITION_HASH_SQL("p")}, record_hash = ${RECORD_HASH_OF("c")}
-  FROM positions p
- WHERE p.id = c.position_id AND c.source_hash IS NULL AND c.created_at < ${cutoff}
+  FROM positions p, (VALUES ${list}) AS a(position_id, expected_net)
+ WHERE p.id = c.position_id AND a.position_id = c.position_id AND c.source_hash IS NULL AND c.created_at < ${cutoff}
+   AND abs(c.new_pnl - a.expected_net) <= 1e-6 AND abs((c.evidence->>'net')::double precision - a.expected_net) <= 1e-6
    AND p.realized_pnl IS NOT DISTINCT FROM c.old_pnl AND p.fees IS NOT DISTINCT FROM c.old_fees`;
+};
 
 /**
  * Closed positions with the PnL statistics must use: the latest correction's number when a position has

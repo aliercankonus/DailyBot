@@ -521,7 +521,7 @@ export class BinanceFutures implements Exchange {
    * adjustments. 7-day windows (the endpoint's span), paged inside a window; a page is never truncated
    * silently (throws instead). Rows at a page boundary are de-duplicated by type + tranId + asset + time.
    */
-  async getIncome(sinceMs: number, untilMs: number): Promise<IncomeRow[]> {
+  async getIncome(sinceMs: number, untilMs: number, deadline = Infinity): Promise<IncomeRow[]> {
     const WEEK = 7 * 86_400_000;
     const out: IncomeRow[] = [];
     const seen = new Set<string>();
@@ -530,6 +530,7 @@ export class BinanceFutures implements Exchange {
       let cursor = from;
       for (let page = 0; ; page++) {
         if (page >= 50) throw new Error("income history exceeds the page limit");
+        if (Date.now() > deadline) throw new Error("income history: time budget exceeded (retried at the next interval)");
         const rows = await this.request<any[]>("GET", "/fapi/v1/income", { startTime: cursor, endTime: to, limit: 1000 }, true);
         for (const r of rows) {
           const row: IncomeRow = {

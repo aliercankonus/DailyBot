@@ -156,8 +156,8 @@ export interface Exchange {
    * triggered order's fill to the stop's client id after a restart (the stop id is stored on the row).
    */
   describeStop?(symbol: string, id: string): Promise<StopRecord | null>;
-  /** Every account income row in [sinceMs, untilMs], oldest first, all types and assets (wallet reconciliation). */
-  getIncome?(sinceMs: number, untilMs: number): Promise<IncomeRow[]>;
+  /** Every account income row in [sinceMs, untilMs], oldest first, all types and assets (wallet reconciliation). Throws past `deadline` (epoch ms). */
+  getIncome?(sinceMs: number, untilMs: number, deadline?: number): Promise<IncomeRow[]>;
 }
 
 export const closingSide = (side: Side): "BUY" | "SELL" => (side === "LONG" ? "SELL" : "BUY");
