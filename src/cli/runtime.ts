@@ -38,10 +38,10 @@ export async function makeExchange(cfg: AppConfig, repo: PgRepo): Promise<{ exch
     // Every paper call persists the whole account before it returns (atomic with the fill it books).
     const ex = new PaperExchange(md, state, {
       takerFee: cfg.TAKER_FEE, slippage: cfg.SLIPPAGE,
-      persist: (s) => repo.setState("paperState", s),
+      persist: (next, expected) => repo.casState("paperState", expected, next),
       load: async () => (await repo.getState<PaperState>("paperState")) ?? null,
     });
-    return { exchange: ex, persist: async () => { if (!(await ex.persistNow())) throw new Error("paper account not saved: store could not be read back"); } };
+    return { exchange: ex, persist: async () => { if (!(await ex.persistNow())) throw new Error("paper account not saved: a paper call is still running or the store could not be read back"); } };
   }
   const ex = new BinanceFutures({
     apiKey: cfg.BINANCE_API_KEY, apiSecret: cfg.BINANCE_API_SECRET, baseUrl: cfg.baseUrl, stopOrderApi: cfg.BINANCE_STOP_API,

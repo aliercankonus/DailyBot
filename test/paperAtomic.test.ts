@@ -22,17 +22,29 @@ function md(mark: { v: number }): MarketData {
   };
 }
 
-/** A durable store that can crash before the write or lose the response after it committed. */
+/**
+ * A durable, versioned store (compare-and-set like PgRepo.casState) that can crash before the write, lose
+ * the response after it committed, or time out and commit LATER (when `flushLate()` is called).
+ */
 function store() {
-  const st = { v: null as PaperState | null, mode: "ok" as "ok" | "crash-before-write" | "lost-response" };
+  const st = { v: null as PaperState | null, mode: "ok" as "ok" | "crash-before-write" | "lost-response" | "late" };
+  let late: (() => void) | null = null;
+  const apply = (next: PaperState, expected: number) => {
+    if ((st.v?.version ?? 0) !== expected) return false;
+    st.v = structuredClone(next);
+    return true;
+  };
   return {
     st,
-    persist: async (s: PaperState) => {
+    persist: async (next: PaperState, expected: number) => {
       if (st.mode === "crash-before-write") throw new Error("process died before the write");
-      st.v = structuredClone(s);
+      if (st.mode === "late") { const n = structuredClone(next); late = () => { apply(n, expected); }; throw new Error("write timed out (still in flight)"); }
+      const ok = apply(next, expected);
       if (st.mode === "lost-response") throw new Error("write committed, response lost");
+      return ok;
     },
     load: async () => (st.v ? structuredClone(st.v) : null),
+    flushLate: () => { late?.(); late = null; },
   };
 }
 
@@ -151,5 +163,66 @@ describe("paper account persisted atomically per call", () => {
     expect(await ex.persistNow()).toBe(true); // reloads first: the committed close survives
     expect(db.st.v!.positions[S]!.quantity).toBe(6);
     expect(ex.state.positions[S]!.quantity).toBe(6);
+  });
+
+  it("review 17bf343 #1: a write that times out and lands after the reload is never overwritten by a stale snapshot", async () => {
+    at(T0 + 10_000);
+    const mark = { v: 100 };
+    const db = store();
+    const ex = new PaperExchange(md(mark), newPaperState(START), cfg(db));
+    await ex.prepareSymbol(S, 2);
+    await order(ex, "BUY", 1, "entry");
+    db.st.mode = "late";
+    await expect(order(ex, "SELL", 0.4, "partial", true)).rejects.toThrow(/timed out/); // reload sees the old account
+    expect(ex.state.positions[S]!.quantity).toBe(1);
+    db.flushLate(); // ... and now the first write lands: 0.6 left in the store
+    db.st.mode = "ok";
+    expect(db.st.v!.positions[S]!.quantity).toBeCloseTo(0.6, 12);
+    // The next call would write the stale in-memory account: the version check refuses it and reloads.
+    await expect(ex.placeStop({ symbol: S, side: "SELL", quantity: 1, stopPrice: 90, clientId: "s" })).rejects.toThrow(/version conflict/);
+    expect(db.st.v!.positions[S]!.quantity).toBeCloseTo(0.6, 12);
+    expect(ex.state.positions[S]!.quantity).toBeCloseTo(0.6, 12);
+    expect((await order(ex, "SELL", 0.4, "partial", true)).reused).toBe(true); // the retry is the landed fill
+    assertConsistent(ex.state);
+  });
+
+  it("review 17bf343 #2: a save during a running call writes nothing of that call", async () => {
+    at(T0 + 10_000);
+    const mark = { v: 100 };
+    const db = store();
+    let release!: () => void;
+    let failIt = false;
+    const gate = new Promise<void>((r) => { release = r; });
+    const base = md(mark);
+    const ex = new PaperExchange({
+      ...base,
+      getFundingHistory: async () => [{ time: T0 + 20_000, rate: 0.001, markPrice: 100 }],
+      getMarkPrice: async (s2) => { if (failIt) { await gate; throw new Error("mark down"); } return base.getMarkPrice(s2); },
+    }, newPaperState(START), cfg(db));
+    await ex.prepareSymbol(S, 2);
+    await order(ex, "BUY", 1, "entry");
+    const before = structuredClone(db.st.v!);
+    failIt = true;
+    at(T0 + 30_000); // a funding settlement is now due
+    const running = order(ex, "BUY", 1, "add"); // settles funding, then blocks inside the call
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ex.state.wallet).not.toBe(before.wallet); // the call's intermediate state exists in memory
+    expect(await ex.persistNow()).toBe(false); // shutdown save while the call runs: nothing written
+    release();
+    await expect(running).rejects.toThrow(/mark down/);
+    expect(db.st.v).toEqual(before);
+  });
+
+  it("review 17bf343 #3: on an empty store a failed first write does not block recovery", async () => {
+    at(T0 + 10_000);
+    const db = store();
+    const ex = new PaperExchange(md({ v: 100 }), newPaperState(START), cfg(db));
+    db.st.mode = "crash-before-write"; // the very first write never lands
+    await expect(ex.prepareSymbol(S, 2)).rejects.toThrow(/died/);
+    db.st.mode = "ok";
+    await ex.prepareSymbol(S, 2);
+    await order(ex, "BUY", 1, "entry");
+    expect(db.st.v!.version).toBeGreaterThan(0);
+    expect(db.st.v!.positions[S]!.quantity).toBe(1);
   });
 });

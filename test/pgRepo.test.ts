@@ -62,6 +62,19 @@ describe.skipIf(!url)("PgRepo (postgres)", () => {
     expect(eq.rows).toEqual([{ equity: 1001 }]);
   });
 
+  it("casState writes only at the expected version (absent row = 0, legacy row without version = 0)", async () => {
+    expect(await repo.casState("v", 1, { version: 2 })).toBe(false); // no row: only expected 0 may create it
+    expect(await repo.getState("v")).toBeNull();
+    expect(await repo.casState("v", 0, { version: 1, a: 1 })).toBe(true);
+    expect(await repo.casState("v", 0, { version: 1, a: 2 })).toBe(false); // stale writer
+    expect(await repo.casState("v", 1, { version: 2, a: 3 })).toBe(true);
+    expect(await repo.getState("v")).toEqual({ version: 2, a: 3 });
+    await repo.setState("legacy", { a: 1 });
+    expect(await repo.casState("legacy", 1, { version: 2 })).toBe(false);
+    expect(await repo.casState("legacy", 0, { version: 1, a: 9 })).toBe(true);
+    expect(await repo.getState("legacy")).toEqual({ version: 1, a: 9 });
+  });
+
   it("keeps one IN_POSITION row per symbol and candle; other gates may repeat", async () => {
     const sig = (gate: string, t: number) => ({ symbol: "Y", candleOpenTime: 7, side: null, accepted: false, gate, detail: "d", createdAt: t });
     await repo.recordSignal(sig("IN_POSITION", 1));

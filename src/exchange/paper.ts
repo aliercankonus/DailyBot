@@ -33,6 +33,8 @@ export interface MarketData {
 type PaperPosition = { side: "LONG" | "SHORT"; quantity: number; entryPrice: number; leverage: number; openedAt?: number };
 
 export interface PaperState {
+  /** Write version: each persisted snapshot is version + 1 of the one it replaces (compare-and-set). */
+  version?: number;
   wallet: number;
   positions: Record<string, PaperPosition>;
   stops: StopOrder[];
@@ -94,13 +96,17 @@ export class PaperExchange implements Exchange {
        * in-memory state is rolled back and the call throws: an order is either fully booked (fill, fee,
        * wallet, position, client id) or not at all.
        */
-      persist?: (state: PaperState) => Promise<void>;
+      /**
+       * Versioned write (review 17bf343): store `next` (version = expectedVersion + 1) only if the stored
+       * account is at expectedVersion; false on a conflict (another or a late write got there first).
+       */
+      persist?: (next: PaperState, expectedVersion: number) => Promise<boolean>;
       /**
        * Reads the persisted account back. Used when a persist call fails: the write may have committed
        * with its response lost, so the store (not the pre-call snapshot) is the truth. Until a read
        * succeeds, every call first retries it.
        */
-      load?: () => Promise<PaperState | null>;
+      load?: () => Promise<PaperState | null>; // null = no account stored yet (not an error)
     },
   ) {
     // State saved before stopCreatedAt existed: missing entries mean "no lower bound".
@@ -165,8 +171,11 @@ export class PaperExchange implements Exchange {
   private async write(): Promise<void> {
     const json = JSON.stringify(this.state);
     if (json === this.lastPersisted) return;
-    await this.cfg.persist!(this.state);
-    this.lastPersisted = json;
+    const expected = this.state.version ?? 0;
+    const next = { ...this.state, version: expected + 1 };
+    if (!(await this.cfg.persist!(next, expected))) throw new Error(`paper: stored account changed (version conflict at ${expected}); reloading`);
+    this.state.version = expected + 1;
+    this.lastPersisted = JSON.stringify(this.state);
   }
   /**
    * The tick-end save (src/cli/engine.ts): never writes a stale snapshot over a write that may have
@@ -174,6 +183,8 @@ export class PaperExchange implements Exchange {
    */
   async persistNow(): Promise<boolean> {
     if (!this.cfg.persist) return false;
+    // Never write the intermediate state of a call still running (a shutdown save mid-tick).
+    if (this.txDepth > 0) return false;
     if (this.reloadNeeded) {
       try { await this.reload(); } catch { return false; }
     }
@@ -183,8 +194,16 @@ export class PaperExchange implements Exchange {
   /** A persist failed and the store could not be read back yet: reload before doing anything else. */
   private reloadNeeded = false;
   private async reload(): Promise<void> {
-    const s = this.cfg.load ? await this.cfg.load() : null;
-    if (!s) throw new Error("paper: persisted account could not be read back");
+    if (!this.cfg.load) throw new Error("paper: persisted account cannot be read back (no loader)");
+    const s = await this.cfg.load(); // throws when the store is unreachable
+    if (!s) {
+      // Nothing stored yet (the very first write failed before it landed): the pre-call snapshot, at
+      // version 0, is the account; the next write creates the row.
+      if ((this.state.version ?? 0) !== 0) throw new Error("paper: stored account disappeared");
+      this.lastPersisted = null;
+      this.reloadNeeded = false;
+      return;
+    }
     this.state = s;
     this.state.stopCreatedAt ??= {};
     this.state.lastFunding ??= {};

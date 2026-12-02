@@ -60,6 +60,11 @@ export interface Repo {
   recordEquity(time: number, equity: number): Promise<void>;
   getState<T>(key: string): Promise<T | null>;
   setState<T>(key: string, value: T): Promise<void>;
+  /**
+   * Versioned write: stores `value` (whose `version` field must be expectedVersion + 1) only if the stored
+   * value's `version` (missing = 0; no row = 0) equals expectedVersion. Returns false on a conflict.
+   */
+  casState<T extends { version?: number }>(key: string, expectedVersion: number, value: T): Promise<boolean>;
 }
 
 /** In-memory Repo with the same observable behaviour as PgRepo: getters return copies, ordering matches the SQL. */
@@ -117,5 +122,11 @@ export class MemoryRepo implements Repo {
   }
   async setState<T>(key: string, value: T) {
     this.state.set(key, structuredClone(value));
+  }
+  async casState<T extends { version?: number }>(key: string, expectedVersion: number, value: T) {
+    const cur = this.state.get(key) as { version?: number } | undefined;
+    if ((cur?.version ?? 0) !== expectedVersion) return false;
+    this.state.set(key, structuredClone(value));
+    return true;
   }
 }

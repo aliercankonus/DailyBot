@@ -78,4 +78,19 @@ export class PgRepo implements Repo {
       [key, JSON.stringify(value)],
     );
   }
+  async casState<T extends { version?: number }>(key: string, expectedVersion: number, value: T) {
+    // One statement either way. Expected 0: insert when absent, or replace a stored value without/at
+    // version 0. Otherwise: update only a row that is exactly at the expected version.
+    const r = expectedVersion === 0
+      ? await this.pool.query(
+        `INSERT INTO bot_state (key,value) VALUES ($1,$2::jsonb)
+         ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value
+         WHERE COALESCE((bot_state.value->>'version')::bigint, 0) = 0`,
+        [key, JSON.stringify(value)])
+      : await this.pool.query(
+        "UPDATE bot_state SET value=$2::jsonb WHERE key=$1 AND COALESCE((value->>'version')::bigint, 0) = $3",
+        [key, JSON.stringify(value), expectedVersion]);
+    return r.rowCount === 1;
+  }
+
 }
