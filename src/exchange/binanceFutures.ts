@@ -48,6 +48,8 @@ const RETRY_AFTER_CAP_MS = 10_000;
 const MAX_KLINES = 1499; // +1 is requested to make room for the forming candle (Binance max 1500).
 /** Order lookups per getFills call (most recent orders first). */
 const CLIENT_ID_LOOKUPS = 20;
+/** A failed client-id lookup is retried after this long. */
+const LOOKUP_RETRY_MS = 10 * 60_000;
 const FILLS_PAGE = 1000;
 const FILLS_MAX_PAGES = 100;
 
@@ -523,18 +525,28 @@ export class BinanceFutures implements Exchange {
 
   /** orderId -> clientOrderId (immutable once known). */
   private clientIds = new Map<string, string>();
+  /** Lookups that failed, not retried before this time. */
+  private lookupFailed = new Map<string, number>();
   /**
    * userTrades has no client order id; the order query does. It ties each fill to its position
    * (src/engine/pnl.ts). Best effort, bounded per call: a fill whose id could not be looked up stays
    * unattributed, and the PnL waits rather than guessing.
    */
   private async attachClientIds(symbol: string, fills: TradeFill[]): Promise<void> {
-    const missing = [...new Set(fills.map((f) => f.orderId).filter((id): id is string => !!id && !this.clientIds.has(`${symbol}:${id}`)))];
+    const now = Date.now();
+    const missing = [...new Set(fills.map((f) => f.orderId).filter((id): id is string =>
+      !!id && !this.clientIds.has(`${symbol}:${id}`) && !((this.lookupFailed.get(`${symbol}:${id}`) ?? 0) > now)))];
     for (const id of missing.slice(-CLIENT_ID_LOOKUPS)) {
       try {
         const o = await this.request<any>("GET", "/fapi/v1/order", { symbol, orderId: id }, true);
         if (typeof o?.clientOrderId === "string" && o.clientOrderId) this.clientIds.set(`${symbol}:${id}`, o.clientOrderId);
-      } catch { /* stays unattributed */ }
+        else this.lookupFailed.set(`${symbol}:${id}`, now + LOOKUP_RETRY_MS);
+      } catch {
+        // Stays unattributed (the PnL waits). Remember the failure and stop for this call: a rate limit or
+        // ban must not be extended by more lookups (security review 3e2e8a6).
+        this.lookupFailed.set(`${symbol}:${id}`, now + LOOKUP_RETRY_MS);
+        break;
+      }
     }
     for (const f of fills) {
       const c = f.orderId ? this.clientIds.get(`${symbol}:${f.orderId}`) : undefined;

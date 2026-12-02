@@ -449,6 +449,31 @@ describe("account and market data", () => {
     expect(fills[1000]!.commission).toBe(0);
     expect(fills[1001]!.commission).toBe(0.5);
   });
+
+  it("getFills attaches each fill's client order id (cached); a failed lookup stops the batch and is not repeated at once", async () => {
+    const trade = (id: number, orderId: number) => ({ id, orderId, time: id, price: "1", qty: "1", side: "BUY", realizedPnl: "0", commission: "0" });
+    let fail = true;
+    const { impl, calls } = router({
+      "GET /fapi/v1/userTrades": { body: [trade(1, 7), trade(2, 7), trade(3, 8), trade(4, 9)] },
+      "GET /fapi/v1/order": (req) => {
+        const id = req.params.get("orderId");
+        if (id === "8" && fail) return { status: 418, body: { code: -1003, msg: "banned" } };
+        return { body: { orderId: Number(id), clientOrderId: `tA-BTCUSDT-x-${id}` } };
+      },
+    });
+    const c = client(impl);
+    const f1 = await c.getFills("BTCUSDT", 0);
+    expect(f1[0]!.clientOrderId).toBe("tA-BTCUSDT-x-7");
+    expect(f1[1]!.clientOrderId).toBe("tA-BTCUSDT-x-7");
+    expect(f1[2]!.clientOrderId).toBeUndefined(); // lookup failed
+    expect(f1[3]!.clientOrderId).toBeUndefined(); // not tried after the failure
+    const lookups = () => calls.filter((x) => x.path === "/fapi/v1/order").map((x) => x.params.get("orderId"));
+    expect(lookups()).toEqual(["7", "8"]);
+    fail = false;
+    const f2 = await c.getFills("BTCUSDT", 0);
+    expect(lookups()).toEqual(["7", "8", "9"]); // 7 cached, 8 waits out its retry time, 9 looked up
+    expect(f2[3]!.clientOrderId).toBe("tA-BTCUSDT-x-9");
+  });
 });
 
 describe("getMarkPrice", () => {

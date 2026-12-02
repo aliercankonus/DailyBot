@@ -94,6 +94,12 @@ describe("review 9d53654: fills are attributed to the right position", () => {
     expect(positionPnl(pos, bare, [], { entryQty: 10, nextEntryTime: T + 59_000 }).net).toBeNull();
   });
 
+  it("legacy te- ids of the same position are its own (security review 3e2e8a6)", () => {
+    const legacy = (candle: number, sfx: string) => `te-X-${candle.toString(36)}-${sfx}`;
+    const fills = [f({ clientOrderId: legacy(C - H, "E") }), f({ time: T + 20, side: "SELL", realizedPnl: 10, clientOrderId: legacy(C, "Xa") })];
+    expect(positionPnl(pos, fills, [], { owner, entryQty: 10 }).net).toBeCloseTo(10 - 2, 9);
+  });
+
   it("another engine's fills on the same symbol are never counted", () => {
     const fills = [f({ clientOrderId: E }), f({ time: T + 10, side: "SELL", qty: 5, realizedPnl: 999, clientOrderId: "tGC-X-abc-X1" }),
       f({ time: T + 20, side: "SELL", realizedPnl: 10, clientOrderId: X1 })];

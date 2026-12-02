@@ -20,6 +20,7 @@ export const FILL_SKEW_MS = 5_000;
 const QTY_EPS = 1e-9;
 /** A client id written by one of our engines: "t<tag>-..." or the legacy "te-...". */
 const OUR_ID = /^(t[A-Za-z0-9]{1,2}-|te-)/;
+const LEGACY_PREFIX = "te-";
 
 export type Owner = "own" | "other" | "unknown";
 
@@ -41,13 +42,16 @@ export function verifiedEntryQty(pos: Pick<PositionRow, "side" | "quantity" | "e
 
 /** The ids a position's orders carry (see the header). `prefix` = the engine's client-id prefix. */
 export function positionIds(pos: Pick<PositionRow, "symbol" | "entryCandleOpenTime">, prefix: string, intervalMs: number) {
-  const entryId = `${prefix}${pos.symbol}-${(pos.entryCandleOpenTime - intervalMs).toString(36)}-E`;
-  const after = `${prefix}${pos.symbol}-${pos.entryCandleOpenTime.toString(36)}-`;
+  // The engine also owns ids with the legacy "te-" prefix (engine isOurs), e.g. a position opened before
+  // its per-engine prefix existed.
+  const prefixes = [...new Set([prefix, LEGACY_PREFIX])];
+  const entryIds = prefixes.map((p) => `${p}${pos.symbol}-${(pos.entryCandleOpenTime - intervalMs).toString(36)}-E`);
+  const afters = prefixes.map((p) => `${p}${pos.symbol}-${pos.entryCandleOpenTime.toString(36)}-`);
   return (id: string | undefined): Owner => {
     if (!id || !OUR_ID.test(id)) return "unknown";
-    if (id === entryId) return "own";
+    if (entryIds.includes(id)) return "own";
     // "<entry candle>-E" is the NEXT position's entry (its signal candle can be this one's entry candle).
-    if (id.startsWith(after) && !id.endsWith("-E")) return "own";
+    if (afters.some((a) => id.startsWith(a)) && !id.endsWith("-E")) return "own";
     return "other";
   };
 }
