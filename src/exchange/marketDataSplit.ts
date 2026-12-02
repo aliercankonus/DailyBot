@@ -28,4 +28,8 @@ export class MarketDataSplit implements Exchange {
   cancelStop(symbol: string, id: string) { return this.trading.cancelStop(symbol, id); }
   getOpenStops(symbol: string) { return this.trading.getOpenStops(symbol); }
   getFills(symbol: string, sinceMs: number) { return this.trading.getFills(symbol, sinceMs); }
+  // Optional account reads (src/engine/pnl.ts). Without these forwards the engine saw neither the entry
+  // order nor the stop record on the testnet rehearsal (found by the PnL audit, 2026-12-02).
+  getOrder(symbol: string, clientOrderId: string) { return this.trading.getOrder ? this.trading.getOrder(symbol, clientOrderId) : Promise.resolve(null); }
+  describeStop(symbol: string, id: string) { return this.trading.describeStop ? this.trading.describeStop(symbol, id) : Promise.resolve(null); }
 }

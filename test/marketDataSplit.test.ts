@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { MarketDataSplit } from "../src/exchange/marketDataSplit.js";
+import { BinanceFutures } from "../src/exchange/binanceFutures.js";
 import type { Exchange } from "../src/exchange/types.js";
 import { candlesFromCloses, FakeExchange } from "./helpers.js";
 
@@ -8,6 +9,19 @@ const H4 = 4 * 3_600_000;
 const T0 = Date.UTC(2026, 10, 1);
 
 describe("MarketDataSplit", () => {
+  it("forwards every account method the Binance client has (the PnL audit found getOrder/describeStop missing)", async () => {
+    const own = (o: object) => Object.getOwnPropertyNames(Object.getPrototypeOf(o)).filter((k) => k !== "constructor");
+    const binance = new Set(Object.getOwnPropertyNames(BinanceFutures.prototype));
+    const split = new MarketDataSplit(new FakeExchange(), new FakeExchange());
+    const missing = own(new FakeExchange()).filter((k) => binance.has(k) && typeof (split as any)[k] !== "function");
+    expect(missing).toEqual([]);
+    const trading = new FakeExchange();
+    trading.fills.BTCUSDT = [{ time: 1, price: 1, qty: 2, side: "BUY", realizedPnl: 0, commission: 0, clientOrderId: "tA-E" }];
+    const ex = new MarketDataSplit(trading, new FakeExchange());
+    expect((await ex.getOrder("BTCUSDT", "tA-E"))!.executedQty).toBe(2);
+    expect(await ex.describeStop("BTCUSDT", "1")).toBeNull();
+  });
+
   it("reads candles and funding from market data, everything else from the trading exchange", async () => {
     const trading = new FakeExchange();
     trading.candles.BTCUSDT = candlesFromCloses([50_000, 50_000], T0, H4); // demo: a fake wick price
