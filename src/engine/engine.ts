@@ -662,7 +662,9 @@ export class Engine {
       const ok = diff !== null && Math.abs(diff) < 0.01;
       await this.event(ok || p.realizedPnl === null ? "info" : "warn", "PNL_AUDIT", p.symbol,
         `position ${p.id}: booked ${p.realizedPnl ?? "pending"}${corrected.has(p.id) ? ` corrected ${corrected.get(p.id)}` : ""} recomputed ${pnl?.net ?? "pending"}${pnl?.ambiguous ? ` (${pnl.ambiguous})` : ""}`, line);
-      await this.applyApprovedCorrection(p, pnl, this.lastEvidence);
+      try { await this.applyApprovedCorrection(p, pnl, this.lastEvidence); } catch (e) {
+        await this.event("warn", "PNL_CORRECTION_FAILED", p.symbol, `position ${p.id}: ${errMsg(e)} (retried at the next start)`);
+      }
     }
   }
 
