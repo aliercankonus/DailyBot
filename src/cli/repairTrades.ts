@@ -5,7 +5,7 @@ import pg from "pg";
 import { BinanceFutures } from "../exchange/binanceFutures.js";
 import { PgRepo } from "../db/pgRepo.js";
 import { needsRepair, repairFromFills } from "../report/repairTrades.js";
-import { nextEntryTime, positionIds } from "../engine/pnl.js";
+import { entryClientIds, nextPosition, positionIds } from "../engine/pnl.js";
 import { clientPrefixFor } from "../engine/engine.js";
 import { checkedOrigin, TRADING_ORIGINS } from "../config.js";
 
@@ -36,7 +36,13 @@ console.log(JSON.stringify({ msg: "repair candidates", mode, count: rows.length 
 for (const p of rows) {
   const fills = await ex.getFills(p.symbol, p.entryTime - 2 * 60_000);
   const funding = await ex.getFundingFees(p.symbol, p.entryTime - 2 * 60_000);
-  const patch = repairFromFills(p, fills, funding, nextEntryTime(p, allRows), positionIds(p, PREFIX, IV));
+  const next = nextPosition(p, allRows);
+  let orderQty: number | null = null;
+  if (!(p.entryQuantity && p.entryQuantity > 0)) for (const cid of entryClientIds(p, PREFIX, IV)) if ((orderQty = await ex.getOrderQty(p.symbol, cid)) !== null) break;
+  const patch = repairFromFills(p, fills, funding, {
+    owner: positionIds(p, PREFIX, IV), orderQty,
+    nextEntryTime: next?.entryTime ?? Infinity, nextOwner: next ? positionIds(next, PREFIX, IV) : undefined,
+  });
   const before = { entryPrice: p.entryPrice, exitPrice: p.exitPrice, realizedPnl: p.realizedPnl, fees: p.fees };
   if (!patch) {
     console.log(JSON.stringify({ msg: "repair not possible (the fills do not bring the position back to flat)", id: p.id, symbol: p.symbol, before, fills: fills.length }));

@@ -11,7 +11,7 @@ import { sizePosition } from "../risk/sizing.js";
 import { floorToStep } from "../risk/precision.js";
 import { STRATEGY_WINDOW, type Strategy } from "../strategy/types.js";
 import { attachFunding } from "../data/funding.js";
-import { FILL_SKEW_MS, nextEntryTime, positionIds, positionPnl, verifiedEntryQty, type PositionPnl } from "./pnl.js";
+import { entryClientIds, FILL_SKEW_MS, nextPosition, positionIds, positionPnl, verifiedEntryQty, type PositionPnl } from "./pnl.js";
 import type { Notifier } from "../notify/notifier.js";
 
 export interface EngineConfig {
@@ -560,7 +560,7 @@ export class Engine {
    * The one PnL computation (src/engine/pnl.ts) from the exchange's persisted fills and funding rows.
    * Null when the fills cannot be read (rethrown when `rethrow`); funding unreadable -> net null.
    */
-  private async computePnl(pos: PositionRow, rethrow = false, nextEntry = Infinity): Promise<PositionPnl | null> {
+  private async computePnl(pos: PositionRow, rethrow = false, next: PositionRow | null = null): Promise<PositionPnl | null> {
     const ex = this.d.exchange;
     let fills;
     try {
@@ -578,8 +578,21 @@ export class Engine {
     } else {
       await this.event("warn", "FUNDING_UNKNOWN", pos.symbol, "this exchange does not report funding");
     }
-    const owner = positionIds(pos, this.prefix, this.d.cfg.intervalMs);
-    const pnl = positionPnl(pos, fills, funding, { owner, entryQty: verifiedEntryQty(pos, fills, owner), nextEntryTime: nextEntry });
+    const iv = this.d.cfg.intervalMs;
+    const owner = positionIds(pos, this.prefix, iv);
+    // Rows written before the entry fill was stored: the exchange's record of the entry order.
+    let orderQty: number | null = null;
+    if (!(pos.entryQuantity && pos.entryQuantity > 0) && typeof ex.getOrderQty === "function") {
+      try {
+        for (const cid of entryClientIds(pos, this.prefix, iv)) if ((orderQty = await ex.getOrderQty(pos.symbol, cid)) !== null) break;
+      } catch (e) {
+        await this.event("warn", "PNL_PENDING", pos.symbol, `position ${pos.id}: entry order unavailable (${errMsg(e)}); PnL booked once it can be read`);
+      }
+    }
+    const pnl = positionPnl(pos, fills, funding, {
+      owner, entryQty: verifiedEntryQty(pos, orderQty),
+      nextEntryTime: next?.entryTime ?? Infinity, nextOwner: next ? positionIds(next, this.prefix, iv) : undefined,
+    });
     if (pnl.ambiguous) await this.event("warn", "PNL_AMBIGUOUS", pos.symbol, `position ${pos.id}: ${pnl.ambiguous}; PnL stays pending`);
     return pnl;
   }
@@ -597,7 +610,7 @@ export class Engine {
     const all = [...closed, ...(await this.d.repo.listOpenPositions())];
     for (const p of closed.filter((x) => x.realizedPnl === null)) {
       // Bounded by the next position's entry on the symbol: its fills never complete this row.
-      const pnl = await this.computePnl(p, false, nextEntryTime(p, all));
+      const pnl = await this.computePnl(p, false, nextPosition(p, all));
       if (pnl?.net === null || pnl?.net === undefined) continue;
       await this.d.repo.updatePosition(p.id, { realizedPnl: pnl.net, fees: pnl.fees, exitPrice: pnl.exitPrice, exitTime: pnl.exitTime });
       await this.event("info", "PNL_BOOKED", p.symbol, `position ${p.id}: pnl ${pnl.net.toFixed(2)} USDT from ${pnl.fills.length} fills (fees ${pnl.fees.toFixed(2)}, funding ${pnl.funding!.toFixed(2)})`);

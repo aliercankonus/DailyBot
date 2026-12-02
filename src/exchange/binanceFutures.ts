@@ -53,6 +53,11 @@ const LOOKUP_RETRY_MS = 10 * 60_000;
 const FILLS_PAGE = 1000;
 const FILLS_MAX_PAGES = 100;
 
+/** A client id written by one of our engines (src/engine/pnl.ts). */
+const OUR_ID = /^(t[A-Za-z0-9]{1,2}-|te-)/;
+/** Algo order states in which it has not triggered yet. */
+const ALGO_WORKING = new Set(["NEW", "WORKING"]);
+
 /** Algo endpoint not available on this account/environment: fall back to legacy. */
 function algoUnsupported(e: unknown): boolean {
   if (!(e instanceof BinanceApiError)) return false;
@@ -399,6 +404,7 @@ export class BinanceFutures implements Exchange {
     if (r?.algoId === undefined || r?.algoId === null || r?.algoId === "") {
       throw new BinanceApiError(200, undefined, `algo order response has no algoId: ${JSON.stringify(r)}`, "/fapi/v1/algoOrder");
     }
+    this.algoClientIds.set(`${a.symbol}:${r.algoId}`, a.clientId);
     return { id: String(r.algoId), clientId: a.clientId, symbol: a.symbol, side: a.side, stopPrice: a.price, quantity: Number(a.qty) };
   }
 
@@ -442,6 +448,7 @@ export class BinanceFutures implements Exchange {
   private async openAlgoStops(symbol: string): Promise<StopOrder[]> {
     const r = await this.request<any>("GET", "/fapi/v1/openAlgoOrders", { symbol }, true);
     const rows: any[] = Array.isArray(r) ? r : (r.orders ?? []);
+    for (const x of rows) if (x.algoId !== undefined && x.clientAlgoId) this.algoClientIds.set(`${symbol}:${x.algoId}`, String(x.clientAlgoId));
     return rows.map((x) => ({
       id: String(x.algoId), clientId: String(x.clientAlgoId ?? ""), symbol, side: x.side,
       stopPrice: Number(x.triggerPrice), quantity: Number(x.quantity),
@@ -523,6 +530,18 @@ export class BinanceFutures implements Exchange {
     return out;
   }
 
+  /** Executed quantity of the order with this client id; null when Binance has no such order (-2013). */
+  async getOrderQty(symbol: string, clientOrderId: string): Promise<number | null> {
+    try {
+      const o = await this.request<any>("GET", "/fapi/v1/order", { symbol, origClientOrderId: clientOrderId }, true);
+      const q = Number(o?.executedQty);
+      return Number.isFinite(q) && q > 0 ? q : null;
+    } catch (e) {
+      if (e instanceof BinanceApiError && e.code === -2013) return null;
+      throw e;
+    }
+  }
+
   /** orderId -> clientOrderId (immutable once known). */
   private clientIds = new Map<string, string>();
   /** Lookups that failed, not retried before this time. */
@@ -534,9 +553,12 @@ export class BinanceFutures implements Exchange {
    */
   private async attachClientIds(symbol: string, fills: TradeFill[]): Promise<void> {
     const now = Date.now();
+    let budget = CLIENT_ID_LOOKUPS;
     const missing = [...new Set(fills.map((f) => f.orderId).filter((id): id is string =>
       !!id && !this.clientIds.has(`${symbol}:${id}`) && !((this.lookupFailed.get(`${symbol}:${id}`) ?? 0) > now)))];
+    let failed = false;
     for (const id of missing.slice(-CLIENT_ID_LOOKUPS)) {
+      budget--;
       try {
         const o = await this.request<any>("GET", "/fapi/v1/order", { symbol, orderId: id }, true);
         if (typeof o?.clientOrderId === "string" && o.clientOrderId) this.clientIds.set(`${symbol}:${id}`, o.clientOrderId);
@@ -545,7 +567,33 @@ export class BinanceFutures implements Exchange {
         // Stays unattributed (the PnL waits). Remember the failure and stop for this call: a rate limit or
         // ban must not be extended by more lookups (security review 3e2e8a6).
         this.lookupFailed.set(`${symbol}:${id}`, now + LOOKUP_RETRY_MS);
+        failed = true;
         break;
+      }
+    }
+    // A triggered algo stop fills through a new order whose client id is the exchange's, not ours. The algo
+    // order names it (actualOrderId) next to our clientAlgoId: query the algo stops this client placed or
+    // saw open, once each after they leave the book, while a fill is still without one of our ids.
+    const unowned = fills.some((f) => f.orderId && !OUR_ID.test(this.clientIds.get(`${symbol}:${f.orderId}`) ?? ""));
+    if (!failed && unowned) {
+      for (const [key, clientAlgoId] of this.algoClientIds) {
+        if (budget <= 0) break;
+        const [sym, algoId] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+        if (sym !== symbol || this.algoDone.has(key) || (this.lookupFailed.get(`algo:${key}`) ?? 0) > now) continue;
+        budget--;
+        try {
+          const a = await this.request<any>("GET", "/fapi/v1/algoOrder", { algoId }, true);
+          const actual = a?.actualOrderId;
+          if (actual !== undefined && actual !== null && String(actual) !== "" && String(actual) !== "0") {
+            this.clientIds.set(`${symbol}:${actual}`, String(a.clientAlgoId ?? clientAlgoId));
+            this.algoDone.add(key);
+          } else if (a?.algoStatus && !ALGO_WORKING.has(String(a.algoStatus))) {
+            this.algoDone.add(key); // cancelled/expired without a fill
+          }
+        } catch {
+          this.lookupFailed.set(`algo:${key}`, now + LOOKUP_RETRY_MS);
+          break;
+        }
       }
     }
     for (const f of fills) {
@@ -553,6 +601,11 @@ export class BinanceFutures implements Exchange {
       if (c) f.clientOrderId = c;
     }
   }
+
+  /** "<symbol>:<algoId>" -> our clientAlgoId, for algo stops placed or seen open by this client. */
+  private algoClientIds = new Map<string, string>();
+  /** Algo stops whose triggered order is mapped, or that ended without one. */
+  private algoDone = new Set<string>();
 }
 
 export function parseKline(r: any[]): Candle {

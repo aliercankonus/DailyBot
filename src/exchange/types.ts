@@ -106,6 +106,11 @@ export interface Exchange {
   getFundingHistory(symbol: string, startTime: number): Promise<FundingPoint[]>;
   /** Funding this account paid or received on `symbol` since `sinceMs`, oldest first (optional). */
   getFundingFees?(symbol: string, sinceMs: number): Promise<FundingFee[]>;
+  /**
+   * Executed quantity of the order with this client id; null when the exchange has no such order
+   * (optional). Verifies a position's entry quantity independently of the fills (src/engine/pnl.ts).
+   */
+  getOrderQty?(symbol: string, clientOrderId: string): Promise<number | null>;
 }
 
 export const closingSide = (side: Side): "BUY" | "SELL" => (side === "LONG" ? "SELL" : "BUY");

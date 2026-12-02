@@ -476,6 +476,39 @@ describe("account and market data", () => {
   });
 });
 
+describe("review 7aad4e5: entry order quantity and triggered algo stops", () => {
+  it("getOrderQty reads the executed quantity by client id; a missing order is null", async () => {
+    const { impl, calls } = router({
+      "GET /fapi/v1/order": (req) => req.params.get("origClientOrderId") === "tA-X-1-E"
+        ? { body: { orderId: 5, clientOrderId: "tA-X-1-E", executedQty: "0.012" } }
+        : { status: 400, body: { code: -2013, msg: "Order does not exist." } },
+    });
+    const c = client(impl);
+    expect(await c.getOrderQty("BTCUSDT", "tA-X-1-E")).toBe(0.012);
+    expect(await c.getOrderQty("BTCUSDT", "te-X-1-E")).toBeNull();
+    expect(calls.find((x) => x.path === "/fapi/v1/order")!.params.get("origClientOrderId")).toBe("tA-X-1-E");
+  });
+
+  it("a fill of a triggered algo stop gets the stop's clientAlgoId through actualOrderId", async () => {
+    const trade = (id: number, orderId: number) => ({ id, orderId, time: id, price: "1", qty: "1", side: "SELL", realizedPnl: "0", commission: "0" });
+    const { impl, calls } = router({
+      "GET /fapi/v1/openAlgoOrders": { body: [{ algoId: 31, clientAlgoId: "tA-BTCUSDT-abc-S0", side: "SELL", triggerPrice: "100", quantity: "1" },
+        { algoId: 32, clientAlgoId: "tA-BTCUSDT-abc-S1", side: "SELL", triggerPrice: "90", quantity: "1" }] },
+      "GET /fapi/v1/userTrades": { body: [trade(1, 900)] },
+      "GET /fapi/v1/order": { body: { orderId: 900, clientOrderId: "autoclose-xyz" } }, // the exchange's id
+      "GET /fapi/v1/algoOrder": (req) => req.params.get("algoId") === "31"
+        ? { body: { algoId: 31, clientAlgoId: "tA-BTCUSDT-abc-S0", algoStatus: "FINISHED", actualOrderId: 900 } }
+        : { body: { algoId: 32, clientAlgoId: "tA-BTCUSDT-abc-S1", algoStatus: "CANCELED", actualOrderId: "" } },
+    });
+    const c = client(impl, { stopOrderApi: "algo" });
+    await c.getOpenStops("BTCUSDT");
+    const f = await c.getFills("BTCUSDT", 0);
+    expect(f[0]!.clientOrderId).toBe("tA-BTCUSDT-abc-S0");
+    await c.getFills("BTCUSDT", 0); // both algo stops settled: not queried again
+    expect(calls.filter((x) => x.path === "/fapi/v1/algoOrder")).toHaveLength(2);
+  });
+});
+
 describe("getMarkPrice", () => {
   it("rejects a missing or zero mark price", async () => {
     for (const markPrice of ["0", undefined, "abc"]) {

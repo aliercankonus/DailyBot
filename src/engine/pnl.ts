@@ -13,7 +13,7 @@
 // stays pending. The quantities must also match the position's verified entry quantity, so fills that
 // are missing on both sides can never look like a closed position.
 import type { PositionRow } from "../db/repo.js";
-import { closingSide, openingSide, type FundingFee, type TradeFill } from "./../exchange/types.js";
+import { openingSide, type FundingFee, type TradeFill } from "./../exchange/types.js";
 
 /** Exchange fill times vs the local clock that stamped entryTime (before the entry order was sent). */
 export const FILL_SKEW_MS = 5_000;
@@ -24,20 +24,25 @@ const LEGACY_PREFIX = "te-";
 
 export type Owner = "own" | "other" | "unknown";
 
-/** Local stamp of the next position on the same symbol after `pos` (Infinity when none). */
-export function nextEntryTime(pos: Pick<PositionRow, "id" | "symbol" | "entryTime">, others: Pick<PositionRow, "id" | "symbol" | "entryTime">[]): number {
-  const later = others.filter((o) => o.symbol === pos.symbol && o.id !== pos.id && o.entryTime > pos.entryTime).map((o) => o.entryTime);
-  return later.length ? Math.min(...later) : Infinity;
+/**
+ * The verified entry quantity, from a source independent of the fills (review 7aad4e5 #1): the entry
+ * fill stored on the row, else the exchange's executed quantity of the entry order. Null when neither
+ * is known: the PnL then stays pending (a sum of the fills found would verify nothing).
+ */
+export function verifiedEntryQty(pos: Pick<PositionRow, "entryQuantity">, orderQty: number | null = null): number | null {
+  if (pos.entryQuantity && pos.entryQuantity > 0) return pos.entryQuantity;
+  return orderQty !== null && orderQty > 0 ? orderQty : null;
 }
 
-/**
- * The verified entry quantity: the stored entry fill; for rows written before it was stored, the
- * position's own entry fills by id, else the row quantity (exact unless the position was reduced).
- */
-export function verifiedEntryQty(pos: Pick<PositionRow, "side" | "quantity" | "entryQuantity">, fills: TradeFill[], owner?: (id: string | undefined) => Owner): number {
-  if (pos.entryQuantity && pos.entryQuantity > 0) return pos.entryQuantity;
-  const byId = owner ? fills.filter((f) => f.side === openingSide(pos.side) && owner(f.clientOrderId) === "own").reduce((a, f) => a + f.qty, 0) : 0;
-  return byId > 0 ? byId : pos.quantity;
+/** Client ids the entry order of `pos` may carry (engine prefix, then the legacy one). */
+export function entryClientIds(pos: Pick<PositionRow, "symbol" | "entryCandleOpenTime">, prefix: string, intervalMs: number): string[] {
+  return [...new Set([prefix, LEGACY_PREFIX])].map((p) => `${p}${pos.symbol}-${(pos.entryCandleOpenTime - intervalMs).toString(36)}-E`);
+}
+
+/** The next position on the same symbol after `pos` (null when none). */
+export function nextPosition<P extends Pick<PositionRow, "id" | "symbol" | "entryTime">>(pos: P, others: P[]): P | null {
+  return others.filter((o) => o.symbol === pos.symbol && o.id !== pos.id && o.entryTime > pos.entryTime)
+    .reduce<P | null>((a, o) => (a === null || o.entryTime < a.entryTime ? o : a), null);
 }
 
 /** The ids a position's orders carry (see the header). `prefix` = the engine's client-id prefix. */
@@ -45,7 +50,7 @@ export function positionIds(pos: Pick<PositionRow, "symbol" | "entryCandleOpenTi
   // The engine also owns ids with the legacy "te-" prefix (engine isOurs), e.g. a position opened before
   // its per-engine prefix existed.
   const prefixes = [...new Set([prefix, LEGACY_PREFIX])];
-  const entryIds = prefixes.map((p) => `${p}${pos.symbol}-${(pos.entryCandleOpenTime - intervalMs).toString(36)}-E`);
+  const entryIds = entryClientIds(pos, prefix, intervalMs);
   const afters = prefixes.map((p) => `${p}${pos.symbol}-${pos.entryCandleOpenTime.toString(36)}-`);
   return (id: string | undefined): Owner => {
     if (!id || !OUR_ID.test(id)) return "unknown";
@@ -59,10 +64,12 @@ export function positionIds(pos: Pick<PositionRow, "symbol" | "entryCandleOpenTi
 export interface PnlContext {
   /** Classifies a fill by its client id (positionIds). Without it every fill is "unknown". */
   owner?: (clientOrderId: string | undefined) => Owner;
-  /** The position's verified entry quantity (the filled entry order); the fills must add up to it. */
-  entryQty: number;
+  /** The verified entry quantity (verifiedEntryQty); the fills must add up to it. Null: unverified, pending. */
+  entryQty: number | null;
   /** Local time the next position on the symbol was stamped (Infinity when none). */
   nextEntryTime?: number;
+  /** The ids of THAT next position (positionIds): a fill carrying one marks its start exactly. */
+  nextOwner?: (clientOrderId: string | undefined) => Owner;
   /** Earliest time an entry fill may have (default entryTime - FILL_SKEW_MS; the repair tool widens it). */
   fromMs?: number;
 }
@@ -121,22 +128,26 @@ export function positionPnl(pos: Pick<PositionRow, "side" | "entryTime">, fills:
     // trade's; the repair tool's wider window must not turn that into this position's entry.
     else if (start >= 0 && tagged[start]!.f.time < pos.entryTime - FILL_SKEW_MS) ambiguous = "unattributed opening fill before the recorded entry";
   }
-  // End of this position's fills: the first fill tagged with another position's id after our start
-  // (exchange clock, exact); else the next position's local stamp, where an unattributed fill within the
-  // clock skew of it cannot be placed (review 9d53654 #2: a fixed margin cut off a real exit).
+  // End of this position's fills (review 7aad4e5 #2): the next position's start. A fill carrying THAT
+  // position's id marks it exactly (exchange clock); otherwise its local stamp bounds the fills, and an
+  // unattributed fill within the clock skew of it cannot be placed (review 9d53654 #2). A fill of some
+  // other position (a later one, another engine) never moves the bound: it only means an unattributed
+  // fill after it could be that position's, so such a fill makes the result ambiguous.
   const own: TradeFill[] = [];
   if (start >= 0) {
     const afterStart = tagged.slice(start);
-    const otherAt = afterStart.find((t) => t.o === "other")?.f.time ?? Infinity;
+    const nextAt = ctx.nextOwner ? afterStart.find((t) => t.o === "other" && ctx.nextOwner!(t.f.clientOrderId) === "own")?.f.time : undefined;
     const next = ctx.nextEntryTime ?? Infinity;
+    let foreign = false;
     for (const t of afterStart) {
-      if (t.o === "other") continue;
       if (t.o === "own") { own.push(t.f); continue; }
-      if (t.f.time >= otherAt) continue; // after another position's fill: not ours
-      if (otherAt === Infinity && t.f.time >= next - FILL_SKEW_MS) {
+      if (nextAt !== undefined && t.f.time >= nextAt) continue; // the next position has started
+      if (t.o === "other") { foreign = true; continue; }
+      if (nextAt === undefined && t.f.time >= next - FILL_SKEW_MS) {
         if (t.f.time < next + FILL_SKEW_MS) ambiguous ??= `unattributed fill at ${new Date(t.f.time).toISOString()} next to the following entry`;
         continue;
       }
+      if (foreign) { ambiguous ??= `unattributed fill at ${new Date(t.f.time).toISOString()} after another position's fill`; continue; }
       own.push(t.f);
     }
   }
@@ -156,8 +167,10 @@ export function positionPnl(pos: Pick<PositionRow, "side" | "entryTime">, fills:
   const exits = used.filter((f) => f.side !== open);
   const entryQty = sum(entries), exitQty = sum(exits);
   // Review 9d53654 #3: 4 of 10 bought and 4 sold is not a closed 10-lot.
-  const flat = flatAt > 0 && same(entryQty, ctx.entryQty) && same(exitQty, ctx.entryQty);
-  if (flatAt > 0 && !same(entryQty, ctx.entryQty)) ambiguous ??= `entry fills ${entryQty} vs verified entry ${ctx.entryQty}`;
+  const v = ctx.entryQty;
+  const flat = flatAt > 0 && v !== null && same(entryQty, v) && same(exitQty, v);
+  if (flatAt > 0 && v === null) ambiguous ??= "entry quantity not verified (no stored entry fill, entry order not found)";
+  else if (flatAt > 0 && !same(entryQty, v!)) ambiguous ??= `entry fills ${entryQty} vs verified entry ${v}`;
   const exitTime = exits.length ? exits.at(-1)!.time : null;
   const realized = exits.reduce((a, f) => a + f.realizedPnl, 0);
   const fees = used.reduce((a, f) => a + f.commission, 0);

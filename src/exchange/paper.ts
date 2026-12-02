@@ -382,6 +382,11 @@ export class PaperExchange implements Exchange {
     return (this.state.fundingLog?.[symbol] ?? []).filter((f) => f.time >= sinceMs);
   }
 
+  async getOrderQty(symbol: string, clientOrderId: string): Promise<number | null> {
+    const q = (await this.getFills(symbol, 0)).filter((f) => f.clientOrderId === clientOrderId).reduce((a, f) => a + f.qty, 0);
+    return q > 0 ? q : null;
+  }
+
   async getFills(symbol: string, sinceMs: number): Promise<TradeFill[]> {
     await this.fresh();
     return (this.state.fills[symbol] ?? []).filter((f) => f.time >= sinceMs);

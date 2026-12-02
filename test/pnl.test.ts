@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { MemoryRepo } from "../src/db/repo.js";
 import { Engine, type EngineConfig } from "../src/engine/engine.js";
-import { positionIds, positionPnl } from "../src/engine/pnl.js";
+import { positionIds, positionPnl, verifiedEntryQty } from "../src/engine/pnl.js";
 import { repairFromFills } from "../src/report/repairTrades.js";
 import type { TradeFill } from "../src/exchange/types.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
@@ -61,12 +61,12 @@ describe("review 9d53654: fills are attributed to the right position", () => {
     const row = { id: "p", symbol: "X", side: "LONG" as const, status: "CLOSED" as const, quantity: 10, entryPrice: 0, entryTime: T,
       entryCandleOpenTime: C, initialStop: 90, stop: 90, stopOrderId: null, leverage: 2, riskAmount: 10, exitPrice: 0, exitTime: T + 60_000,
       exitReason: "X", realizedPnl: null, fees: null, strategy: "s" };
-    expect(repairFromFills(row, [...prev, ...mine], [])).toBeNull(); // ambiguous: left for a human, never 20
-    expect(repairFromFills(row, mine, [])!.realizedPnl).toBeCloseTo(100 - 2, 9); // unambiguous: the engine's number
+    expect(repairFromFills(row, [...prev, ...mine], [], { orderQty: 10 })).toBeNull(); // ambiguous: left for a human, never 20
+    expect(repairFromFills(row, mine, [], { orderQty: 10 })!.realizedPnl).toBeCloseTo(100 - 2, 9); // unambiguous: the engine's number
     // With client ids the previous trade is excluded and this one is repaired exactly.
     const tagged = [f({ time: T - 90_000, clientOrderId: id(C - 2 * H, "E") }), f({ time: T - 80_000, side: "SELL", realizedPnl: 20, clientOrderId: id(C - H, "X1") }),
       f({ time: T + 100, clientOrderId: E }), f({ time: T + 60_000, side: "SELL", realizedPnl: 100, clientOrderId: X1 })];
-    expect(repairFromFills(row, tagged, [], Infinity, owner)!.realizedPnl).toBeCloseTo(100 - 2, 9);
+    expect(repairFromFills(row, tagged, [], { owner, orderQty: 10 })!.realizedPnl).toBeCloseTo(100 - 2, 9);
   });
 
   it("#2 a next entry 2 s after the exit does not cut off the real exit", () => {
@@ -104,6 +104,46 @@ describe("review 9d53654: fills are attributed to the right position", () => {
     const fills = [f({ clientOrderId: E }), f({ time: T + 10, side: "SELL", qty: 5, realizedPnl: 999, clientOrderId: "tGC-X-abc-X1" }),
       f({ time: T + 20, side: "SELL", realizedPnl: 10, clientOrderId: X1 })];
     expect(positionPnl(pos, fills, [], { owner, entryQty: 10 }).net).toBeCloseTo(10 - 2, 9);
+  });
+});
+
+describe("review 7aad4e5", () => {
+  const legacyRow = { id: "p", symbol: "X", side: "LONG" as const, status: "CLOSED" as const, quantity: 10, entryPrice: 0, entryTime: T,
+    entryCandleOpenTime: C, initialStop: 90, stop: 90, stopOrderId: null, leverage: 2, riskAmount: 10, exitPrice: 0, exitTime: T + 1000,
+    exitReason: "X", realizedPnl: null, fees: null, strategy: "s", entryQuantity: null };
+
+  it("#1 a legacy row is verified by the exchange's entry order, never by the fills it found", () => {
+    const seen = [f({ qty: 4, clientOrderId: E }), f({ time: T + 1, side: "SELL", qty: 4, realizedPnl: 40, clientOrderId: X1 })];
+    // Row shows 10, only 4 bought and 4 sold are visible: no independent quantity -> pending, never 40.
+    expect(verifiedEntryQty(legacyRow, null)).toBeNull();
+    const unverified = positionPnl(legacyRow, seen, [], { owner, entryQty: verifiedEntryQty(legacyRow, null) });
+    expect(unverified.net).toBeNull();
+    expect(unverified.ambiguous).toMatch(/not verified/);
+    expect(repairFromFills(legacyRow, seen, [], { owner })).toBeNull();
+    // The entry order executed 10: the 4/4 fills are incomplete -> pending.
+    expect(positionPnl(legacyRow, seen, [], { owner, entryQty: verifiedEntryQty(legacyRow, 10) }).net).toBeNull();
+    expect(repairFromFills(legacyRow, seen, [], { owner, orderQty: 10 })).toBeNull();
+    // The entry order executed 4 (a real 4-lot): booked.
+    expect(positionPnl(legacyRow, seen, [], { owner, entryQty: verifiedEntryQty(legacyRow, 4) }).net).toBeCloseTo(40 - 2, 9);
+  });
+
+  it("#2 a known id of a LATER position does not lift the bound of the next one", () => {
+    // Position 1 LONG 10 (exit not visible). Position 2 SHORT opens at T+60s (id unresolved). Position 3's id is known.
+    const C2 = C + H, C3 = C + 2 * H;
+    const p2 = { id: "p2", symbol: "X", entryTime: T + 60_000, entryCandleOpenTime: C2 };
+    const fills = [
+      f({ clientOrderId: E }),
+      f({ time: T + 60_100, side: "SELL", qty: 10, realizedPnl: 0, commission: 1 }),               // position 2's entry, no id
+      f({ time: T + 9 * 3600_000, side: "BUY", qty: 10, realizedPnl: -2, clientOrderId: id(C3 - H, "E") }), // position 3, known
+    ];
+    const p = positionPnl(pos, fills, [], { owner, entryQty: 10, nextEntryTime: p2.entryTime, nextOwner: positionIds(p2, "tA-", H) });
+    expect(p.net).toBeNull(); // never position 2's entry as position 1's exit
+    // When the next position's OWN id is known, it marks the bound exactly (a real exit 2 s before it is kept).
+    const exitAt = T + 58_000;
+    const known = [f({ clientOrderId: E }), f({ time: exitAt, side: "SELL", realizedPnl: 30 }),
+      f({ time: exitAt + 2000, side: "SELL", clientOrderId: id(C2 - H, "E") })];
+    const k = positionPnl(pos, known, [], { owner, entryQty: 10, nextEntryTime: exitAt - 1000, nextOwner: positionIds(p2, "tA-", H) });
+    expect(k.net).toBeCloseTo(30 - 2, 9);
   });
 });
 

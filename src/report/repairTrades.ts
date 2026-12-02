@@ -14,10 +14,23 @@ const SLACK_MS = 2 * 60_000;
  * Patch from the exchange fills, through the engine's one PnL computation (src/engine/pnl.ts), so a
  * repaired row carries exactly the number the engine books. The entry may be stamped up to 2 minutes off
  * the exchange clock. Returns null unless the position's fills bring it back to flat (an unrelated trade
- * can never be merged in) and the exit lies within 2 minutes of the recorded exit.
+ * can never be merged in), the entry quantity is verified (stored, or the exchange's entry order) and the exit lies within 2 minutes of the recorded exit.
  */
-export function repairFromFills(p: PositionRow, fills: TradeFill[], funding: FundingFee[] = [], nextEntry = Infinity, owner?: (id: string | undefined) => Owner): Partial<PositionRow> | null {
-  const pnl = positionPnl(p, fills, funding, { owner, entryQty: verifiedEntryQty(p, fills, owner), nextEntryTime: nextEntry, fromMs: p.entryTime - SLACK_MS });
+export interface RepairContext {
+  /** Classifies fills by client id (positionIds of this row). */
+  owner?: (id: string | undefined) => Owner;
+  /** The next position on the symbol: its stamp and its ids (positionIds) bound this row's fills. */
+  nextEntryTime?: number;
+  nextOwner?: (id: string | undefined) => Owner;
+  /** The exchange's executed quantity of the entry order (rows without a stored entry fill). */
+  orderQty?: number | null;
+}
+
+export function repairFromFills(p: PositionRow, fills: TradeFill[], funding: FundingFee[] = [], ctx: RepairContext = {}): Partial<PositionRow> | null {
+  const pnl = positionPnl(p, fills, funding, {
+    owner: ctx.owner, entryQty: verifiedEntryQty(p, ctx.orderQty ?? null), nextEntryTime: ctx.nextEntryTime,
+    nextOwner: ctx.nextOwner, fromMs: p.entryTime - SLACK_MS,
+  });
   if (!pnl.flat || pnl.ambiguous !== null || pnl.net === null || pnl.entryPrice === null) return null;
   // Never an exit before the position existed, nor long after the recorded exit (review 9d53654 #1).
   if (pnl.exitTime! < p.entryTime - SLACK_MS || (p.exitTime !== null && pnl.exitTime! > p.exitTime + SLACK_MS)) return null;

@@ -111,6 +111,10 @@ export class FakeExchange implements Exchange {
   async cancelStop(_symbol: string, id: string) { this.calls.push(`cancel ${id}`); this.stops = this.stops.filter((s) => s.id !== id); }
   async getOpenStops(symbol: string) { return this.stops.filter((s) => s.symbol === symbol); }
   async getFills(symbol: string, since: number) { return (this.fills[symbol] ?? []).filter((f) => f.time >= since); }
+  async getOrderQty(symbol: string, clientOrderId: string) {
+    const q = (this.fills[symbol] ?? []).filter((f) => f.clientOrderId === clientOrderId).reduce((a, f) => a + f.qty, 0);
+    return q > 0 ? q : null;
+  }
   funding: Record<string, { time: number; rate: number }[]> = {};
   /** Funding paid (negative) or received (positive) per settlement, as the account's income history reports it. */
   fundingFees: Record<string, { time: number; amount: number }[]> = {};
