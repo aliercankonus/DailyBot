@@ -179,10 +179,11 @@ export class BinanceFutures implements Exchange {
   /** Returns only candles whose close time is before server time. */
   async getClosedCandles(symbol: string, interval: string, limit: number): Promise<Candle[]> {
     if (limit > MAX_KLINES) throw new Error(`getClosedCandles: limit ${limit} > ${MAX_KLINES}`);
-    const [rows, now] = await Promise.all([
-      this.request<any[][]>("GET", "/fapi/v1/klines", { symbol, interval, limit: limit + 1 }),
-      this.getServerTime(),
-    ]);
+    // The exchange time is read BEFORE the klines and fixed as the close boundary: a candle that was
+    // still forming when the request started is never returned as closed, even if the response arrives
+    // after its close (review f37a80f P2 #5). The next call returns the final candle once.
+    const now = await this.getServerTime();
+    const rows = await this.request<any[][]>("GET", "/fapi/v1/klines", { symbol, interval, limit: limit + 1 });
     return rows.map(parseKline).filter((c) => c.closeTime < now).slice(-limit);
   }
 
@@ -192,6 +193,12 @@ export class BinanceFutures implements Exchange {
     // A missing or zero mark must never become a (paper) fill price; the caller retries next tick.
     if (!(Number.isFinite(mark) && mark > 0)) throw new Error(`invalid mark price for ${symbol}: ${String(r.markPrice)}`);
     return mark;
+  }
+
+  /** Raw 1m mark-price klines including the forming one (paper: stops and liquidation trigger on the mark). */
+  async getMarkKlinesSince(symbol: string, interval: string, startTime: number): Promise<Candle[]> {
+    const rows = await this.request<any[][]>("GET", "/fapi/v1/markPriceKlines", { symbol, interval, startTime, limit: 1500 });
+    return rows.map(parseKline);
   }
 
   /** Raw klines including the forming candle (used by the paper simulator for intrabar stops). */

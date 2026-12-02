@@ -307,3 +307,84 @@ describe("paper funding uses the settlement's own mark price and logs income (Ph
     expect(await ex.getFundingFees(S, T0)).toEqual([{ time: T0 + 8 * 3600_000, amount: expect.closeTo(-0.12, 9) }]);
   });
 });
+
+describe("paper stop timing and mark-price trigger (review f37a80f P2 #4)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const t0 = Date.UTC(2025, 0, 1);
+  function md2(mark: { v: number }, bars: Candle[], marks?: Candle[]): MarketData {
+    return {
+      ...md(mark, bars),
+      ...(marks ? { getMarkKlinesSince: async (_s: string, _i: string, start: number) => marks.filter((b) => b.openTime >= start) } : {}),
+    };
+  }
+
+  it("a low printed before the entry in the same minute does not trigger (ambiguous, recorded)", async () => {
+    at(t0 + 30_000);
+    // Minute t0: low 94 happened before the entry at :30 (price back at 100 when we buy).
+    const bars = [bar(t0, 100, 100.5, 94, 100), bar(t0 + 60_000, 100, 101, 99, 100)];
+    const state = newPaperState(1000);
+    const ex = new PaperExchange(md2({ v: 100 }, bars), state, { takerFee: 0, slippage: 0 });
+    await order(ex, "BUY", 1, "e");
+    await ex.placeStop({ symbol: S, side: "SELL", quantity: 1, stopPrice: 95, clientId: "s" });
+    at(t0 + 125_000);
+    expect(await ex.getPosition(S)).not.toBeNull();
+    expect(state.ambiguous?.some((a) => a.kind === "stop" && a.barOpenTime === t0)).toBe(true);
+    expect((await ex.getFills(S, 0)).every((f) => f.time >= t0 + 30_000)).toBe(true);
+  });
+
+  it("a move before a stop change triggers the OLD stop; the new one never sees it", async () => {
+    at(t0 + 10_000);
+    const bars = [bar(t0, 100, 100, 99, 100), bar(t0 + 60_000, 100, 100, 89, 97), bar(t0 + 120_000, 97, 98, 96.5, 97)];
+    const mark = { v: 100 };
+    const ex = new PaperExchange(md2(mark, bars), newPaperState(1000), { takerFee: 0, slippage: 0 });
+    await order(ex, "BUY", 1, "e");
+    const old = await ex.placeStop({ symbol: S, side: "SELL", quantity: 1, stopPrice: 90, clientId: "s0" });
+    // At 02:30 the engine raises the stop to 95 (place new first, then cancel the old one).
+    at(t0 + 150_000);
+    mark.v = 97;
+    await ex.placeStop({ symbol: S, side: "SELL", quantity: 1, stopPrice: 95, clientId: "s1" });
+    await ex.cancelStop(S, old.id);
+    expect(await ex.getPosition(S)).toBeNull();
+    const exit = (await ex.getFills(S, 0)).at(-1)!;
+    expect(exit.price).toBe(90); // the old stop, at its own price
+    expect(exit.time).toBe(t0 + 60_000);
+  });
+
+  it("triggers on the mark, not on a contract wick; fills at the contract price (stop + basis)", async () => {
+    at(t0 + 10_000);
+    const contract = [bar(t0, 100, 100, 99, 100), bar(t0 + 60_000, 100, 100, 94, 99), bar(t0 + 120_000, 98.5, 99, 96, 97)];
+    const marks = [bar(t0, 100, 100, 99, 100), bar(t0 + 60_000, 100, 100, 96, 99), bar(t0 + 120_000, 99, 99, 94.5, 97)];
+    const ex = new PaperExchange(md2({ v: 100 }, contract, marks), newPaperState(1000), { takerFee: 0, slippage: 0 });
+    await order(ex, "BUY", 1, "e");
+    await ex.placeStop({ symbol: S, side: "SELL", quantity: 1, stopPrice: 95, clientId: "s" });
+    at(t0 + 170_000);
+    expect(await ex.getPosition(S)).toBeNull();
+    const exit = (await ex.getFills(S, 0)).at(-1)!;
+    expect(exit.time).toBe(t0 + 120_000); // minute 1's contract wick to 94 did not trigger (mark low 96)
+    expect(exit.price).toBeCloseTo(95 + (98.5 - 99), 9); // stop + contract-mark basis at the open
+  });
+
+  it("a mark gap through the stop fills at the contract open", async () => {
+    at(t0 + 10_000);
+    const contract = [bar(t0, 100, 100, 99, 100), bar(t0 + 60_000, 92.8, 93, 92, 92.5)];
+    const marks = [bar(t0, 100, 100, 99, 100), bar(t0 + 60_000, 93, 93.2, 92.2, 92.7)];
+    const ex = new PaperExchange(md2({ v: 100 }, contract, marks), newPaperState(1000), { takerFee: 0, slippage: 0 });
+    await order(ex, "BUY", 1, "e");
+    await ex.placeStop({ symbol: S, side: "SELL", quantity: 1, stopPrice: 95, clientId: "s" });
+    at(t0 + 110_000);
+    expect(await ex.getPosition(S)).toBeNull();
+    expect((await ex.getFills(S, 0)).at(-1)!.price).toBe(92.8);
+  });
+
+  it("counts bars where the contract kline stood in for a missing mark kline", async () => {
+    at(t0 + 10_000);
+    const bars = [bar(t0, 100, 100, 99, 100), bar(t0 + 60_000, 100, 100, 99, 100)];
+    const state = newPaperState(1000);
+    const ex = new PaperExchange(md2({ v: 100 }, bars, [bars[0]!]), state, { takerFee: 0, slippage: 0 });
+    await order(ex, "BUY", 1, "e");
+    await ex.placeStop({ symbol: S, side: "SELL", quantity: 1, stopPrice: 95, clientId: "s" });
+    at(t0 + 110_000);
+    await ex.getOpenStops(S);
+    expect(state.markFallbacks).toBe(1);
+  });
+});

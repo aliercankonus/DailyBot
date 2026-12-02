@@ -402,6 +402,22 @@ describe("account and market data", () => {
     expect(calls.find((c) => c.path === "/fapi/v1/klines")!.params.get("limit")).toBe("3");
   });
 
+  it("getClosedCandles: a candle forming when the request started is not closed, even if the response arrives after its close (review f37a80f P2 #5)", async () => {
+    const close = SERVER_TIME + 10_000; // close time + 1 of the candle under test
+    let clock = close - 200; // the request starts 200 ms before the close
+    const k = (open: number) => [open, "1", "2", "0.5", "1.5", "10", open + 999];
+    const candles = [k(close - 3000), k(close - 2000), k(close - 1000)]; // the last one closes at `close`
+    const { impl } = router({
+      "GET /fapi/v1/time": () => ({ body: { serverTime: clock } }),
+      "GET /fapi/v1/klines": () => { clock = close + 300; return { body: candles }; }, // answer after the close
+    });
+    const c = client(impl);
+    const first = await c.getClosedCandles("BTCUSDT", "4h", 3);
+    expect(first.map((x) => x.openTime)).toEqual([close - 3000, close - 2000]); // the snapshot candle is not "closed"
+    const second = await c.getClosedCandles("BTCUSDT", "4h", 3);
+    expect(second.at(-1)!.openTime).toBe(close - 1000); // next call: the final candle, once
+  });
+
   it("getClosedCandles rejects limit > 1499", async () => {
     const { impl } = router({});
     await expect(client(impl).getClosedCandles("BTCUSDT", "4h", 1500)).rejects.toThrow(/1499/);

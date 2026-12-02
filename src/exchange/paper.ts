@@ -20,10 +20,13 @@ export interface MarketData {
   getFilters(symbol: string): Promise<SymbolFilters>;
   getMarkPrice(symbol: string): Promise<number>;
   getKlinesSince(symbol: string, interval: string, startTime: number): Promise<Candle[]>;
+  /** Mark-price klines (Binance STOP_MARKET triggers on the mark). Optional: without it the contract klines stand in (counted). */
+  getMarkKlinesSince?(symbol: string, interval: string, startTime: number): Promise<Candle[]>;
   getFundingHistory(symbol: string, startTime: number): Promise<FundingPoint[]>;
 }
 
-type PaperPosition = { side: "LONG" | "SHORT"; quantity: number; entryPrice: number; leverage: number };
+/** openedAt: time of the opening fill (moves before it can never trigger anything). Optional in older saved states. */
+type PaperPosition = { side: "LONG" | "SHORT"; quantity: number; entryPrice: number; leverage: number; openedAt?: number };
 
 export interface PaperState {
   wallet: number;
@@ -42,6 +45,14 @@ export interface PaperState {
   fundingPaid?: number;
   /** Funding booked per symbol (amount: paid negative, received positive), like an account income history. */
   fundingLog?: Record<string, FundingFee[]>;
+  /**
+   * Trigger checks whose outcome a 1m bar cannot decide (the stop or the position started inside that
+   * minute, so the bar's high/low may predate it): not triggered, recorded here (newest last, max 50).
+   */
+  ambiguous?: { symbol: string; ref: string; barOpenTime: number; kind: "stop" | "liquidation" }[];
+  /** Bars where the contract kline stood in for a missing mark-price kline (count). */
+  markFallbacks?: number;
+  lastFallbackBar?: Record<string, number>;
 }
 
 export const MAINT_MARGIN_RATE = 0.005;
@@ -191,7 +202,10 @@ export class PaperExchange implements Exchange {
     return s;
   }
 
-  async cancelStop(_symbol: string, id: string): Promise<void> {
+  async cancelStop(symbol: string, id: string): Promise<void> {
+    // The old stop is live until this moment: replay up to now first, so a move before the change can
+    // still trigger it (the forming 1m bar only holds prices up to now).
+    await this.checkStops(symbol);
     this.removeStops((s) => s.id === id);
   }
 
@@ -213,8 +227,15 @@ export class PaperExchange implements Exchange {
   }
 
   /**
-   * Replay 1m candles since the last check: trigger stops (reduce-only) and the
-   * approximate isolated liquidation, whichever price level is reached first.
+   * Replay 1m bars since the last check (review f37a80f P2 #4):
+   * - triggers use the MARK price bar (Binance STOP_MARKET workingType MARK_PRICE; liquidation is mark
+   *   based too); the fill uses the CONTRACT price: the contract open on a gap through the stop, else the
+   *   stop plus the contract-mark basis at the bar open; then slippage;
+   * - a stop is valid from its creation until it is cancelled (cancelStop replays up to that moment first,
+   *   so a move before a stop change can still trigger the OLD stop); a position from its opening fill;
+   * - in the minute a stop or position started, the bar's high/low may predate it: such a trigger is not
+   *   taken and is recorded as ambiguous; whole later bars decide;
+   * - fill time is never before the stop's creation / the bar open.
    */
   async checkStops(symbol: string): Promise<void> {
     await this.settleFunding(symbol);
@@ -226,35 +247,58 @@ export class PaperExchange implements Exchange {
     }
     const since = this.state.lastStopCheck[symbol] ?? Date.now() - MINUTE;
     const bars = await this.md.getKlinesSince(symbol, "1m", since);
+    const marks = this.md.getMarkKlinesSince ? new Map((await this.md.getMarkKlinesSince(symbol, "1m", since)).map((m) => [m.openTime, m])) : null;
     for (const b of bars) {
       const pos = this.state.positions[symbol];
       if (!pos) break;
+      const markBar = marks?.get(b.openTime);
+      const m = markBar ?? b;
+      if (!markBar && b.openTime > (this.state.lastFallbackBar?.[symbol] ?? -Infinity)) {
+        this.state.markFallbacks = (this.state.markFallbacks ?? 0) + 1; // once per bar (the forming bar is re-read)
+        (this.state.lastFallbackBar ??= {})[symbol] = b.openTime;
+      }
       const long = pos.side === "LONG";
+      const opened = pos.openedAt ?? 0;
+      if (b.closeTime < opened) continue; // entirely before the position existed
+      const partialPos = b.openTime < opened;
       const liq = liquidationPrice(pos);
-      const liqHit = long ? b.low <= liq : b.high >= liq;
+      let liqHit = long ? m.low <= liq : m.high >= liq;
+      if (liqHit && partialPos) { this.noteAmbiguous(symbol, "position", b.openTime, "liquidation"); liqHit = false; }
       // Stops in trigger order: the one nearest the open is reached first.
       const live = this.state.stops
         .filter((s) => s.symbol === symbol && b.closeTime >= (this.state.stopCreatedAt[s.id] ?? 0))
-        .filter((s) => (s.side === "SELL" ? b.low <= s.stopPrice : b.high >= s.stopPrice))
+        .filter((s) => (s.side === "SELL" ? m.low <= s.stopPrice : m.high >= s.stopPrice))
         .sort((a, c) => (long ? c.stopPrice - a.stopPrice : a.stopPrice - c.stopPrice));
       for (const s of live) {
         const cur = this.state.positions[symbol];
         if (!cur) break;
+        const created = this.state.stopCreatedAt[s.id] ?? 0;
+        if (b.openTime < created || partialPos) { this.noteAmbiguous(symbol, s.id, b.openTime, "stop"); continue; }
         // Liquidation first if the bar gaps through it or it lies before this stop.
-        const gapLiq = long ? b.open <= liq : b.open >= liq;
+        const gapLiq = long ? m.open <= liq : m.open >= liq;
         const liqBefore = long ? liq > s.stopPrice : liq < s.stopPrice;
         if (liqHit && (gapLiq || liqBefore)) break;
-        const raw = s.side === "SELL" ? Math.min(b.open, s.stopPrice) : Math.max(b.open, s.stopPrice);
+        const gap = s.side === "SELL" ? m.open <= s.stopPrice : m.open >= s.stopPrice;
+        const raw = gap ? b.open : s.stopPrice + (b.open - m.open);
         const px = s.side === "SELL" ? raw * (1 - this.cfg.slippage) : raw * (1 + this.cfg.slippage);
         this.removeStops((x) => x.id === s.id);
         const qty = Math.min(s.quantity, cur.quantity);
-        if (qty > 0) this.apply(symbol, s.side, qty, px, b.openTime);
+        if (qty > 0) this.apply(symbol, s.side, qty, px, Math.max(b.openTime, created));
       }
-      if (liqHit && this.state.positions[symbol]) this.liquidate(symbol, b.openTime);
+      if (liqHit && this.state.positions[symbol]) this.liquidate(symbol, Math.max(b.openTime, opened));
     }
     const last = bars.at(-1);
     if (last) this.state.lastStopCheck[symbol] = last.openTime; // re-check the forming bar next time
     if (!this.state.positions[symbol]) this.state.lastStopCheck[symbol] = minuteStart(Date.now());
+  }
+
+  private noteAmbiguous(symbol: string, ref: string, barOpenTime: number, kind: "stop" | "liquidation") {
+    const list = (this.state.ambiguous ??= []);
+    if (list.some((a) => a.ref === ref && a.barOpenTime === barOpenTime && a.symbol === symbol)) return;
+    list.push({ symbol, ref, barOpenTime, kind });
+    if (list.length > 50) list.splice(0, list.length - 50);
+    console.log(JSON.stringify({ level: "warn", msg: "PAPER_TRIGGER_AMBIGUOUS", symbol, ref, kind, bar: new Date(barOpenTime).toISOString(),
+      why: "the 1m bar's range may predate the stop/position; not triggered on this bar" }));
   }
 
   /** Stops are reduce-only: cancel those that cannot close the current position. */
@@ -304,7 +348,7 @@ export class PaperExchange implements Exchange {
     const cur = this.state.positions[symbol];
     if (!cur) {
       const lev = this.state.leverage[symbol] ?? 1;
-      this.state.positions[symbol] = { side: side === "BUY" ? "LONG" : "SHORT", quantity: qty, entryPrice: px, leverage: lev };
+      this.state.positions[symbol] = { side: side === "BUY" ? "LONG" : "SHORT", quantity: qty, entryPrice: px, leverage: lev, openedAt: time };
       this.state.lastFunding![symbol] = time; // funding accrues from the opening fill
       this.state.lastStopCheck[symbol] = minuteStart(time);
     } else {
