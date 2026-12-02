@@ -129,4 +129,27 @@ describe("paper account persisted atomically per call", () => {
     expect((await order(ex, "SELL", 4, "partial", true)).reused).toBe(true);
     assertConsistent(ex.state);
   });
+
+  it("the tick-end save never writes a stale snapshot over a committed write whose response was lost", async () => {
+    at(T0 + 10_000);
+    const mark = { v: 100 };
+    const db = store();
+    let loadFails = false;
+    const ex = new PaperExchange(md(mark), newPaperState(START), {
+      ...cfg(db), load: async () => { if (loadFails) throw new Error("db down"); return db.load(); },
+    });
+    await ex.prepareSymbol(S, 2);
+    await order(ex, "BUY", 10, "entry");
+    db.st.mode = "lost-response";
+    loadFails = true;
+    await expect(order(ex, "SELL", 4, "partial", true)).rejects.toThrow(/response lost/);
+    db.st.mode = "ok";
+    const committed = structuredClone(db.st.v!);
+    expect(await ex.persistNow()).toBe(false); // cannot read the store back: writes nothing
+    expect(db.st.v).toEqual(committed);
+    loadFails = false;
+    expect(await ex.persistNow()).toBe(true); // reloads first: the committed close survives
+    expect(db.st.v!.positions[S]!.quantity).toBe(6);
+    expect(ex.state.positions[S]!.quantity).toBe(6);
+  });
 });

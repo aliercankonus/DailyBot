@@ -157,7 +157,29 @@ export class PaperExchange implements Exchange {
 
   // ---------- atomic public calls (one snapshot persisted per call, rollback on failure) ----------
 
+  // Assumes ONE caller at a time (the engine is sequential; no Promise.all over exchange calls): txDepth
+  // tells nested internal calls apart from new public calls.
   private txDepth = 0;
+  /** JSON of the last snapshot written: unchanged state is not written again. */
+  private lastPersisted: string | null = null;
+  private async write(): Promise<void> {
+    const json = JSON.stringify(this.state);
+    if (json === this.lastPersisted) return;
+    await this.cfg.persist!(this.state);
+    this.lastPersisted = json;
+  }
+  /**
+   * The tick-end save (src/cli/engine.ts): never writes a stale snapshot over a write that may have
+   * committed (reloads first when a persist failed); false when nothing could be saved.
+   */
+  async persistNow(): Promise<boolean> {
+    if (!this.cfg.persist) return false;
+    if (this.reloadNeeded) {
+      try { await this.reload(); } catch { return false; }
+    }
+    await this.write();
+    return true;
+  }
   /** A persist failed and the store could not be read back yet: reload before doing anything else. */
   private reloadNeeded = false;
   private async reload(): Promise<void> {
@@ -166,6 +188,7 @@ export class PaperExchange implements Exchange {
     this.state = s;
     this.state.stopCreatedAt ??= {};
     this.state.lastFunding ??= {};
+    this.lastPersisted = JSON.stringify(this.state);
     this.reloadNeeded = false;
   }
   private async tx<T>(fn: () => Promise<T>): Promise<T> {
@@ -177,9 +200,10 @@ export class PaperExchange implements Exchange {
     try {
       const r = await fn();
       computed = true;
-      await this.cfg.persist(this.state);
+      await this.write();
       return r;
     } catch (e) {
+      this.fundingCheckedAt = {}; // the funding throttle belongs to the rolled-back attempt too
       if (!computed) {
         this.state = before; // failed before anything was written: nothing of this call happened
       } else {
