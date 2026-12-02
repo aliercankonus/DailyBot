@@ -85,7 +85,23 @@ export class PaperExchange implements Exchange {
   constructor(
     private readonly md: MarketData,
     public state: PaperState,
-    private readonly cfg: { takerFee: number; slippage: number },
+    private readonly cfg: {
+      takerFee: number;
+      slippage: number;
+      /**
+       * Durable store for the whole paper account (wallet, positions, fills, orders, stops), called inside
+       * every state-changing call BEFORE its result is returned (review f37a80f P2 #6). If it fails, the
+       * in-memory state is rolled back and the call throws: an order is either fully booked (fill, fee,
+       * wallet, position, client id) or not at all.
+       */
+      persist?: (state: PaperState) => Promise<void>;
+      /**
+       * Reads the persisted account back. Used when a persist call fails: the write may have committed
+       * with its response lost, so the store (not the pre-call snapshot) is the truth. Until a read
+       * succeeds, every call first retries it.
+       */
+      load?: () => Promise<PaperState | null>;
+    },
   ) {
     // State saved before stopCreatedAt existed: missing entries mean "no lower bound".
     this.state.stopCreatedAt ??= {};
@@ -138,6 +154,60 @@ export class PaperExchange implements Exchange {
   }
 
   getServerTime() { return this.md.getServerTime(); }
+
+  // ---------- atomic public calls (one snapshot persisted per call, rollback on failure) ----------
+
+  private txDepth = 0;
+  /** A persist failed and the store could not be read back yet: reload before doing anything else. */
+  private reloadNeeded = false;
+  private async reload(): Promise<void> {
+    const s = this.cfg.load ? await this.cfg.load() : null;
+    if (!s) throw new Error("paper: persisted account could not be read back");
+    this.state = s;
+    this.state.stopCreatedAt ??= {};
+    this.state.lastFunding ??= {};
+    this.reloadNeeded = false;
+  }
+  private async tx<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.txDepth > 0 || !this.cfg.persist) return fn();
+    if (this.reloadNeeded) await this.reload();
+    const before = structuredClone(this.state);
+    this.txDepth++;
+    let computed = false;
+    try {
+      const r = await fn();
+      computed = true;
+      await this.cfg.persist(this.state);
+      return r;
+    } catch (e) {
+      if (!computed) {
+        this.state = before; // failed before anything was written: nothing of this call happened
+      } else {
+        // The write failed or its response was lost: it may have committed. The store decides.
+        this.state = before;
+        this.reloadNeeded = true;
+        try { await this.reload(); } catch { /* retried at the start of the next call */ }
+      }
+      throw e;
+    } finally {
+      this.txDepth--;
+    }
+  }
+  getPosition(symbol: string): Promise<ExchangePosition | null> { return this.tx(() => this._getPosition(symbol)); }
+  prepareSymbol(symbol: string, leverage: number): Promise<void> { return this.tx(() => this._prepareSymbol(symbol, leverage)); }
+  marketOrder(p: { symbol: string; side: "BUY" | "SELL"; quantity: number; reduceOnly: boolean; clientOrderId: string }): Promise<Fill> {
+    // A retry of a client id that is already booked returns it without touching (or re-persisting) state.
+    return (async () => {
+      if (this.reloadNeeded) await this.reload();
+      const prev = this.state.orders[p.clientOrderId];
+      if (prev) return { ...prev, reused: true };
+      return this.tx(() => this._marketOrder(p));
+    })();
+  }
+  placeStop(p: { symbol: string; side: "BUY" | "SELL"; quantity: number; stopPrice: number; clientId: string }): Promise<StopOrder> { return this.tx(() => this._placeStop(p)); }
+  cancelStop(symbol: string, id: string): Promise<void> { return this.tx(() => this._cancelStop(symbol, id)); }
+  getOpenStops(symbol: string): Promise<StopOrder[]> { return this.tx(() => this._getOpenStops(symbol)); }
+
   getClosedCandles(symbol: string, interval: string, limit: number) { return this.md.getClosedCandles(symbol, interval, limit); }
   getFilters(symbol: string) { return this.md.getFilters(symbol); }
 
@@ -152,17 +222,17 @@ export class PaperExchange implements Exchange {
     return { equity: this.state.wallet + unreal, available: this.state.wallet - margin + Math.min(0, unreal) };
   }
 
-  async getPosition(symbol: string): Promise<ExchangePosition | null> {
+  private async _getPosition(symbol: string): Promise<ExchangePosition | null> {
     await this.checkStops(symbol);
     const p = this.state.positions[symbol];
     return p ? { symbol, side: p.side, quantity: p.quantity, entryPrice: p.entryPrice } : null;
   }
 
-  async prepareSymbol(symbol: string, leverage: number): Promise<void> {
+  private async _prepareSymbol(symbol: string, leverage: number): Promise<void> {
     this.state.leverage[symbol] = Math.max(1, Math.floor(leverage));
   }
 
-  async marketOrder(p: { symbol: string; side: "BUY" | "SELL"; quantity: number; reduceOnly: boolean; clientOrderId: string }): Promise<Fill> {
+  private async _marketOrder(p: { symbol: string; side: "BUY" | "SELL"; quantity: number; reduceOnly: boolean; clientOrderId: string }): Promise<Fill> {
     const prev = this.state.orders[p.clientOrderId];
     if (prev) return { ...prev, reused: true };
     // A stop scan that failed or could not decide everything (review 5795b4c S1-01) blocks opening/adding
@@ -214,7 +284,7 @@ export class PaperExchange implements Exchange {
     return fill;
   }
 
-  async placeStop(p: { symbol: string; side: "BUY" | "SELL"; quantity: number; stopPrice: number; clientId: string }): Promise<StopOrder> {
+  private async _placeStop(p: { symbol: string; side: "BUY" | "SELL"; quantity: number; stopPrice: number; clientId: string }): Promise<StopOrder> {
     const existing = this.state.stops.find((s) => s.clientId === p.clientId);
     if (existing) return existing;
     const mark = await this.md.getMarkPrice(p.symbol);
@@ -230,7 +300,7 @@ export class PaperExchange implements Exchange {
     return s;
   }
 
-  async cancelStop(symbol: string, id: string): Promise<void> {
+  private async _cancelStop(symbol: string, id: string): Promise<void> {
     // The old stop is live until this moment: replay what is known now, then keep its window
     // [created, now) so prices that arrive later are still applied to it.
     try { await this.checkStops(symbol); } catch { /* the kept window covers it */ }
@@ -239,7 +309,7 @@ export class PaperExchange implements Exchange {
     this.removeStops((x) => x.id === id);
   }
 
-  async getOpenStops(symbol: string): Promise<StopOrder[]> {
+  private async _getOpenStops(symbol: string): Promise<StopOrder[]> {
     await this.checkStops(symbol);
     return this.state.stops.filter((s) => s.symbol === symbol);
   }

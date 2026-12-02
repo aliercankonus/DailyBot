@@ -35,7 +35,12 @@ export async function makeExchange(cfg: AppConfig, repo: PgRepo): Promise<{ exch
     // stopOrderApi is unused here: the paper exchange simulates stops itself.
     const md = new BinanceFutures({ apiKey: "", apiSecret: "", baseUrl: "https://fapi.binance.com", stopOrderApi: "legacy" });
     const state = (await repo.getState<PaperState>("paperState")) ?? newPaperState(cfg.PAPER_START_BALANCE);
-    const ex = new PaperExchange(md, state, { takerFee: cfg.TAKER_FEE, slippage: cfg.SLIPPAGE });
+    // Every paper call persists the whole account before it returns (atomic with the fill it books).
+    const ex = new PaperExchange(md, state, {
+      takerFee: cfg.TAKER_FEE, slippage: cfg.SLIPPAGE,
+      persist: (s) => repo.setState("paperState", s),
+      load: async () => (await repo.getState<PaperState>("paperState")) ?? null,
+    });
     return { exchange: ex, persist: () => repo.setState("paperState", ex.state) };
   }
   const ex = new BinanceFutures({
