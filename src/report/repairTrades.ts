@@ -1,31 +1,24 @@
 // Rebuilds the prices and PnL of closed positions recorded without a fill price (e.g. the
 // 2026-11-20 demo incident: avgPrice "0" -> entry 0, exit 0) from the exchange's own trade history.
-import type { TradeFill } from "../exchange/types.js";
+import type { FundingFee, TradeFill } from "../exchange/types.js";
+import { FILL_SKEW_MS, positionPnl } from "../engine/pnl.js";
 import type { PositionRow } from "../db/repo.js";
 
-/** A closed row needs repair when its entry or exit price is missing or not positive. */
+/** A closed row needs repair when its entry or exit price is missing or not positive, or its PnL is unknown. */
 export const needsRepair = (p: PositionRow) =>
-  p.status === "CLOSED" && (!(p.entryPrice > 0) || !(p.exitPrice !== null && p.exitPrice > 0));
+  p.status === "CLOSED" && (!(p.entryPrice > 0) || !(p.exitPrice !== null && p.exitPrice > 0) || p.realizedPnl === null);
 
 const SLACK_MS = 2 * 60_000;
-const vwap = (fs: TradeFill[]) => fs.reduce((a, f) => a + f.price * f.qty, 0) / fs.reduce((a, f) => a + f.qty, 0);
-const sumQty = (fs: TradeFill[]) => fs.reduce((a, f) => a + f.qty, 0);
-const close = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-9, b * 1e-6);
 
 /**
- * Patch from the exchange fills between entry and exit (2 min slack each side). Returns null unless the
- * entry fills and the exit fills each add up to exactly the position quantity, so an unrelated trade can
- * never be merged in. PnL is net of all commissions, as the EXCHANGE_CLOSE path records it.
+ * Patch from the exchange fills, through the engine's one PnL computation (src/engine/pnl.ts), so a
+ * repaired row carries exactly the number the engine books. The entry may be stamped up to 2 minutes off
+ * the exchange clock. Returns null unless the position's fills bring it back to flat (an unrelated trade
+ * can never be merged in) and the exit lies within 2 minutes of the recorded exit.
  */
-export function repairFromFills(p: PositionRow, fills: TradeFill[]): Partial<PositionRow> | null {
-  const end = (p.exitTime ?? p.entryTime) + SLACK_MS;
-  const window = fills.filter((f) => f.time >= p.entryTime - SLACK_MS && f.time <= end);
-  const entrySide = p.side === "LONG" ? "BUY" : "SELL";
-  const entries = window.filter((f) => f.side === entrySide);
-  const exits = window.filter((f) => f.side !== entrySide);
-  if (!entries.length || !exits.length) return null;
-  if (!close(sumQty(entries), p.quantity) || !close(sumQty(exits), p.quantity)) return null;
-  const fees = window.reduce((a, f) => a + f.commission, 0);
-  const realized = exits.reduce((a, f) => a + f.realizedPnl, 0);
-  return { entryPrice: vwap(entries), exitPrice: vwap(exits), exitTime: exits.at(-1)!.time, realizedPnl: realized - fees, fees };
+export function repairFromFills(p: PositionRow, fills: TradeFill[], funding: FundingFee[] = []): Partial<PositionRow> | null {
+  const pnl = positionPnl({ side: p.side, entryTime: p.entryTime - SLACK_MS + FILL_SKEW_MS }, fills, funding);
+  if (!pnl.flat || pnl.net === null || pnl.entryPrice === null) return null;
+  if (p.exitTime !== null && pnl.exitTime! > p.exitTime + SLACK_MS) return null;
+  return { entryPrice: pnl.entryPrice, exitPrice: pnl.exitPrice, exitTime: pnl.exitTime, realizedPnl: pnl.net, fees: pnl.fees };
 }

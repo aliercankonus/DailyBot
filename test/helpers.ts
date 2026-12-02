@@ -79,10 +79,13 @@ export class FakeExchange implements Exchange {
     const px = this.mark[p.symbol]!;
     const pos = this.positions[p.symbol];
     let qty = p.quantity;
+    let realized = 0;
     if (p.reduceOnly) {
       // reduceFills: fraction of each reduce-only order that fills (consumed in order; default 1 = full).
       const ratio = this.reduceFills.length ? this.reduceFills.shift()! : 1;
       qty = Number((Math.min(p.quantity, pos?.quantity ?? 0) * ratio).toFixed(12));
+      // Like Binance: each exit fill carries its realized PnL against the position's entry price.
+      if (pos) realized = (pos.side === "LONG" ? px - pos.entryPrice : pos.entryPrice - px) * qty;
       if (pos) {
         const left = Number((pos.quantity - qty).toFixed(12));
         if (left > 1e-12) this.positions[p.symbol] = { ...pos, quantity: left };
@@ -92,7 +95,7 @@ export class FakeExchange implements Exchange {
       this.positions[p.symbol] = { symbol: p.symbol, side: p.side === "BUY" ? "LONG" : "SHORT", quantity: p.quantity, entryPrice: px };
     }
     const orderId = `O${this.seq++}`;
-    (this.fills[p.symbol] ??= []).push({ time: this.now, price: px, qty, side: p.side, realizedPnl: 0, commission: px * qty * this.commissionRate, orderId });
+    (this.fills[p.symbol] ??= []).push({ time: this.now, price: px, qty, side: p.side, realizedPnl: realized, commission: px * qty * this.commissionRate, orderId });
     const f: Fill = { orderId, clientOrderId: p.clientOrderId, status: qty < p.quantity - 1e-12 ? "PARTIALLY_FILLED" : "FILLED", executedQty: qty, avgPrice: this.zeroFillPrice ? 0 : px };
     this.orders.set(p.clientOrderId, f);
     return f;

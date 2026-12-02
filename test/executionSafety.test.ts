@@ -411,16 +411,27 @@ describe("market-close accounting (B04)", () => {
     expect(row.realizedPnl!).toBeCloseTo(gross - entryFee - exitFee, 6);
   });
 
-  it("keeps the gross PnL and flags the fees when the account's fills are unavailable", async () => {
+  it("leaves the PnL pending when the fills are unavailable and books it from them later (one PnL path)", async () => {
     at(signalIdx);
     ex.commissionRate = 0.0004;
     await engine.tick();
     const pos = (await repo.getOpenPosition("BTCUSDT"))!;
+    const getFills = ex.getFills.bind(ex);
     ex.getFills = async () => { throw new Error("userTrades timeout"); };
     expect(await engine.closeAtMarket(pos, "TEST")).toBe(true);
-    const row = repo.positions.find((p) => p.id === pos.id)!;
-    expect(row.fees).toBeNull();
-    expect(repo.events.some((e) => e.kind === "FEES_UNKNOWN")).toBe(true);
+    const row = () => repo.positions.find((p) => p.id === pos.id)!;
+    expect(row().status).toBe("CLOSED");
+    expect(row().fees).toBeNull();
+    expect(row().realizedPnl).toBeNull();
+    expect(repo.events.some((e) => e.kind === "PNL_PENDING")).toBe(true);
+    ex.getFills = getFills;
+    ex.now += 10 * 60_000;
+    await engine.tick();
+    const fills = ex.fills.BTCUSDT!;
+    const fees = fills.reduce((a, f) => a + f.commission, 0);
+    expect(row().fees).toBeCloseTo(fees, 9);
+    expect(row().realizedPnl).toBeCloseTo(fills.reduce((a, f) => a + f.realizedPnl, 0) - fees, 9);
+    expect(repo.events.some((e) => e.kind === "PNL_BOOKED")).toBe(true);
   });
 });
 

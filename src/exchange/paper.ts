@@ -260,7 +260,17 @@ export class PaperExchange implements Exchange {
   getClosedCandles(symbol: string, interval: string, limit: number) { return this.md.getClosedCandles(symbol, interval, limit); }
   getFilters(symbol: string) { return this.md.getFilters(symbol); }
 
+  /**
+   * Reads (balance, fills, funding) never answer from a memory snapshot that a lost-response write may
+   * have outdated (review 5f1ed38): a pending reload is finished first, and if the store cannot be read
+   * the read throws instead of returning stale numbers.
+   */
+  private async fresh(): Promise<void> {
+    if (this.reloadNeeded) await this.reload();
+  }
+
   async getBalance(): Promise<AccountBalance> {
+    await this.fresh();
     let unreal = 0;
     let margin = 0;
     for (const [sym, p] of Object.entries(this.state.positions)) {
@@ -368,10 +378,12 @@ export class PaperExchange implements Exchange {
   }
 
   async getFundingFees(symbol: string, sinceMs: number): Promise<FundingFee[]> {
+    await this.fresh();
     return (this.state.fundingLog?.[symbol] ?? []).filter((f) => f.time >= sinceMs);
   }
 
   async getFills(symbol: string, sinceMs: number): Promise<TradeFill[]> {
+    await this.fresh();
     return (this.state.fills[symbol] ?? []).filter((f) => f.time >= sinceMs);
   }
 

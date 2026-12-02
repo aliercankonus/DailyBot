@@ -225,4 +225,28 @@ describe("paper account persisted atomically per call", () => {
     expect(db.st.v!.version).toBeGreaterThan(0);
     expect(db.st.v!.positions[S]!.quantity).toBe(1);
   });
+
+  it("review 5f1ed38: fills, funding and balance never come from a stale snapshot after a lost response", async () => {
+    at(T0 + 10_000);
+    const mark = { v: 100 };
+    const db = store();
+    let loadFails = false;
+    const ex = new PaperExchange(md(mark), newPaperState(START), {
+      ...cfg(db), load: async () => { if (loadFails) throw new Error("db down"); return db.load(); },
+    });
+    await ex.prepareSymbol(S, 2);
+    await order(ex, "BUY", 10, "entry");
+    db.st.mode = "lost-response";
+    loadFails = true;
+    await expect(order(ex, "SELL", 4, "partial", true)).rejects.toThrow(/response lost/);
+    db.st.mode = "ok";
+    expect(db.st.v!.fills[S]).toHaveLength(2); // the close is durable
+    // Store unreadable: every read refuses instead of answering with the one-fill snapshot.
+    await expect(ex.getFills(S, 0)).rejects.toThrow(/db down/);
+    await expect(ex.getFundingFees(S, 0)).rejects.toThrow(/db down/);
+    await expect(ex.getBalance()).rejects.toThrow(/db down/);
+    loadFails = false;
+    expect(await ex.getFills(S, 0)).toHaveLength(2);
+    expect((await ex.getBalance()).equity).toBeCloseTo(db.st.v!.wallet, 9); // flat mark: equity = wallet + 0 unrealized on 6
+  });
 });

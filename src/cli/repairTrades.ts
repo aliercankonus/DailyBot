@@ -29,10 +29,11 @@ const rows = (await repo.listClosed(1000)).filter(needsRepair);
 console.log(JSON.stringify({ msg: "repair candidates", mode, count: rows.length }));
 for (const p of rows) {
   const fills = await ex.getFills(p.symbol, p.entryTime - 2 * 60_000);
-  const patch = repairFromFills(p, fills);
+  const funding = await ex.getFundingFees(p.symbol, p.entryTime - 2 * 60_000);
+  const patch = repairFromFills(p, fills, funding);
   const before = { entryPrice: p.entryPrice, exitPrice: p.exitPrice, realizedPnl: p.realizedPnl, fees: p.fees };
   if (!patch) {
-    console.log(JSON.stringify({ msg: "repair not possible (fills do not match the position quantity)", id: p.id, symbol: p.symbol, before, fills: fills.length }));
+    console.log(JSON.stringify({ msg: "repair not possible (the fills do not bring the position back to flat)", id: p.id, symbol: p.symbol, before, fills: fills.length }));
     continue;
   }
   if (mode === "apply") {

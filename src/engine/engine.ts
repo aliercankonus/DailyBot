@@ -11,6 +11,7 @@ import { sizePosition } from "../risk/sizing.js";
 import { floorToStep } from "../risk/precision.js";
 import { STRATEGY_WINDOW, type Strategy } from "../strategy/types.js";
 import { attachFunding } from "../data/funding.js";
+import { FILL_SKEW_MS, positionPnl, type PositionPnl } from "./pnl.js";
 import type { Notifier } from "../notify/notifier.js";
 
 export interface EngineConfig {
@@ -269,6 +270,7 @@ export class Engine {
         await this.event("error", "SYMBOL_ERROR", symbol, errMsg(e));
       }
     }
+    try { await this.bookPendingPnl(); } catch (e) { await this.event("warn", "PNL_SWEEP_FAILED", null, errMsg(e)); }
     if (!balance) return this.tickResult(false);
     // 2) Candle work (exits, trailing stops, entries). Entries are gated on this.issues.
     for (const symbol of this.d.cfg.symbols) {
@@ -513,49 +515,88 @@ export class Engine {
     return `${why}; position unprotected`;
   }
 
-  /** The exchange no longer has the position: book the exit from the account's fills. */
+  /** The exchange no longer has the position: book the exit from the account's fills (positionPnl). */
   private async recordExchangeClose(db: PositionRow): Promise<void> {
     const { exchange: ex, repo } = this.d;
     const symbol = db.symbol;
-    // This position's fills only (from its entry fill on), so the entry commission is included and
-    // an earlier position's exit on the same symbol is not.
-    const fills = positionFills(await ex.getFills(symbol, db.entryTime - FILL_SKEW_MS), db);
-    const exits = fills.filter((f) => f.side === closingSide(db.side) && f.time >= db.entryTime);
-    const qty = exits.reduce((a, f) => a + f.qty, 0);
+    const pnl = await this.computePnl(db, true); // fills unreadable: throws, retried next tick
     const waitKey = `exitWait:${db.id}`;
 
-    if (qty <= 0) {
+    if (!pnl!.flat) {
       // Exit fills can lag the position update. Do not invent an exit price; wait, then flag.
       const firstSeen = (await repo.getState<number>(waitKey)) ?? this.now();
       if (this.now() - firstSeen < EXIT_FILLS_GRACE_MS) {
         if (firstSeen === this.now()) {
           await repo.setState(waitKey, firstSeen);
-          await this.event("warn", "EXIT_FILLS_PENDING", symbol, "position gone on exchange but no exit fills yet; waiting");
+          await this.event("warn", "EXIT_FILLS_PENDING", symbol, `position gone on exchange but exit fills show ${pnl!.exitQty} of ${pnl!.entryQty}; waiting`);
         }
         return;
       }
-      await repo.updatePosition(db.id, { status: "CLOSED", exitTime: firstSeen, exitReason: "EXCHANGE_CLOSE_NO_FILLS" });
+      const none = pnl!.exitQty <= 0;
+      await repo.updatePosition(db.id, {
+        status: "CLOSED", exitTime: pnl!.exitTime ?? firstSeen, exitPrice: pnl!.exitPrice, realizedPnl: null, fees: null,
+        exitReason: none ? "EXCHANGE_CLOSE_NO_FILLS" : "EXCHANGE_CLOSE",
+      });
       await repo.setState(waitKey, null);
       await this.cancelOurStops(symbol, await ex.getOpenStops(symbol));
-      const msg = `${symbol} ${db.side} closed on exchange but no exit fills were found; PnL unknown, check Binance trade history`;
+      const msg = `${symbol} ${db.side} closed on exchange but its exit fills show ${pnl!.exitQty} of ${pnl!.entryQty}; PnL pending (booked once the fills add up), check Binance trade history`;
       await this.event("error", "POSITION_CLOSED_UNKNOWN", symbol, msg);
       await this.notify("warn", msg);
       return;
     }
 
-    const exitPrice = exits.reduce((a, f) => a + f.price * f.qty, 0) / qty;
-    const realized = exits.reduce((a, f) => a + f.realizedPnl, 0);
-    const fees = fills.reduce((a, f) => a + f.commission, 0);
-    const exitTime = exits.at(-1)!.time;
-    const funding = await this.positionFunding(db, exitTime);
     await repo.updatePosition(db.id, {
-      status: "CLOSED", exitPrice, exitTime, exitReason: "EXCHANGE_CLOSE", realizedPnl: realized - fees + (funding ?? 0), fees,
+      status: "CLOSED", exitPrice: pnl!.exitPrice, exitTime: pnl!.exitTime, exitReason: "EXCHANGE_CLOSE", realizedPnl: pnl!.net, fees: pnl!.fees,
     });
     await repo.setState(waitKey, null);
     await this.cancelOurStops(symbol, await ex.getOpenStops(symbol));
-    const msg = `${symbol} ${db.side} closed on exchange @ ${exitPrice.toFixed(4)}, pnl ${(realized - fees + (funding ?? 0)).toFixed(2)} USDT`;
+    if (pnl!.net === null) await this.event("warn", "PNL_PENDING", symbol, `position ${db.id}: funding unknown; PnL booked once it can be read`);
+    const msg = `${symbol} ${db.side} closed on exchange @ ${pnl!.exitPrice!.toFixed(4)}, pnl ${pnl!.net === null ? "pending" : `${pnl!.net.toFixed(2)} USDT`}`;
     await this.event("info", "POSITION_CLOSED", symbol, msg);
     await this.notify("info", msg);
+  }
+
+  /**
+   * The one PnL computation (src/engine/pnl.ts) from the exchange's persisted fills and funding rows.
+   * Null when the fills cannot be read (rethrown when `rethrow`); funding unreadable -> net null.
+   */
+  private async computePnl(pos: PositionRow, rethrow = false): Promise<PositionPnl | null> {
+    const ex = this.d.exchange;
+    let fills;
+    try {
+      fills = await ex.getFills(pos.symbol, pos.entryTime - FILL_SKEW_MS);
+    } catch (e) {
+      if (rethrow) throw e;
+      await this.event("warn", "PNL_PENDING", pos.symbol, `position ${pos.id}: fills unavailable (${errMsg(e)}); PnL booked once they can be read`);
+      return null;
+    }
+    let funding = null;
+    if (typeof ex.getFundingFees === "function") {
+      try { funding = await ex.getFundingFees(pos.symbol, pos.entryTime); } catch (e) {
+        await this.event("warn", "FUNDING_UNKNOWN", pos.symbol, `position ${pos.id}: funding history unavailable (${errMsg(e)}); PnL booked once it can be read`);
+      }
+    } else {
+      await this.event("warn", "FUNDING_UNKNOWN", pos.symbol, "this exchange does not report funding");
+    }
+    return positionPnl(pos, fills, funding);
+  }
+
+  /**
+   * Closed rows whose PnL could not be computed when they closed (fills/funding unreadable, exit fills
+   * late): retried every few minutes for two weeks from the same persisted fills, so a restart or a
+   * failure at the close never leaves a different number than an uninterrupted run would book.
+   */
+  private lastPnlSweep = 0;
+  private async bookPendingPnl(): Promise<void> {
+    if (this.now() - this.lastPnlSweep < PNL_SWEEP_MS) return;
+    this.lastPnlSweep = this.now();
+    const rows = (await this.d.repo.listClosedSince(this.now() - PNL_RETRY_WINDOW_MS)).filter((p) => p.realizedPnl === null);
+    for (const p of rows) {
+      const pnl = await this.computePnl(p);
+      if (pnl?.net === null || pnl?.net === undefined) continue;
+      await this.d.repo.updatePosition(p.id, { realizedPnl: pnl.net, fees: pnl.fees, exitPrice: pnl.exitPrice, exitTime: pnl.exitTime });
+      await this.event("info", "PNL_BOOKED", p.symbol, `position ${p.id}: pnl ${pnl.net.toFixed(2)} USDT from ${pnl.fills.length} fills (fees ${pnl.fees.toFixed(2)}, funding ${pnl.funding!.toFixed(2)})`);
+    }
   }
 
   // ---------- candle close ----------
@@ -1200,16 +1241,17 @@ export class Engine {
       if (exitPrice === null) {
         await this.event("error", "FILL_PRICE_MISSING", pos.symbol, `market close (${reason}) filled without a price; PnL unknown, check the exchange trade history`);
       }
-      const exitTime = this.now();
-      const gross = exitPrice === null ? null : (pos.side === "LONG" ? exitPrice - pos.entryPrice : pos.entryPrice - exitPrice) * doneQty;
-      // Same accounting as an exchange-side close (recordExchangeClose): commissions of the position's
-      // own fills (entry and exit) and the funding paid or received while it was open.
-      const fees = await this.positionFees(pos, doneQty);
-      const funding = await this.positionFunding(pos, exitTime);
-      const realizedPnl = gross === null ? null : gross - (fees ?? 0) + (funding ?? 0);
+      // The one PnL computation from the exchange's fills: partial exits and earlier reductions included.
+      const pnl = await this.computePnl(pos);
+      const booked = pnl !== null && pnl.flat && pnl.net !== null;
+      if (pnl !== null && !pnl.flat) await this.event("warn", "PNL_PENDING", pos.symbol, `position ${pos.id}: exit fills ${pnl.exitQty} of ${pnl.entryQty} visible; PnL booked once they add up`);
+      const realizedPnl = booked ? pnl.net : null;
+      const fees = booked ? pnl.fees : null;
+      const exitTime = booked ? pnl.exitTime! : this.now();
+      const bookedExit = booked ? pnl.exitPrice : exitPrice;
       pos.status = "CLOSED";
       await this.notify("warn", `${pos.symbol} closed at market (${reason}) @ ${exitPrice ?? "unknown price"}`);
-      return { flat: true, patch: { status: "CLOSED", exitPrice, exitTime, exitReason: reason, realizedPnl, fees } };
+      return { flat: true, patch: { status: "CLOSED", exitPrice: bookedExit, exitTime, exitReason: reason, realizedPnl, fees } };
     }
     if (opts.emergency) {
       await this.criticalFailure(pos.symbol, `stop placement and ${attempts} market close attempts failed (${reason}): ${errMsg(lastErr)}`);
@@ -1218,47 +1260,6 @@ export class Engine {
       await this.tripKillSwitch(`${pos.symbol}: market close failed (${reason}): ${errMsg(lastErr)}`);
     }
     return { flat: false, patch: null };
-  }
-
-  /**
-   * Funding paid (negative) or received (positive) while the position was open, from the account's
-   * income history; null (flagged FUNDING_UNKNOWN, PnL then excludes funding) when unavailable.
-   */
-  private async positionFunding(pos: PositionRow, untilMs: number): Promise<number | null> {
-    const ex = this.d.exchange;
-    if (typeof ex.getFundingFees !== "function") {
-      await this.event("warn", "FUNDING_UNKNOWN", pos.symbol, "this exchange does not report funding; PnL excludes funding");
-      return null;
-    }
-    try {
-      const rows = await ex.getFundingFees(pos.symbol, pos.entryTime);
-      return rows.filter((f) => f.time >= pos.entryTime && f.time <= untilMs).reduce((a, f) => a + f.amount, 0);
-    } catch (e) {
-      await this.event("warn", "FUNDING_UNKNOWN", pos.symbol, `funding history unavailable; PnL excludes funding: ${errMsg(e)}`);
-      return null;
-    }
-  }
-
-  /**
-   * Commissions of the position's fills (entry and exit), or null when the account's fills cannot
-   * be read. An exit not yet visible in the fills is flagged; the visible part is still counted.
-   */
-  private async positionFees(pos: PositionRow, exitQty: number): Promise<number | null> {
-    let fills;
-    try {
-      fills = positionFills(await this.d.exchange.getFills(pos.symbol, pos.entryTime - FILL_SKEW_MS), pos);
-    } catch (e) {
-      await this.event("warn", "FEES_UNKNOWN", pos.symbol, `fills unavailable, fees not booked (PnL is gross): ${errMsg(e)}`);
-      return null;
-    }
-    if (!fills.some((f) => f.side === openingSide(pos.side))) {
-      await this.event("warn", "FEES_INCOMPLETE", pos.symbol, "entry fill not visible; its commission is not booked");
-    }
-    const exitSeen = fills.filter((f) => f.side === closingSide(pos.side)).reduce((a, f) => a + f.qty, 0);
-    if (exitSeen < exitQty - QTY_EPS) {
-      await this.event("warn", "FEES_INCOMPLETE", pos.symbol, `exit fills ${exitSeen} of ${exitQty} visible; fees booked for the visible fills only`);
-    }
-    return fills.reduce((a, f) => a + f.commission, 0);
   }
 
   private async cancelOurStops(symbol: string, stops: StopOrder[]): Promise<void> {
@@ -1316,19 +1317,9 @@ export class Engine {
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const QTY_EPS = 1e-9;
-/** Exchange fill times vs the local clock that stamped entryTime (before the entry order was sent). */
-const FILL_SKEW_MS = 5_000;
-
-/**
- * The fills that belong to `pos`: from its first opening-side fill at or after entryTime (minus the
- * clock-skew allowance) onwards. Fills of an earlier position on the same symbol are excluded.
- */
-export function positionFills<F extends { time: number; side: "BUY" | "SELL" }>(fills: F[], pos: Pick<PositionRow, "side" | "entryTime">): F[] {
-  const sorted = fills.filter((f) => f.time >= pos.entryTime - FILL_SKEW_MS).sort((a, b) => a.time - b.time);
-  const first = sorted.findIndex((f) => f.side === openingSide(pos.side));
-  return first < 0 ? sorted.filter((f) => f.time >= pos.entryTime) : sorted.slice(first);
-}
-
+/** Closed rows without a PnL are retried this often, for this long. */
+const PNL_SWEEP_MS = 5 * 60_000;
+const PNL_RETRY_WINDOW_MS = 14 * 86_400_000;
 /**
  * Stops that really protect `pos`: placed by this bot (client id prefix), on the closing side,
  * covering the whole quantity, with a trigger at least as protective as `wanted` (one tick of
