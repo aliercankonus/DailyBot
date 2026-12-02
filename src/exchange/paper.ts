@@ -155,13 +155,15 @@ export class PaperExchange implements Exchange {
   async marketOrder(p: { symbol: string; side: "BUY" | "SELL"; quantity: number; reduceOnly: boolean; clientOrderId: string }): Promise<Fill> {
     const prev = this.state.orders[p.clientOrderId];
     if (prev) return { ...prev, reused: true };
-    try {
-      await this.checkStops(p.symbol);
-    } catch (e) {
-      // A failed stop scan must never block an explicit reduce-only close (it only lowers risk); an
-      // opening order still waits for a clean scan.
-      if (!p.reduceOnly) throw e;
-      console.log(JSON.stringify({ level: "warn", msg: "PAPER_STOP_SCAN_FAILED", symbol: p.symbol, error: e instanceof Error ? e.message : String(e), action: "reduce-only order sent anyway" }));
+    // A stop scan that failed or could not decide everything (review 5795b4c S1-01) blocks opening/adding
+    // orders, never an explicit reduce-only close (it only lowers risk; a trigger the scan could not decide
+    // may be lost, which is recorded).
+    let complete = false, why = "incomplete (mark data unavailable or late)";
+    try { complete = await this.checkStops(p.symbol); } catch (e) { why = e instanceof Error ? e.message : String(e); }
+    if (!complete) {
+      if (!p.reduceOnly) throw new Error(`paper: stop scan ${why}; opening order refused until it completes`);
+      this.noteAmbiguous(p.symbol, `close-before-scan:${p.clientOrderId}`, minuteStart(Date.now()), "stop");
+      console.log(JSON.stringify({ level: "warn", msg: "PAPER_STOP_SCAN_FAILED", symbol: p.symbol, error: why, action: "reduce-only order sent anyway" }));
     }
     await this.settleFunding(p.symbol, true); // settle what is due before the position changes
     const f = await this.md.getFilters(p.symbol);
@@ -246,13 +248,14 @@ export class PaperExchange implements Exchange {
    *   taken and is recorded as ambiguous; whole later bars decide;
    * - fill time is never before the stop's creation / the bar open.
    */
-  async checkStops(symbol: string): Promise<void> {
+  /** Returns false when the scan could not decide everything up to now (mark data failed or late). */
+  async checkStops(symbol: string): Promise<boolean> {
     await this.settleFunding(symbol);
     this.dropInvalidStops(symbol);
     if (!this.state.positions[symbol]) {
       // Nothing to protect: start fresh so a later stop never replays old bars.
       this.state.lastStopCheck[symbol] = minuteStart(Date.now());
-      return;
+      return true;
     }
     const since = this.state.lastStopCheck[symbol] ?? Date.now() - MINUTE;
     const bars = await this.md.getKlinesSince(symbol, "1m", since);
@@ -263,7 +266,7 @@ export class PaperExchange implements Exchange {
       } catch (e) {
         // No trigger decision without the mark: retry from the same point on the next scan.
         this.noteAmbiguous(symbol, "mark-unavailable", minuteStart(Date.now()), "stop");
-        return;
+        return false;
       }
     }
     let resumeAt: number | null = null;
@@ -271,6 +274,9 @@ export class PaperExchange implements Exchange {
       const pos = this.state.positions[symbol];
       if (!pos) break;
       const markBar = marks?.get(b.openTime);
+      // The forming minute without its mark kline: no decision from contract data; the current-mark check
+      // below still runs (review 5795b4c S1-02).
+      if (marks && !markBar && b.closeTime >= Date.now()) continue;
       if (marks && !markBar && Date.now() - b.closeTime < MARK_WAIT_MS) {
         // The mark kline for this minute has not arrived yet: decide nothing from here, retry later
         // (never book a contract-price estimate as a definite fill).
@@ -339,6 +345,7 @@ export class PaperExchange implements Exchange {
       }
     }
     if (!this.state.positions[symbol]) this.state.lastStopCheck[symbol] = minuteStart(Date.now());
+    return resumeAt === null;
   }
 
   private noteAmbiguous(symbol: string, ref: string, barOpenTime: number, kind: "stop" | "liquidation") {

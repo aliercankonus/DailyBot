@@ -436,4 +436,33 @@ describe("paper stop timing and mark-price trigger (review f37a80f P2 #4)", () =
     expect(exit.price).toBe(93.9); // latest contract price
     expect(exit.time).toBe(t0 + 40_000);
   });
+
+  it("review 5795b4c S1-01: an incomplete scan refuses an order that adds to the position; reduce-only still goes", async () => {
+    at(t0 + 10_000);
+    const bars = [bar(t0, 100, 100, 99, 100)];
+    let fail = false;
+    const flaky: MarketData = { ...md2({ v: 100 }, bars, [{ ...bars[0]! }]), getMarkKlinesSince: async (_s, _i, start) => { if (fail) throw new Error("mark klines down"); return [{ ...bars[0]! }].filter((b) => b.openTime >= start); } };
+    const ex = new PaperExchange(flaky, newPaperState(1000), { takerFee: 0, slippage: 0 });
+    await order(ex, "BUY", 1, "e");
+    fail = true;
+    at(t0 + 70_000);
+    await expect(order(ex, "BUY", 1, "add")).rejects.toThrow(/stop scan/);
+    expect((await order(ex, "SELL", 1, "x", true)).executedQty).toBe(1);
+    expect(ex.state.ambiguous?.some((a) => a.ref === "close-before-scan:x")).toBe(true);
+  });
+
+  it("review 5795b4c S1-02: a forming minute without its mark kline does not hold back the current-mark check", async () => {
+    at(t0 + 70_000);
+    const contract = [bar(t0, 100, 100, 99, 100), bar(t0 + 60_000, 100, 100, 93.5, 93.6)];
+    const marks = [bar(t0, 100, 100, 99, 100)]; // the forming minute's mark kline is not there
+    const mark = { v: 100 };
+    const ex = new PaperExchange(md2(mark, contract, marks), newPaperState(1000), { takerFee: 0, slippage: 0 });
+    await order(ex, "BUY", 1, "e");
+    await ex.placeStop({ symbol: S, side: "SELL", quantity: 1, stopPrice: 95, clientId: "s" });
+    at(t0 + 100_000);
+    mark.v = 94;
+    await ex.getOpenStops(S);
+    expect(await ex.getPosition(S)).toBeNull();
+    expect((await ex.getFills(S, 0)).at(-1)!.price).toBe(93.6);
+  });
 });
