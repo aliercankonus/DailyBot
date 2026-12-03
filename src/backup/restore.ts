@@ -86,6 +86,8 @@ export async function restoreAll(o: RestoreOpts): Promise<RestoreResult> {
   const out: RestoreResult["databases"] = [];
   try {
     if (!o.allowNonEmptyTarget) await assertEmptyServer(admin, o.targetUrl);
+    const serverMajor = Math.floor(Number((await admin.query<{ v: string }>("SHOW server_version_num")).rows[0]!.v) / 10000);
+    checkRestoreClient(await run(o.bin?.pgRestore ?? "pg_restore", ["--version"], { PATH: process.env.PATH }), serverMajor);
     for (const d of m.databases) {
       const td = clock();
       const enc = join(dir, `${d.name}.dump.enc`), plain = join(dir, `${d.name}.dump`);
@@ -125,6 +127,17 @@ export async function restoreAll(o: RestoreOpts): Promise<RestoreResult> {
   }
   if (out.length !== m.databases.length) throw new Error("not every database in the manifest was restored");
   return { stamp: m.stamp, seconds: Math.round((clock() - t0) / 1000), snapshotSpreadMs: m.snapshotSpreadMs, databases: out };
+}
+
+/**
+ * A newer pg_restore writes settings an older server rejects (pg 17 emits SET transaction_timeout,
+ * unknown to 16), so the client must not be newer than the target. Fails before anything is created.
+ */
+export function checkRestoreClient(versionOutput: string, serverMajor: number): void {
+  const m = /\(PostgreSQL\)\s+(\d+)/.exec(versionOutput);
+  if (!m) throw new Error(`cannot read the pg_restore version from: ${versionOutput.trim().slice(0, 80)}`);
+  const client = Number(m[1]);
+  if (client > serverMajor) throw new Error(`pg_restore ${client} is newer than the target server (${serverMajor}); use pg_restore ${serverMajor}`);
 }
 
 /** Newest backup folder (stamps sort as text). Incomplete runs have no manifest and are skipped by the caller's GET. */

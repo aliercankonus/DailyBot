@@ -10,7 +10,7 @@ import { join } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { decryptFile, encryptFile, hashFile, MAGIC, parseKey, sha256File } from "../src/backup/crypto.js";
-import { assertIsolatedTarget, latestStamp, parseManifest, restoreAll } from "../src/backup/restore.js";
+import { assertIsolatedTarget, checkRestoreClient, latestStamp, parseManifest, restoreAll } from "../src/backup/restore.js";
 import { compareFacts, fixFormats, healthChecks, readFacts } from "../src/backup/verify.js";
 import { signManifest } from "../src/backup/crypto.js";
 import { backupAll, msUntil, pgEnv, withDb } from "../src/backup/run.js";
@@ -161,6 +161,12 @@ describe("S3 client against a signature-checking fake", () => {
     expect(() => assertIsolatedTarget("postgres://u:x@10.0.0.5/r", "postgres://t:y@10.0.0.5:5432/trader")).toThrow(/DATABASE_URL/);
     expect(() => assertIsolatedTarget("postgres://u:x@restoredb:5432/r", "postgres://t:y@db:5432/trader")).not.toThrow();
     expect(() => assertIsolatedTarget("postgres://trader:x@localhost:55432/trader")).not.toThrow();
+  });
+
+  it("refuses a pg_restore newer than the target server", () => {
+    expect(() => checkRestoreClient("pg_restore (PostgreSQL) 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)\n", 16)).not.toThrow();
+    expect(() => checkRestoreClient("pg_restore (PostgreSQL) 17.2\n", 16)).toThrow(/pg_restore 17 is newer than the target server \(16\)/);
+    expect(() => checkRestoreClient("garbage", 16)).toThrow(/cannot read/);
   });
 
   it("accepts only a fresh, non-empty manifest unless a stamp is chosen", () => {
