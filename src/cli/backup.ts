@@ -30,7 +30,7 @@ if (argv.includes("--health")) {
 }
 
 /** Stored errors carry no credentials even if a tool ever prints a connection URL. */
-const redact = (s: string) => s.replace(/:\/\/[^@\s/]+@/g, "://***@").slice(0, 300);
+const redact = (s: string) => s.replace(/:\/\/[^@\s/]+@/g, "://***@").replace(/\s+/g, " ").trim().slice(0, 300);
 
 async function record(r: RunStatus): Promise<void> {
   if (!databaseUrl) return;
@@ -74,7 +74,7 @@ async function once(): Promise<boolean> {
     await record({ startedAt, finishedAt: new Date(), ok: true, stamp: m.stamp, databases: m.databases.length, bytes: m.databases.reduce((a, d) => a + d.encBytes, 0), snapshotSpreadMs: m.snapshotSpreadMs, warning });
     return true;
   } catch (e) {
-    log("error", "BACKUP FAILED", { error: (e as Error).message });
+    log("error", "BACKUP FAILED", { error: redact((e as Error).message) });
     await record({ startedAt, finishedAt: new Date(), ok: false, error: redact((e as Error).message) });
     return false;
   }

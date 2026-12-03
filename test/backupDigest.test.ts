@@ -75,6 +75,31 @@ describe.skipIf(!url)("table content digest (postgres)", () => {
     expect(verdicts.filter((v) => v.endsWith("equal"))).toEqual(["identical data, other insertion order: equal", "two rows swapped entirely (same multiset): equal"]);
   });
 
+  it("edge cases: NULL vs empty text, column and row boundaries, duplicates, defined arithmetic", async () => {
+    const d = async (rows: string) => {
+      await c.query(`DROP TABLE IF EXISTS e; CREATE TABLE e (x text, y text); ${rows ? `INSERT INTO e VALUES ${rows}` : ""}`);
+      return tableDigest(c, "public.e");
+    };
+    // NULL, empty string and the literal text NULL are three different row texts: (,) ("","") (NULL,NULL)
+    const nul = await d("(NULL, NULL)"), empty = await d("('', '')"), word = await d("('NULL', 'NULL')");
+    expect(new Set([nul, empty, word]).size).toBe(3);
+    // Column boundaries: a comma or quote inside a value is quoted in the row text, so splits cannot collide.
+    expect(await d("('a,b', 'c')")).not.toBe(await d("('a', 'b,c')"));
+    expect(await d(`('a"', 'b')`)).not.toBe(await d(`('a', '"b')`));
+    // Row boundaries: one row is hashed at a time, so a newline inside a value cannot fake two rows.
+    expect(await d("(E'a\\nb', 'c')")).not.toBe(await d("('a', NULL), ('b', 'c')"));
+    // Duplicates count: one, two and three identical rows all differ; the row count is part of the digest.
+    const one = await d("('x', 'y')"), two = await d("('x', 'y'), ('x', 'y')"), three = await d("('x', 'y'), ('x', 'y'), ('x', 'y')");
+    expect(new Set([one, two, three]).size).toBe(3);
+    expect([one, two, three].map((v) => v.split(":")[0])).toEqual(["1", "2", "3"]);
+    expect(await d("")).toBe("0:0:0");
+    // Arithmetic: each 16-hex half is reinterpreted as a signed 64-bit integer (two's complement, never an
+    // overflow error) and summed as an exact numeric, which cannot overflow.
+    const r = (await c.query(`SELECT ('x' || 'ffffffffffffffff')::bit(64)::bigint::text AS a, ('x' || '7fffffffffffffff')::bit(64)::bigint::text AS b,
+                                     (SELECT sum(('x' || '7fffffffffffffff')::bit(64)::bigint::numeric) FROM generate_series(1, 100000))::text AS s`)).rows[0];
+    expect(r).toEqual({ a: "-1", b: "9223372036854775807", s: "922337203685477580700000" });
+  });
+
   it("is a plain aggregate: no sort and no buffered text in the plan", async () => {
     await fill("a", "asc");
     const plan = JSON.stringify((await c.query(`EXPLAIN (FORMAT JSON) ${DIGEST_SQL("public.a")}`)).rows[0]["QUERY PLAN"]);

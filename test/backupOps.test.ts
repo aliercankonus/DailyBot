@@ -131,6 +131,23 @@ describe.skipIf(!url)("backup CLI records failures for the daily report (postgre
     await pool.query("DELETE FROM backup_runs");
   });
 
+  it("an unreachable database: the failure is logged, the missing status row is logged, and nothing waits long", async () => {
+    const t0 = Date.now();
+    const r = await cli(["--once"], { DATABASE_URL: "postgres://trader:pw@127.0.0.1:9/trader", BACKUP_KEY: Buffer.alloc(32, 9).toString("base64"), BACKUP_S3_URL: "http://AK:SK@127.0.0.1:9/bucket", BACKUP_DIR: `/tmp/bk-ops2-${process.pid}` });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('"msg":"BACKUP FAILED"');
+    expect(r.out).toContain('"msg":"backup status not recorded"'); // the report then shows no new row: STALE after 26 h, and the container is unhealthy
+    expect(r.out).not.toContain(":pw@");
+    expect(Date.now() - t0).toBeLessThan(40_000); // connect 10 s + query 15 s bounds; refused connections fail at once
+  }, 60_000);
+
+  it("recordRun is bounded by its timeouts", async () => {
+    const { recordRun } = await import("../src/backup/status.js");
+    const t0 = Date.now();
+    await expect(recordRun("postgres://trader:pw@10.255.255.1:5432/trader", { startedAt: new Date(), finishedAt: new Date(), ok: true })).rejects.toThrow();
+    expect(Date.now() - t0).toBeLessThan(12_000); // unroutable host: the 10 s connect timeout ends it
+  }, 30_000);
+
   it("a failed backup run is recorded with its reason and shows as a CHECK in the report", async () => {
     // Valid configuration, unreachable storage: the run fails at the first upload.
     const r = await cli(["--once"], { DATABASE_URL: withDb(url!, db), BACKUP_KEY: Buffer.alloc(32, 9).toString("base64"), BACKUP_S3_URL: "http://AK:SK@127.0.0.1:9/bucket", BACKUP_DIR: `/tmp/bk-ops-${process.pid}` });

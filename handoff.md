@@ -307,3 +307,10 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
   - Security review of the fixes: 5 minor findings, all fixed: BACKUP_AT validated; status-write timeouts; report reads the last run and the last success separately; stored errors redacted; digest claim reworded.
   - Local: 588 tests pass. CLI end to end with a second, empty cluster: BACKUP OK, then RESTORE TEST PASSED, and the backup_runs row is written.
 - 2026-12-03 22:33 UTC CI on 91ad9bb: test success (588 passed; the memory test is skipped in CI because the db backend's /proc is not readable, so it was measured locally); image-check success (pg 16.16; BACKUP OK; RESTORE TEST PASSED inside the image; a restore into the live server is refused). Nothing pushed to the registry, nothing deployed.
+- 2026-12-03 final pass (owner request A/B/C):
+  - A: digest edge-case tests added: NULL vs '' vs 'NULL'; commas, quotes and newlines inside values; 1/2/3 duplicate rows; empty table 0:0:0; signed bit(64) cast and exact numeric sum.
+  - B: tests added: unreachable DB gives BACKUP FAILED plus "backup status not recorded" (no password in the output, bounded time); recordRun bounded by its timeouts; last success kept behind 11 failed retries.
+  - C: final security review of the whole feature found no blocker or major.
+    - Info 3/4 applied: the logged failure is also redacted, and whitespace is collapsed.
+    - Info 1 (docker actions pinned by tag, same as the existing image job) and info 2 (= finding 7, later hardening) were left as they are.
+  - Local: 591 tests pass. The memory test runs locally only (it needs the db backend's /proc); re-run it after any change to the digest: `TEST_DATABASE_URL=... npx vitest run test/backupDigest.test.ts`.
