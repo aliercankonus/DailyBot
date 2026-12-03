@@ -731,7 +731,8 @@ export class Engine {
     let usdtStart = await this.d.repo.getState<UsdtAnchor>(WALLET_USDT_STATE);
     // Recorded only while flat (re-review f7bbdd9): no trade straddles the start (its entry fee before,
     // its exit after) and no funding or commission can land between the clock read and the balance read.
-    if (!usdtStart && balance.assets && open.length === 0) {
+    // A position closed in this tick (after the balance read) also straddles: wait for a quieter tick.
+    if (!usdtStart && balance.assets && open.length === 0 && (await this.d.repo.listClosedSince(balanceAt - 60_000)).length === 0) {
       usdtStart = { at: balanceAt, usdt: balance.assets.USDT ?? 0, otherHeld: Object.entries(balance.assets).some(([a, v]) => a !== "USDT" && v !== 0) };
       await this.d.repo.setState(WALLET_USDT_STATE, usdtStart);
     }

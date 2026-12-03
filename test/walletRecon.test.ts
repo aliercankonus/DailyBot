@@ -320,7 +320,11 @@ describe("engine wallet reconciliation", () => {
       exitReason: null, realizedPnl: null, fees: null, strategy: "t", plannedRisk: null, entryQuantity: 1 });
     await e.tick();
     expect(await repo.getState("walletUsdtStart")).toBeNull();
-    repo.positions.length = 0;
+    // Closed in this very tick (after the balance read): still straddles, not recorded.
+    Object.assign(repo.positions[0]!, { status: "CLOSED", exitPrice: 1, exitTime: ex.now + 86_400_000, exitReason: "X", realizedPnl: 0, fees: 0 });
+    ex.now += 86_400_000;
+    await e.tick();
+    expect(await repo.getState("walletUsdtStart")).toBeNull();
     ex.now += 86_400_000;
     await e.tick();
     expect(await repo.getState("walletUsdtStart")).toMatchObject({ usdt: 5000, otherHeld: true });
