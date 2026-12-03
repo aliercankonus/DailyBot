@@ -12,7 +12,8 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned: Ubuntu 24.04 ships postgresql-client-16 (ubuntu-latest moved to 26.04, which does not).
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16-alpine
