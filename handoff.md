@@ -343,3 +343,4 @@ Verdict: no blocker, no major. Reviewer read the source only.
 - TD-3 (from review finding 8): least-privilege role for the backup service instead of the superuser `trader` (e.g. pg_read_all_data plus INSERT on backup_runs).
 - TD-4 (from review finding 9): a manual migrate during a backup can queue engine queries behind its lock; documented in docs/BACKUP.md; revisit (e.g. lock_timeout in migrate).
 - TD-5 (from review finding 5): size the restore-test PostgreSQL (RAM tmpfs, 512 MB) and the bkwork disk from the first real backup's sizes.
+- 2026-12-03 22:38 UTC CI on 1304e38: test success (591 passed); image-check success (pg 16.16; BACKUP OK; RESTORE TEST PASSED inside the image; a restore into the live server is refused). Code review of the backup branch is complete pending the owner's acceptance. Next is a separate decision: bucket setup by the owner, then a deploy approval.
