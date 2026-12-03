@@ -197,6 +197,8 @@ describe("Binance income history", () => {
     // Multi-asset: the USDT wallet is the USDT asset's balance (the total includes BNB's USD value); BNB kept in BNB.
     expect(await new BinanceFutures({ apiKey: "k", apiSecret: "s", baseUrl: "https://x.test", fetchImpl: multi, sleepImpl: async () => {} }).getBalance())
       .toEqual({ equity: 5100, available: 5000, wallet: 5038.59, assets: { USDT: 5038.59, BNB: 0.1 } });
+    const noUsdt = (async () => new Response(JSON.stringify({ totalMarginBalance: "60", availableBalance: "60", totalWalletBalance: "60", assets: [{ asset: "BNB", walletBalance: "0.1" }] }), { status: 200 })) as unknown as typeof fetch;
+    expect((await new BinanceFutures({ apiKey: "k", apiSecret: "s", baseUrl: "https://x.test", fetchImpl: noUsdt, sleepImpl: async () => {} }).getBalance()).wallet).toBe(0);
     const c = new BinanceFutures({ apiKey: "k", apiSecret: "s", baseUrl: "https://x.test", fetchImpl: impl, sleepImpl: async () => {} });
     await expect(c.getIncome(Date.now() - 1000, Date.now())).rejects.toThrow(/unreadable/);
     expect(await c.getBalance()).toEqual({ equity: 5040, available: 5000, wallet: 5038.59 });
@@ -286,10 +288,36 @@ describe("engine wallet reconciliation", () => {
     ex.now += 86_400_000;
     await e.tick();
     const d2 = recon(repo)[1]!;
-    expect(d2.level).toBe("info");
     expect((d2.data as any).assetRecons[0]).toMatchObject({ asset: "BNB", status: "reconciled", walletStart: 0.1, walletEnd: 0.099, fees: 0.001 });
     expect((d2.data as any).fees).toBe(0); // never in the USDT sum
     expect(d2.message).toMatch(/BNB: residual 0\.00000000 BNB/);
+    // BNB held: the first (equity) snapshot may include its value, so the USDT residual is not conclusive.
+    expect((d2.data as any).anchorMixed).toBe(true);
+    expect(d2.level).toBe("warn");
+    expect(reconLines(d2.data as any, full({ assetRecons: (d2.data as any).assetRecons, anchorMixed: true })).at(-1)).toMatch(/NOT MATCHED \(starting USDT snapshot may include other assets\)/);
+  });
+
+  it("an unexplained BNB movement is never absorbed into the next day's start (security review ab11979)", async () => {
+    const { ex, repo, e } = setup([], 5000);
+    let rows: IncomeRow[] = [];
+    ex.getIncome = async (a, b) => rows.map((x) => ({ ...x, time: b - 1000 }));
+    ex.balance = { equity: 5000, available: 5000, wallet: 5000, assets: { USDT: 5000, BNB: 0.1 } };
+    await e.tick(); // day 1: start snapshot
+    ex.balance = { ...ex.balance, assets: { USDT: 5000, BNB: 0.05 } }; // 0.05 BNB gone without an income row
+    ex.now += 86_400_000;
+    await e.tick();
+    expect((recon(repo)[1]!.data as any).assetRecons[0].residual).toBeCloseTo(-0.05, 12);
+    ex.now += 86_400_000;
+    await e.tick(); // day 3: nothing new happened, still measured from the day-1 start
+    const d3 = recon(repo)[2]!.data as any;
+    expect(d3.assetRecons[0]).toMatchObject({ status: "reconciled", walletStart: 0.1, walletEnd: 0.05 });
+    expect(d3.assetRecons[0].residual).toBeCloseTo(-0.05, 12);
+    // Once explained (the missing row appears), the interval adds up and the start moves on.
+    rows = [r("TRANSFER", -0.05, 0, "BNB")];
+    ex.now += 86_400_000;
+    await e.tick();
+    expect((recon(repo)[3]!.data as any).assetRecons[0].residual).toBeCloseTo(0, 12);
+    expect((await repo.getState<any>("walletAssets")).balances.BNB).toBe(0.05);
   });
 
   it("is skipped without the exchange's wallet balance (paper)", async () => {

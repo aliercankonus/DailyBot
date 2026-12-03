@@ -178,6 +178,8 @@ export interface ReconContext {
   truncated: boolean;
   /** Per-asset reconciliation of the other assets (absent in events written before 2026-12-03). */
   assetRecons?: AssetRecon[];
+  /** Other assets were held: the starting USDT snapshot may include their value (USDT residual not conclusive). */
+  anchorMixed?: boolean;
 }
 
 /**
@@ -197,6 +199,10 @@ export function reconLines(w: WalletRecon, c: ReconContext): string[] {
   ];
   const problems: string[] = [];
   if (!residualOk) problems.push("unexplained wallet movement");
+  if (c.anchorMixed) {
+    out.push(`  CHECK: other assets were held; the starting ${w.asset} snapshot (account equity) may include their value, so the ${w.asset} residual is not conclusive`);
+    problems.push(`starting ${w.asset} snapshot may include other assets`);
+  }
   if (assets) out.push(`  income in other assets (own wallets, not converted, not in the ${w.asset} sum): ${assets}`);
   const g = (x: number) => String(Number((Math.abs(x) < 1e-12 ? 0 : x).toFixed(8)));
   const recons = c.assetRecons ?? [];

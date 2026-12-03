@@ -730,15 +730,24 @@ export class Engine {
     // (owner 2026-12-03: per-asset reconciliation, never converted into USDT).
     const prev = await this.d.repo.getState<BalanceSnapshot>(WALLET_ASSETS_STATE);
     const assetRecons = reconcileAssets(rows, { fetchedSince: anchor.time, until: balanceAt, prev, balances: balance.assets });
-    if (balance.assets) await this.d.repo.setState(WALLET_ASSETS_STATE, { at: balanceAt, balances: balance.assets });
     const assetsOk = assetRecons.every((r) => r.status === "reconciled" && Math.abs(r.residual) < ASSET_TOLERANCE);
-    const ok = !heldAtStart && Math.abs(w.residual) < WALLET_RECON_TOLERANCE && assetsOk;
+    // The first snapshot is in USDT terms only if no other asset was held: otherwise its value may hold
+    // another asset's USD value and the cumulative USDT residual is not conclusive (security review ab11979).
+    const anchorMixed = [prev?.balances, balance.assets].some((b) => Object.entries(b ?? {}).some(([a, v]) => a !== "USDT" && v !== 0));
+    const ok = !heldAtStart && !anchorMixed && Math.abs(w.residual) < WALLET_RECON_TOLERANCE && assetsOk;
     const others = assetRecons.map((r) => `; ${r.asset}: ${r.status === "reconciled" ? `residual ${(Math.abs(r.residual) < 5e-9 ? 0 : r.residual).toFixed(8)} ${r.asset}` : r.status}`).join("");
     await this.event(ok ? "info" : "warn", "WALLET_RECON", null,
-      `wallet ${w.walletStart.toFixed(2)} -> ${w.walletEnd.toFixed(2)} = realized ${w.realized.toFixed(4)} + funding ${w.funding.toFixed(4)} - fees ${w.fees.toFixed(4)} + deposits ${w.deposits.toFixed(2)} - withdrawals ${w.withdrawals.toFixed(2)} + other ${w.otherTotal.toFixed(4)}, residual ${w.residual.toFixed(4)}${heldAtStart ? " (NOT comparable: a position was open at the starting snapshot)" : ""}${others}`,
+      `wallet ${w.walletStart.toFixed(2)} -> ${w.walletEnd.toFixed(2)} = realized ${w.realized.toFixed(4)} + funding ${w.funding.toFixed(4)} - fees ${w.fees.toFixed(4)} + deposits ${w.deposits.toFixed(2)} - withdrawals ${w.withdrawals.toFixed(2)} + other ${w.otherTotal.toFixed(4)}, residual ${w.residual.toFixed(4)}${heldAtStart ? " (NOT comparable: a position was open at the starting snapshot)" : ""}${anchorMixed ? " (NOT conclusive: other assets held, the starting snapshot may include their value)" : ""}${others}`,
       // All rows are kept (the report matches them one by one against the booked fills); a cut list is
       // flagged and keeps the newest rows (the trades the report checks are the recent ones).
-      { ...w, assetRecons, openPositions: open.length, heldAtStart, incomeRows: rows.slice(-INCOME_ROWS_KEPT), incomeRowsTruncated: rows.length > INCOME_ROWS_KEPT });
+      { ...w, assetRecons, anchorMixed, openPositions: open.length, heldAtStart, incomeRows: rows.slice(-INCOME_ROWS_KEPT), incomeRowsTruncated: rows.length > INCOME_ROWS_KEPT });
+    // The per-asset start moves on only after a clean interval, and only once the event is written
+    // (security review ab11979): an unexplained movement stays in every later interval until it is
+    // explained, never absorbed into the next starting balance. A first or unusable start is set.
+    const fresh = !prev || assetRecons.some((r) => r.status === "no starting balance");
+    if (balance.assets && (fresh ? assetRecons.every((r) => r.status !== "reconciled" || Math.abs(r.residual) < ASSET_TOLERANCE) : assetsOk)) {
+      await this.d.repo.setState(WALLET_ASSETS_STATE, { at: balanceAt, balances: balance.assets });
+    }
   }
 
   /**

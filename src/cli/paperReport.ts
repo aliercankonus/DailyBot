@@ -70,7 +70,7 @@ for (const { bot, url } of dbs) {
     // Exchange ledger reconciliation (engine WALLET_RECON event, Binance income history): every wallet
     // movement by category, and the booked trades against the exchange's trade income.
     const reconEv = (await pool.query("SELECT data FROM events WHERE kind = 'WALLET_RECON' ORDER BY created_at DESC LIMIT 1")).rows[0]?.data as
-      (WalletRecon & { assetRecons?: AssetRecon[]; openPositions: number; heldAtStart: boolean; incomeRows?: IncomeRow[]; incomeRowsTruncated?: boolean }) | undefined;
+      (WalletRecon & { assetRecons?: AssetRecon[]; anchorMixed?: boolean; openPositions: number; heldAtStart: boolean; incomeRows?: IncomeRow[]; incomeRowsTruncated?: boolean }) | undefined;
     if (reconEv) {
       const inWindow = closedRows.filter((r) => Number(r.exit_time) >= reconEv.since && Number(r.exit_time) <= reconEv.until);
       const pendingIn = inWindow.filter((r) => r.realized_pnl === null).length;
@@ -88,7 +88,7 @@ for (const { bot, url } of dbs) {
         coverage = incomeCoverage(reconEv.incomeRows, fills, funding);
         for (const id of ids) if (!evRows.some((e) => e.position === id)) coverage.missing.push(`no fill evidence for trade ${id.slice(0, 8)}`);
       }
-      for (const l of reconLines(reconEv, { bookedNet: inWindow.reduce((a, r) => a + Number(r.realized_pnl ?? 0), 0), notComparable: why, coverage, truncated: reconEv.incomeRowsTruncated === true, assetRecons: reconEv.assetRecons })) console.log(l);
+      for (const l of reconLines(reconEv, { bookedNet: inWindow.reduce((a, r) => a + Number(r.realized_pnl ?? 0), 0), notComparable: why, coverage, truncated: reconEv.incomeRowsTruncated === true, assetRecons: reconEv.assetRecons, anchorMixed: reconEv.anchorMixed === true })) console.log(l);
     } else console.log("wallet reconciliation: no exchange income history (paper account, or not run yet)");
     for (const c of corrections) {
       console.log(`PnL correction ${String(c.position_id).slice(0, 8)} ${c.symbol ?? ""}: booked ${Number(c.old_pnl).toFixed(4)} -> ${Number(c.new_pnl).toFixed(4)} (${Number(c.delta) >= 0 ? "+" : ""}${Number(c.delta).toFixed(4)}) | ${c.calc_version} | ${new Date(Number(c.created_at)).toISOString()} | ${c.approved_by} | source ${c.source_hash ? String(c.source_hash).slice(0, 12) : "none"} ${c.valid ? "(booked row kept; statistics use the corrected number)" : "| CHECK: STALE, the booked row or the record changed after the correction; NOT applied, statistics use the booked number"}`);

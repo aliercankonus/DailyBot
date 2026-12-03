@@ -281,7 +281,8 @@ export class BinanceFutures implements Exchange {
       const b = Number(x?.walletBalance);
       if (typeof x?.asset === "string" && Number.isFinite(b)) assets[x.asset] = b;
     }
-    const wallet = assets.USDT ?? Number(a.totalWalletBalance);
+    // With a per-asset list, no USDT entry means no USDT (never the all-asset total in its place).
+    const wallet = Object.keys(assets).length ? assets.USDT ?? 0 : Number(a.totalWalletBalance);
     return {
       equity: Number(a.totalMarginBalance), available: Number(a.availableBalance),
       ...(Number.isFinite(wallet) ? { wallet } : {}), ...(Object.keys(assets).length ? { assets } : {}),
