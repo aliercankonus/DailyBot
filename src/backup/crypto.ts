@@ -20,9 +20,14 @@ export function parseKey(b64: string | undefined): Buffer {
 
 /** sha256 (hex) of a file, streamed. */
 export async function sha256File(path: string): Promise<string> {
-  const h = createHash("sha256");
-  await pipeline(createReadStream(path), new Transform({ transform(c, _e, cb) { h.update(c); cb(); } }));
-  return h.digest("hex");
+  return (await hashFile(path)).sha256;
+}
+
+/** sha256 (hex) and md5 (base64, for Content-MD5) of a file in one pass. */
+export async function hashFile(path: string): Promise<{ sha256: string; md5b64: string }> {
+  const h = createHash("sha256"), m = createHash("md5");
+  await pipeline(createReadStream(path), new Transform({ transform(c, _e, cb) { h.update(c); m.update(c); cb(); } }));
+  return { sha256: h.digest("hex"), md5b64: m.digest("base64") };
 }
 
 /** Encrypts `src` into `dst`; returns the plaintext's sha256 (hex), computed on the way. */

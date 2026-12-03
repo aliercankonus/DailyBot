@@ -54,16 +54,17 @@ export class S3 {
   /** Object key under the configured prefix. */
   key(name: string): string { return `${this.c.prefix}/${name}`; }
 
-  private request(method: string, key: string, o: { payloadHash?: string; headers?: Record<string, string>; body?: NodeJS.ReadableStream } = {}) {
+  private request(method: string, key: string | null, o: { payloadHash?: string; headers?: Record<string, string>; body?: NodeJS.ReadableStream; query?: Record<string, string> } = {}) {
     const u = new URL(this.c.endpoint);
-    const path = `/${enc(this.c.bucket)}/${key.split("/").map(enc).join("/")}`;
+    const path = key === null ? `/${enc(this.c.bucket)}` : `/${enc(this.c.bucket)}/${key.split("/").map(enc).join("/")}`;
+    const qs = Object.entries(o.query ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${enc(k)}=${enc(v)}`).join("&");
     const amzDate = this.now().toISOString().replace(/[-:]|\.\d{3}/g, "");
     const payloadHash = o.payloadHash ?? sha256("");
     const headers: Record<string, string> = { ...o.headers, "x-amz-content-sha256": payloadHash, "x-amz-date": amzDate };
-    headers.authorization = signV4({ method, host: u.host, path, headers, payloadHash, amzDate, region: this.c.region, accessKeyId: this.c.accessKeyId, secretAccessKey: this.c.secretAccessKey });
+    headers.authorization = signV4({ method, host: u.host, path, query: o.query, headers, payloadHash, amzDate, region: this.c.region, accessKeyId: this.c.accessKeyId, secretAccessKey: this.c.secretAccessKey });
     const lib = u.protocol === "https:" ? https : http;
     return new Promise<http.IncomingMessage>((resolve, reject) => {
-      const req = lib.request({ method, host: u.hostname, port: u.port || undefined, path, headers, timeout: 120_000 }, resolve);
+      const req = lib.request({ method, host: u.hostname, port: u.port || undefined, path: qs ? `${path}?${qs}` : path, headers, timeout: 120_000 }, resolve);
       req.on("timeout", () => req.destroy(new Error(`S3 ${method} timed out`)));
       req.on("error", reject);
       if (o.body) pipeline(o.body, req).catch((e: Error) => { req.destroy(e); reject(e); });
@@ -79,9 +80,10 @@ export class S3 {
     throw new Error(`S3 ${what} failed: HTTP ${res.statusCode}${code ? ` ${code}` : ""}`);
   }
 
-  async putFile(key: string, path: string, sha256hex: string): Promise<void> {
+  /** Content-MD5 is sent as well: S3-compatible buckets with object lock require it on uploads. */
+  async putFile(key: string, path: string, sha256hex: string, md5b64: string): Promise<void> {
     const size = (await stat(path)).size;
-    const res = await this.request("PUT", key, { payloadHash: sha256hex, headers: { "content-length": String(size), "content-type": "application/octet-stream" }, body: createReadStream(path) });
+    const res = await this.request("PUT", key, { payloadHash: sha256hex, headers: { "content-length": String(size), "content-md5": md5b64, "content-type": "application/octet-stream" }, body: createReadStream(path) });
     if (res.statusCode !== 200) return S3.fail(res, `PUT ${key}`);
     res.resume();
   }
@@ -89,7 +91,7 @@ export class S3 {
   async putText(key: string, text: string): Promise<void> {
     const body = Buffer.from(text);
     const { Readable } = await import("node:stream");
-    const res = await this.request("PUT", key, { payloadHash: createHash("sha256").update(body).digest("hex"), headers: { "content-length": String(body.length), "content-type": "application/json" }, body: Readable.from([body]) });
+    const res = await this.request("PUT", key, { payloadHash: createHash("sha256").update(body).digest("hex"), headers: { "content-length": String(body.length), "content-md5": createHash("md5").update(body).digest("base64"), "content-type": "application/json" }, body: Readable.from([body]) });
     if (res.statusCode !== 200) return S3.fail(res, `PUT ${key}`);
     res.resume();
   }
@@ -107,6 +109,27 @@ export class S3 {
     if (res.statusCode !== 200) return S3.fail(res, `GET ${key}`);
     await pipeline(res, createWriteStream(path, { mode: 0o600 }));
   }
+
+  /** Sub-"folders" directly under `prefix/` (ListObjectsV2 with a delimiter), all pages. */
+  async listPrefixes(prefix: string): Promise<string[]> {
+    const out: string[] = [];
+    let token: string | undefined;
+    for (let page = 0; page < 1000; page++) {
+      const query: Record<string, string> = { "list-type": "2", prefix: `${prefix}/`, delimiter: "/", ...(token ? { "continuation-token": token } : {}) };
+      const res = await this.request("GET", null, { query });
+      if (res.statusCode !== 200) return S3.fail(res, `LIST ${prefix}/`);
+      let xml = "";
+      for await (const c of res) { xml += c; if (xml.length > 5_000_000) { res.destroy(); throw new Error("S3 LIST: response too large"); } }
+      const unxml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+      for (const m of xml.matchAll(/<CommonPrefixes>\s*<Prefix>([^<]*)<\/Prefix>/g)) out.push(unxml(m[1]!).slice(prefix.length + 1).replace(/\/$/, ""));
+      token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? unxml(/<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(xml)?.[1] ?? "") || undefined : undefined;
+      if (!token) return out;
+    }
+    throw new Error("S3 LIST: too many pages");
+  }
+
+  /** The configured prefix (folder of all backups). */
+  get prefix(): string { return this.c.prefix; }
 
   /** Small objects only (manifests): capped at 1 MB. */
   async getText(key: string): Promise<string> {

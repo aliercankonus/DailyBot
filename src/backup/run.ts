@@ -10,11 +10,21 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import pg from "pg";
-import { decryptFile, encryptFile, sha256File, signManifest } from "./crypto.js";
+import { decryptFile, encryptFile, hashFile, signManifest } from "./crypto.js";
+import { type DbFacts, fixFormats, readFacts } from "./verify.js";
 import type { S3 } from "./s3.js";
 
-export interface DbEntry { name: string; object: string; plainSha256: string; encSha256: string; plainBytes: number; encBytes: number; tables: Record<string, number> }
-export interface Manifest { version: 1; stamp: string; createdAt: string; serverVersion: string; image: string; databases: DbEntry[] }
+export interface DbEntry {
+  name: string; object: string; plainSha256: string; encSha256: string; plainBytes: number; encBytes: number;
+  tables: Record<string, number>; facts: DbFacts;
+  /** startedAt: dump of this database began; snapshotAt: the instant its data reflects; finishedAt: uploaded and verified. */
+  startedAt: string; snapshotAt: string; finishedAt: string;
+}
+/**
+ * Each database is consistent in itself (one snapshot), but the databases are dumped one after another:
+ * there is no single atomic instant across databases. snapshotSpreadMs states how far apart they are.
+ */
+export interface Manifest { version: 2; stamp: string; createdAt: string; serverVersion: string; image: string; snapshotSpreadMs: number; databases: DbEntry[] }
 export interface SignedManifest { body: string; sig: string }
 
 /** PG* environment for pg_dump / pg_restore / psql from a connection URL (the password never appears in argv). */
@@ -101,40 +111,52 @@ export async function backupAll(o: BackupOpts): Promise<Manifest> {
     const names = (await listDatabases(admin)).filter((n) => !o.include || o.include.includes(n)); // include: tests only
     if (!names.length) throw new Error("no database to back up");
     for (const name of names) {
-      const plain = join(dir, `${name}.dump`), enc = `${plain}.enc`;
-      const c = new pg.Client({ connectionString: withDb(o.databaseUrl, name) });
-      await c.connect();
-      let tables: Record<string, number>;
       try {
-        await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-        const snap = (await c.query<{ s: string }>("SELECT pg_export_snapshot() AS s")).rows[0]!.s;
-        tables = await countTables(c);
-        await run(bin.pgDump, ["-Fc", "--no-owner", "--no-privileges", `--snapshot=${snap}`, "-f", plain], pgEnv(o.databaseUrl, name));
-        await c.query("COMMIT");
-      } finally { await c.end().catch(() => {}); }
-      await run(bin.pgRestore, ["--list", plain], { PATH: process.env.PATH });
-      const plainSha256 = await encryptFile(plain, enc, o.key);
-      if ((await decryptFile(enc, null, o.key)) !== plainSha256) throw new Error(`${name}: decrypt round trip does not match the dump`);
-      const encSha256 = await sha256File(enc);
-      const plainBytes = (await stat(plain)).size, encBytes = (await stat(enc)).size;
-      await rm(plain);
-      const object = o.s3.key(`${stamp}/${name}.dump.enc`);
-      await o.s3.putFile(object, enc, encSha256);
-      const landed = await o.s3.size(object);
-      if (landed !== encBytes) throw new Error(`${name}: uploaded object is ${landed} bytes, expected ${encBytes}`);
-      await rm(enc);
-      databases.push({ name, object, plainSha256, encSha256, plainBytes, encBytes, tables });
-      log("database backed up", { database: name, bytes: encBytes, tables: Object.keys(tables).length });
+        const plain = join(dir, `${name}.dump`), enc = `${plain}.enc`;
+        const c = new pg.Client({ connectionString: withDb(o.databaseUrl, name) });
+        await c.connect();
+        const startedAt = new Date().toISOString();
+        let tables: Record<string, number>, facts: DbFacts, snapshotAt: string;
+        try {
+          await fixFormats(c);
+          await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+          const snap = (await c.query<{ s: string; t: Date }>("SELECT pg_export_snapshot() AS s, clock_timestamp() AS t")).rows[0]!;
+          snapshotAt = snap.t.toISOString();
+          tables = await countTables(c);
+          facts = await readFacts(c);
+          await run(bin.pgDump, ["-Fc", "--no-owner", "--no-privileges", `--snapshot=${snap.s}`, "-f", plain], pgEnv(o.databaseUrl, name));
+          await c.query("COMMIT");
+        } finally { await c.end().catch(() => {}); }
+        await run(bin.pgRestore, ["--list", plain], { PATH: process.env.PATH });
+        const plainSha256 = await encryptFile(plain, enc, o.key);
+        if ((await decryptFile(enc, null, o.key)) !== plainSha256) throw new Error(`${name}: decrypt round trip does not match the dump`);
+        const { sha256: encSha256, md5b64 } = await hashFile(enc);
+        const plainBytes = (await stat(plain)).size, encBytes = (await stat(enc)).size;
+        await rm(plain);
+        const object = o.s3.key(`${stamp}/${name}.dump.enc`);
+        await o.s3.putFile(object, enc, encSha256, md5b64);
+        const landed = await o.s3.size(object);
+        if (landed !== encBytes) throw new Error(`${name}: uploaded object is ${landed} bytes, expected ${encBytes}`);
+        await rm(enc);
+        const finishedAt = new Date().toISOString();
+        databases.push({ name, object, plainSha256, encSha256, plainBytes, encBytes, tables, facts, startedAt, snapshotAt, finishedAt });
+        log("database backed up", { database: name, bytes: encBytes, tables: Object.keys(tables).length, startedAt, snapshotAt, finishedAt });
+      } catch (e) {
+        log("database backup failed", { database: name, at: new Date().toISOString(), done: databases.map((d) => d.name) });
+        throw new Error(`${name}: ${(e as Error).message}`);
+      }
     }
   } finally {
     await admin.end().catch(() => {});
     await rm(dir, { recursive: true, force: true });
   }
-  const manifest: Manifest = { version: 1, stamp, createdAt: now.toISOString(), serverVersion, image: o.image ?? "", databases };
+  const snaps = databases.map((d) => Date.parse(d.snapshotAt));
+  const manifest: Manifest = { version: 2, stamp, createdAt: now.toISOString(), serverVersion, image: o.image ?? "", snapshotSpreadMs: Math.max(...snaps) - Math.min(...snaps), databases };
   const body = JSON.stringify(manifest);
   const signed = JSON.stringify({ body, sig: signManifest(body, o.key) } satisfies SignedManifest);
-  await o.s3.putText(o.s3.key(`${stamp}/manifest.json`), signed); // written last: a manifest means a complete set
-  await o.s3.putText(o.s3.key("latest.json"), signed);
+  // Written last, so a manifest means a complete set. Every object is written once and never
+  // overwritten (no "latest" pointer), so the bucket can use object lock; restore lists the stamps.
+  await o.s3.putText(o.s3.key(`${stamp}/manifest.json`), signed);
   return manifest;
 }
 

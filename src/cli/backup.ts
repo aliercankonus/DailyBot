@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseKey } from "../backup/crypto.js";
-import { restoreAll } from "../backup/restore.js";
+import { RESTORE_CHECKS, restoreAll } from "../backup/restore.js";
 import { backupAll, markSuccess, msUntil } from "../backup/run.js";
 import { parseS3Url, S3 } from "../backup/s3.js";
 
@@ -44,7 +44,7 @@ if (argv.includes("--restore")) {
   if (!target) throw new Error("--restore needs RESTORE_DATABASE_URL (the isolated target PostgreSQL)");
   const r = await restoreAll({ s3, key, targetUrl: target, liveUrl: process.env.DATABASE_URL, workDir, stamp: arg("--stamp") ?? (process.env.BACKUP_STAMP || undefined), log: (m, d) => log("info", m, d) });
   const bad = r.databases.filter((d) => d.mismatches.length);
-  log(bad.length ? "error" : "info", bad.length ? "RESTORE TEST FAILED" : "RESTORE TEST PASSED", { stamp: r.stamp, seconds: r.seconds, databases: r.databases });
+  log(bad.length ? "error" : "info", bad.length ? "RESTORE TEST FAILED" : "RESTORE TEST PASSED", { stamp: r.stamp, rtoSeconds: r.seconds, snapshotSpreadMs: r.snapshotSpreadMs, checks: RESTORE_CHECKS, databases: r.databases });
   process.exit(bad.length ? 1 : 0);
 }
 
@@ -52,7 +52,7 @@ async function once(): Promise<boolean> {
   try {
     const m = await backupAll({ databaseUrl: process.env.DATABASE_URL ?? "", s3, key, workDir, log: (msg, d) => log("info", msg, d) });
     await markSuccess(MARK, m);
-    log("info", "BACKUP OK", { stamp: m.stamp, databases: m.databases.map((d) => ({ name: d.name, bytes: d.encBytes, rows: Object.values(d.tables).reduce((a, b) => a + b, 0) })) });
+    log("info", "BACKUP OK", { stamp: m.stamp, snapshotSpreadMs: m.snapshotSpreadMs, databases: m.databases.map((d) => ({ name: d.name, bytes: d.encBytes, rows: Object.values(d.tables).reduce((a, b) => a + b, 0), startedAt: d.startedAt, snapshotAt: d.snapshotAt, finishedAt: d.finishedAt })) });
     return true;
   } catch (e) {
     log("error", "BACKUP FAILED", { error: (e as Error).message });

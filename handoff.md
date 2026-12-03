@@ -284,3 +284,9 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
   - `openssl rand -base64 32` stored off-VPS;
   - hPanel env BACKUP_S3_URL and BACKUP_KEY.
 - Then, each step with approval: deploy, then create the restore-test project, then read `RESTORE TEST PASSED`, then record the RTO.
+- 2026-12-03 owner review follow-up (same branch, still not deployed):
+  - Restore checks added: schema/FK/index equality; critical-table content digests; valid indexes and constraints; sequences ahead of their keys; app smoke (today's schema.sql + PgRepo reads in a rolled-back tx).
+  - Per-DB startedAt/snapshotAt/finishedAt and snapshotSpreadMs. Documented: no cross-DB atomic snapshot.
+  - Objects are write-once with no latest.json, so the bucket can use object lock; restore lists stamps. The lifecycle policy is stated exactly.
+  - CI job `image-check` on claude/** builds the Dockerfile (no push) and runs backup + isolated restore inside the image.
+  - Owner order: bucket/keys (owner) -> image check -> review -> deploy approval -> first backup -> restore-test project approval -> restore test + RTO. Each step is a separate approval.

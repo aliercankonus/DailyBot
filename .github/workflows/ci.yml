@@ -2,7 +2,8 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    # claude/** branches run the tests and the image check (build only, nothing is pushed or deployed).
+    branches: [main, "claude/**"]
   pull_request:
 
 # Least privilege by default; only the image job may push packages.
@@ -34,6 +35,49 @@ jobs:
       - run: npm test
         env:
           TEST_DATABASE_URL: postgres://trader:trader@localhost:5432/trader
+
+  # Builds the production Dockerfile without pushing it, then runs a real backup and an isolated
+  # restore test inside the image (pg 16 client tools, read-only root, /data volume as in compose).
+  image-check:
+    needs: test
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: trader
+          POSTGRES_PASSWORD: trader
+          POSTGRES_DB: trader
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U trader" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: dailybot:ci
+      - name: pg client is version 16
+        run: docker run --rm dailybot:ci sh -c 'pg_dump --version && pg_restore --version' | tee /dev/stderr | grep -c ' 16\.' | grep -qx 2
+      - name: backup and isolated restore inside the image
+        run: |
+          set -euo pipefail
+          PORT=9000 node test/fixtures/fake-s3.mjs &
+          docker run -d --name restoredb -e POSTGRES_PASSWORD=restore -p 5433:5432 postgres:16-alpine
+          for i in $(seq 30); do docker exec restoredb pg_isready -h 127.0.0.1 -U postgres && break; sleep 2; done
+          KEY=$(openssl rand -base64 32)
+          RUN="docker run --rm --network host --read-only --tmpfs /tmp -v bkwork:/data -e DATABASE_URL=postgres://trader:trader@localhost:5432/trader -e BACKUP_S3_URL=http://AK:SK@127.0.0.1:9000/bucket?prefix=ci -e BACKUP_KEY=$KEY dailybot:ci"
+          docker run --rm --network host -e DATABASE_URL=postgres://trader:trader@localhost:5432/trader -e EXTRA_DATABASES=trader_a,trader_gc dailybot:ci node dist/cli/migrate.js
+          $RUN node dist/cli/backup.js --once | tee backup.log
+          grep -q '"msg":"BACKUP OK"' backup.log
+          $RUN sh -c 'RESTORE_DATABASE_URL=postgres://postgres:restore@localhost:5433/postgres node dist/cli/backup.js --restore' | tee restore.log
+          grep -q '"msg":"RESTORE TEST PASSED"' restore.log
+          # the live server is refused as a restore target
+          ! $RUN sh -c 'RESTORE_DATABASE_URL=postgres://trader:trader@localhost:5432/x node dist/cli/backup.js --restore'
 
   image:
     needs: test

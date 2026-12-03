@@ -9,8 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { decryptFile, encryptFile, MAGIC, parseKey, sha256File } from "../src/backup/crypto.js";
-import { assertIsolatedTarget, parseManifest, restoreAll } from "../src/backup/restore.js";
+import { decryptFile, encryptFile, hashFile, MAGIC, parseKey, sha256File } from "../src/backup/crypto.js";
+import { assertIsolatedTarget, latestStamp, parseManifest, restoreAll } from "../src/backup/restore.js";
+import { compareFacts, fixFormats, healthChecks, readFacts } from "../src/backup/verify.js";
 import { signManifest } from "../src/backup/crypto.js";
 import { backupAll, msUntil, pgEnv, withDb } from "../src/backup/run.js";
 import { parseS3Url, S3, signV4 } from "../src/backup/s3.js";
@@ -84,23 +85,39 @@ describe("S3 config and signing", () => {
   });
 });
 
-/** In-memory S3 that checks every request's SigV4 signature and payload hash, and has no DELETE. */
+/**
+ * In-memory S3 that checks every request's SigV4 signature, payload hash and Content-MD5, has no
+ * DELETE, and behaves like an object-locked bucket: an existing object can never be overwritten.
+ */
 function fakeS3(secret: string) {
   const objects = new Map<string, Buffer>();
   const server = http.createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     const body = Buffer.concat(chunks);
+    const u = new URL(req.url!, "http://x");
     const auth = String(req.headers.authorization ?? "");
     const signed = /SignedHeaders=([^,]+)/.exec(auth)?.[1]?.split(";") ?? [];
     const headers = Object.fromEntries(signed.filter((h) => h !== "host").map((h) => [h, String(req.headers[h])]));
     const amzDate = String(req.headers["x-amz-date"]);
-    const expected = signV4({ method: req.method!, host: String(req.headers.host), path: req.url!, headers, payloadHash: String(req.headers["x-amz-content-sha256"]), amzDate, region: "us-east-1", accessKeyId: "AK", secretAccessKey: secret });
+    const expected = signV4({ method: req.method!, host: String(req.headers.host), path: u.pathname, query: Object.fromEntries(u.searchParams), headers, payloadHash: String(req.headers["x-amz-content-sha256"]), amzDate, region: "us-east-1", accessKeyId: "AK", secretAccessKey: secret });
     if (auth !== expected) { res.writeHead(403); res.end("<Error><Code>SignatureDoesNotMatch</Code></Error>"); return; }
-    const key = req.url!;
+    const key = decodeURIComponent(u.pathname);
     if (req.method === "PUT") {
       if (createHash("sha256").update(body).digest("hex") !== req.headers["x-amz-content-sha256"]) { res.writeHead(400); res.end("<Error><Code>XAmzContentSHA256Mismatch</Code></Error>"); return; }
+      if (createHash("md5").update(body).digest("base64") !== req.headers["content-md5"]) { res.writeHead(400); res.end("<Error><Code>InvalidDigest</Code></Error>"); return; }
+      if (objects.has(key)) { res.writeHead(403); res.end("<Error><Code>ObjectLocked</Code></Error>"); return; }
       objects.set(key, body); res.writeHead(200); res.end(); return;
+    }
+    if (req.method === "GET" && u.searchParams.get("list-type") === "2") {
+      const prefix = `${key}/${u.searchParams.get("prefix") ?? ""}`;
+      const subs = [...new Set([...objects.keys()].filter((k) => k.startsWith(prefix) && k.slice(prefix.length).includes("/")).map((k) => k.slice(prefix.length).split("/")[0]!))].sort();
+      const page = 2, start = Number(u.searchParams.get("continuation-token") ?? 0);
+      const part = subs.slice(start, start + page);
+      const more = start + page < subs.length;
+      res.writeHead(200);
+      res.end(`<ListBucketResult>${part.map((x) => `<CommonPrefixes><Prefix>${u.searchParams.get("prefix")}${x}/</Prefix></CommonPrefixes>`).join("")}<IsTruncated>${more}</IsTruncated>${more ? `<NextContinuationToken>${start + page}</NextContinuationToken>` : ""}</ListBucketResult>`);
+      return;
     }
     const o = objects.get(key);
     if (req.method === "GET" || req.method === "HEAD") {
@@ -120,12 +137,16 @@ describe("S3 client against a signature-checking fake", () => {
     try {
       const s3 = new S3(parseS3Url(`http://AK:SECRET@127.0.0.1:${port}/bucket?prefix=p`));
       const f = join(tmp, "up"); await writeFile(f, "hello");
-      await s3.putFile(s3.key("x/y.bin"), f, await sha256File(f));
+      const h = await hashFile(f);
+      await s3.putFile(s3.key("x/y.bin"), f, h.sha256, h.md5b64);
+      await expect(s3.putFile(s3.key("x/y.bin"), f, h.sha256, h.md5b64)).rejects.toThrow(/403 ObjectLocked/);
       expect(await s3.size(s3.key("x/y.bin"))).toBe(5);
       await s3.getFile(s3.key("x/y.bin"), join(tmp, "down"));
       expect(await readFile(join(tmp, "down"), "utf8")).toBe("hello");
       await s3.putText(s3.key("m.json"), "{}");
       expect(await s3.getText(s3.key("m.json"))).toBe("{}");
+      for (const st of ["20261201T021700Z", "20261202T021700Z", "20261203T021700Z"]) await s3.putText(s3.key(`${st}/a`), "1");
+      expect(await s3.listPrefixes("p")).toEqual(["20261201T021700Z", "20261202T021700Z", "20261203T021700Z", "x"]); // 2 pages
       const bad = new S3(parseS3Url(`http://AK:WRONG@127.0.0.1:${port}/bucket`));
       const err = await bad.putText("k", "{}").catch((e: Error) => e);
       expect((err as Error).message).toBe("S3 PUT k failed: HTTP 403 SignatureDoesNotMatch");
@@ -146,34 +167,49 @@ describe("S3 client against a signature-checking fake", () => {
     const signed = (m: object) => { const body = JSON.stringify(m); return JSON.stringify({ body, sig: signManifest(body, KEY) }); };
     const db = { name: "trader", object: "p/x", plainSha256: "", encSha256: "", plainBytes: 1, encBytes: 1, tables: {} };
     const now = new Date("2026-12-03T12:00:00Z");
-    const old = signed({ version: 1, stamp: "s", createdAt: "2026-12-01T02:17:00Z", serverVersion: "16", image: "", databases: [db] });
+    const old = signed({ version: 2, stamp: "s", createdAt: "2026-12-01T02:17:00Z", serverVersion: "16", image: "", databases: [db] });
     expect(() => parseManifest(old, KEY, { now, requireFresh: true })).toThrow(/h old/);
     expect(parseManifest(old, KEY, { now }).stamp).toBe("s");
-    expect(() => parseManifest(signed({ version: 1, stamp: "s", createdAt: now.toISOString(), serverVersion: "16", image: "", databases: [] }), KEY)).toThrow(/no database/);
-    expect(() => parseManifest(signed({ version: 1, stamp: "s", createdAt: now.toISOString(), serverVersion: "16", image: "", databases: [{ ...db, name: "../x" }] }), KEY)).toThrow(/unexpected database name/);
+    expect(() => parseManifest(signed({ version: 2, stamp: "s", createdAt: now.toISOString(), serverVersion: "16", image: "", databases: [] }), KEY)).toThrow(/no database/);
+    expect(() => parseManifest(signed({ version: 2, stamp: "s", createdAt: now.toISOString(), serverVersion: "16", image: "", databases: [{ ...db, name: "../x" }] }), KEY)).toThrow(/unexpected database name/);
   });
 });
 
 const url = process.env.TEST_DATABASE_URL;
 
 describe.skipIf(!url)("backup -> S3 -> restore round trip (postgres)", () => {
-  const src = `bk_src_${process.pid}`;
+  const eng = `bk_eng_${process.pid}`, gen = `bk_gen_${process.pid}`;
+  const all = [eng, gen, `restore_${eng}`, `restore_${gen}`];
   let admin: pg.Client;
   let server: http.Server, objects: Map<string, Buffer>, s3: S3;
+  const work = () => join(tmp, "work");
+  const sql = async (db: string, q: string) => {
+    const c = new pg.Client({ connectionString: withDb(url!, db) });
+    await c.connect();
+    try { return await c.query(q); } finally { await c.end(); }
+  };
 
   beforeAll(async () => {
     admin = new pg.Client({ connectionString: url });
     await admin.connect();
-    for (const d of [src, `restore_${src}`]) await admin.query(`DROP DATABASE IF EXISTS "${d}"`);
-    await admin.query(`CREATE DATABASE "${src}"`);
-    const c = new pg.Client({ connectionString: withDb(url!, src) });
-    await c.connect();
-    await c.query(`CREATE TABLE positions (id serial PRIMARY KEY, symbol text NOT NULL, qty numeric NOT NULL);
-                   CREATE TABLE events (id bigserial PRIMARY KEY, at timestamptz DEFAULT now(), data jsonb);
-                   CREATE TABLE empty_t (x int);
-                   INSERT INTO positions (symbol, qty) SELECT 'BTCUSDT', g * 0.001 FROM generate_series(1, 1234) g;
-                   INSERT INTO events (data) SELECT jsonb_build_object('n', g) FROM generate_series(1, 5000) g;`);
-    await c.end();
+    for (const d of all) await admin.query(`DROP DATABASE IF EXISTS "${d}"`);
+    for (const d of [eng, gen]) await admin.query(`CREATE DATABASE "${d}"`);
+    // An engine database: today's schema.sql and some rows in the critical tables.
+    await sql(eng, await readFile(new URL("../src/db/schema.sql", import.meta.url), "utf8"));
+    await sql(eng, `INSERT INTO positions (id, symbol, side, status, quantity, entry_price, entry_time, entry_candle_open_time, initial_stop, stop, leverage, risk_amount, strategy, exit_price)
+                      VALUES ('p1', 'BTCUSDT', 'SHORT', 'OPEN', 0.0201, 56094.1, 1, 1, 57000, 55584.9, 3, 50, 'a', NULL),
+                             ('p2', 'ETHUSDT', 'SHORT', 'CLOSED', 0.641, 1576.24, 1, 1, 1650, 1607.13, 3, 50, 'a', 1607.13),
+                             ('p3', 'ETHUSDT', 'LONG', 'CLOSED', 1, 1500, 1, 1, 1400, 1450, 3, 50, 'a', 1450.5);
+                    INSERT INTO events (level, kind, message, data, created_at) SELECT 'info', 'TICK', 'm' || g, jsonb_build_object('n', g, 'x', g * 0.1), g FROM generate_series(1, 300) g;
+                    INSERT INTO equity (time, equity) SELECT g, 5000 + g / 3.0 FROM generate_series(1, 50) g;
+                    INSERT INTO bot_state (key, value) VALUES ('killSwitch', '{"on": false}'), ('walletUsdtStart', '{"at": 1, "usdt": 5086.95}');`);
+    // A non-engine database: FK, index, numeric and timestamptz values.
+    await sql(gen, `CREATE TABLE lots (id serial PRIMARY KEY, symbol text NOT NULL, qty numeric NOT NULL);
+                    CREATE TABLE fills (id bigserial PRIMARY KEY, lot_id int NOT NULL REFERENCES lots(id), at timestamptz NOT NULL DEFAULT '2026-12-03 16:00:00+00');
+                    CREATE INDEX fills_lot ON fills (lot_id);
+                    CREATE TABLE empty_t (x int);
+                    INSERT INTO lots (symbol, qty) SELECT 'BTCUSDT', g * 0.001 FROM generate_series(1, 1234) g;
+                    INSERT INTO fills (lot_id) SELECT 1 + g % 1234 FROM generate_series(1, 5000) g;`);
     ({ server, objects } = fakeS3("SECRET"));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     s3 = new S3(parseS3Url(`http://AK:SECRET@127.0.0.1:${(server.address() as AddressInfo).port}/bucket?prefix=dailybot`));
@@ -181,52 +217,82 @@ describe.skipIf(!url)("backup -> S3 -> restore round trip (postgres)", () => {
 
   afterAll(async () => {
     server?.close();
-    for (const d of [src, `restore_${src}`]) await admin.query(`DROP DATABASE IF EXISTS "${d}"`).catch(() => {});
+    for (const d of all) await admin.query(`DROP DATABASE IF EXISTS "${d}"`).catch(() => {});
     await admin.end();
   });
 
-  it("restores every table with the row counts of the dump's snapshot", async () => {
-    const m = await backupAll({ databaseUrl: url!, s3, key: KEY, workDir: join(tmp, "work"), include: [src], image: "test" });
-    expect(m.databases.map((d) => d.name)).toEqual([src]);
-    expect(m.databases[0]!.tables).toEqual({ "public.empty_t": 0, "public.events": 5000, "public.positions": 1234 });
-    const stored = objects.get(`/bucket/dailybot/${m.stamp}/${src}.dump.enc`)!;
-    expect(stored.includes(Buffer.from("BTCUSDT"))).toBe(false); // encrypted at rest
-    expect(objects.has("/bucket/dailybot/latest.json")).toBe(true);
+  it("backs up each database in its own snapshot, records its timing, and never overwrites an object", async () => {
+    const m = await backupAll({ databaseUrl: url!, s3, key: KEY, workDir: work(), include: [eng, gen], image: "test" });
+    expect(m.version).toBe(2);
+    expect(m.databases.map((d) => d.name)).toEqual([eng, gen]);
+    for (const d of m.databases) expect(Date.parse(d.startedAt) <= Date.parse(d.snapshotAt) && Date.parse(d.snapshotAt) <= Date.parse(d.finishedAt)).toBe(true);
+    expect(m.snapshotSpreadMs).toBe(Date.parse(m.databases[1]!.snapshotAt) - Date.parse(m.databases[0]!.snapshotAt));
+    const [e, g] = m.databases;
+    expect(g!.tables).toEqual({ "public.empty_t": 0, "public.fills": 5000, "public.lots": 1234 });
+    expect(e!.tables["public.events"]).toBe(300);
+    expect(Object.keys(e!.facts.digests).sort()).toEqual(["public.bot_state", "public.engine_accounts", "public.equity", "public.events", "public.pnl_corrections", "public.positions", "public.signals"]);
+    expect(g!.facts.constraints.some((x) => x.includes("FOREIGN KEY (lot_id) REFERENCES lots(id)"))).toBe(true);
+    expect(g!.facts.indexes.some((x) => x.startsWith("public.fills_lot "))).toBe(true);
+    expect(objects.get(`/bucket/dailybot/${m.stamp}/${gen}.dump.enc`)!.includes(Buffer.from("BTCUSDT"))).toBe(false); // encrypted at rest
+    expect([...objects.keys()].sort()).toEqual([`/bucket/dailybot/${m.stamp}/${eng}.dump.enc`, `/bucket/dailybot/${m.stamp}/${gen}.dump.enc`, `/bucket/dailybot/${m.stamp}/manifest.json`].sort());
+  });
 
+  it("restores into an isolated copy and passes every check, including the application read", async () => {
     // The shared test server is not empty, so the real guard refuses it ...
-    await expect(restoreAll({ s3, key: KEY, targetUrl: url!, workDir: join(tmp, "work") })).rejects.toThrow(/holds other databases/);
-    // ... and a leftover work directory from a killed run is swept.
-    await mkdir(join(tmp, "work", "run-stale"), { recursive: true });
-    await writeFile(join(tmp, "work", "run-stale", "x.dump"), "plain");
-    const r = await restoreAll({ s3, key: KEY, targetUrl: url!, workDir: join(tmp, "work"), allowNonEmptyTarget: true });
-    expect(existsSync(join(tmp, "work", "run-stale"))).toBe(false);
-    expect(r.databases).toEqual([{ name: src, target: `restore_${src}`, tables: 3, rows: 6234, mismatches: [] }]);
-    const c = new pg.Client({ connectionString: withDb(url!, `restore_${src}`) });
-    await c.connect();
-    expect((await c.query("SELECT sum(qty)::text AS s FROM positions")).rows[0].s).toBe("761.995");
-    await c.end();
-
+    await expect(restoreAll({ s3, key: KEY, targetUrl: url!, workDir: work() })).rejects.toThrow(/holds other databases/);
+    // ... and a leftover work directory from a killed run is swept. A newer, incomplete run (no manifest) is skipped.
+    await mkdir(join(work(), "run-stale"), { recursive: true });
+    await writeFile(join(work(), "run-stale", "x.dump"), "plain");
+    objects.set("/bucket/dailybot/29991231T000000Z/partial.dump.enc", Buffer.from("x"));
+    const r = await restoreAll({ s3, key: KEY, targetUrl: url!, workDir: work(), allowNonEmptyTarget: true });
+    objects.delete("/bucket/dailybot/29991231T000000Z/partial.dump.enc");
+    expect(existsSync(join(work(), "run-stale"))).toBe(false);
+    expect(r.databases.map(({ seconds: _s, ...d }) => d)).toEqual([
+      { name: eng, target: `restore_${eng}`, tables: 8, rows: 355, smoke: "engine: openPositions=1 closedPositions=2 pnlCorrections=0", mismatches: [] },
+      { name: gen, target: `restore_${gen}`, tables: 3, rows: 6234, smoke: "generic: tablesRead=3", mismatches: [] },
+    ]);
+    expect((await sql(`restore_${gen}`, "SELECT sum(qty)::text AS s FROM lots")).rows[0].s).toBe("761.995");
     // A restore never overwrites an existing database.
-    await expect(restoreAll({ s3, key: KEY, targetUrl: url!, workDir: join(tmp, "work"), allowNonEmptyTarget: true })).rejects.toThrow(/already exists/);
+    await expect(restoreAll({ s3, key: KEY, targetUrl: url!, workDir: work(), allowNonEmptyTarget: true })).rejects.toThrow(/already exists/);
+  });
+
+  it("catches damage that equal row counts would hide", async () => {
+    const stamp = await latestStamp(s3);
+    const m = parseManifest(objects.get(`/bucket/dailybot/${stamp}/manifest.json`)!.toString(), KEY);
+    await sql(`restore_${gen}`, "ALTER TABLE fills DROP CONSTRAINT fills_lot_id_fkey; DROP INDEX fills_lot; SELECT setval('fills_id_seq', 10);");
+    await sql(`restore_${eng}`, "UPDATE positions SET stop = 1 WHERE id = 'p1'");
+    const check = async (db: string, want: typeof m.databases[number]) => {
+      const c = new pg.Client({ connectionString: withDb(url!, db) });
+      await c.connect();
+      try { await fixFormats(c); return [...compareFacts(want.facts, await readFacts(c)), ...(await healthChecks(c))]; } finally { await c.end(); }
+    };
+    const g = await check(`restore_${gen}`, m.databases[1]!);
+    expect(g.some((x) => x.startsWith("constraint missing after restore: public.fills f fills_lot_id_fkey"))).toBe(true);
+    expect(g.some((x) => x.startsWith("index missing after restore: public.fills_lot"))).toBe(true);
+    expect(g).toContain("sequence public.fills_id_seq is at 10, below max(public.fills.id) = 5000: new rows would collide");
+    const e = await check(`restore_${eng}`, m.databases[0]!);
+    expect(e).toEqual([expect.stringMatching(/^content of public.positions differs from the backup/)]);
   });
 
   it("refuses a modified dump, a modified manifest and a wrong key", async () => {
-    await admin.query(`DROP DATABASE IF EXISTS "restore_${src}"`);
-    const m = parseManifest(objects.get("/bucket/dailybot/latest.json")!.toString(), KEY);
+    for (const d of [`restore_${eng}`, `restore_${gen}`]) await admin.query(`DROP DATABASE IF EXISTS "${d}"`);
+    const stamp = await latestStamp(s3);
+    const mkey = `/bucket/dailybot/${stamp}/manifest.json`;
+    const m = parseManifest(objects.get(mkey)!.toString(), KEY);
     const obj = `/bucket/${m.databases[0]!.object}`;
     const good = objects.get(obj)!;
     const bad = Buffer.from(good); bad[bad.length - 40]! ^= 1;
     objects.set(obj, bad);
-    await expect(restoreAll({ s3, key: KEY, targetUrl: url!, workDir: join(tmp, "work"), allowNonEmptyTarget: true })).rejects.toThrow(/manifest checksum/);
+    await expect(restoreAll({ s3, key: KEY, targetUrl: url!, workDir: work(), allowNonEmptyTarget: true })).rejects.toThrow(/manifest checksum/);
     objects.set(obj, good);
 
-    const latest = objects.get("/bucket/dailybot/latest.json")!.toString();
+    const latest = objects.get(mkey)!.toString();
     const forged = JSON.parse(latest);
-    forged.body = forged.body.replace('"public.events":5000', '"public.events":4999');
-    objects.set("/bucket/dailybot/latest.json", Buffer.from(JSON.stringify(forged)));
-    await expect(restoreAll({ s3, key: KEY, targetUrl: url!, workDir: join(tmp, "work") })).rejects.toThrow(/signature invalid/);
-    objects.set("/bucket/dailybot/latest.json", Buffer.from(latest));
+    forged.body = forged.body.replace('"public.fills":5000', '"public.fills":4999');
+    objects.set(mkey, Buffer.from(JSON.stringify(forged)));
+    await expect(restoreAll({ s3, key: KEY, targetUrl: url!, workDir: work(), allowNonEmptyTarget: true })).rejects.toThrow(/signature invalid/);
+    objects.set(mkey, Buffer.from(latest));
 
-    await expect(restoreAll({ s3, key: randomBytes(32), targetUrl: url!, workDir: join(tmp, "work") })).rejects.toThrow(/signature invalid/);
+    await expect(restoreAll({ s3, key: randomBytes(32), targetUrl: url!, workDir: work(), allowNonEmptyTarget: true })).rejects.toThrow(/signature invalid/);
   });
 });

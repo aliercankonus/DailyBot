@@ -8,9 +8,20 @@ import pg from "pg";
 import { decryptFile, sha256File, verifyManifest } from "./crypto.js";
 import type { Manifest, SignedManifest } from "./run.js";
 import { countTables, DB_NAME, pgEnv, run, sweepWorkDir, withDb } from "./run.js";
+import { appSmoke, compareFacts, fixFormats, healthChecks, readFacts } from "./verify.js";
 import type { S3 } from "./s3.js";
 
-export interface RestoreResult { stamp: string; seconds: number; databases: { name: string; target: string; tables: number; rows: number; mismatches: string[] }[] }
+export interface RestoreResult {
+  stamp: string; seconds: number; snapshotSpreadMs: number;
+  databases: { name: string; target: string; tables: number; rows: number; seconds: number; smoke: string; mismatches: string[] }[];
+}
+
+/** Checks each restored database must pass (reported with the result). */
+export const RESTORE_CHECKS = [
+  "encrypted sha256", "decrypted sha256", "pg_restore --exit-on-error", "row count of every table", "columns/types/nullability",
+  "constraints (PK, FK, unique, check)", "indexes", "critical table contents (digest)", "indexes valid, constraints validated",
+  "sequences ahead of their keys", "application read (schema.sql applies, PgRepo reads)",
+];
 
 /** Refuses a target that could be the live database server (by name; restoreAll also checks its contents). */
 export function assertIsolatedTarget(url: string, liveUrl?: string): void {
@@ -36,7 +47,7 @@ export const MAX_MANIFEST_AGE_H = 26;
 
 /**
  * Verifies the signature and contents. Without an explicit stamp the manifest must be fresh, so a
- * re-uploaded old (validly signed) latest.json cannot pass as the current backup.
+ * re-uploaded or replayed old (validly signed) manifest cannot pass as the current backup.
  */
 export function parseManifest(text: string, key: Buffer, o: { now?: Date; requireFresh?: boolean } = {}): Manifest {
   const s = JSON.parse(text) as SignedManifest;
@@ -44,7 +55,7 @@ export function parseManifest(text: string, key: Buffer, o: { now?: Date; requir
     throw new Error("manifest signature invalid: wrong key or modified manifest");
   }
   const m = JSON.parse(s.body) as Manifest;
-  if (m.version !== 1) throw new Error(`unsupported manifest version ${m.version}`);
+  if (m.version !== 2) throw new Error(`unsupported manifest version ${m.version}`);
   if (!Array.isArray(m.databases) || !m.databases.length) throw new Error("manifest lists no database");
   for (const d of m.databases) if (!DB_NAME.test(d.name)) throw new Error(`unexpected database name in manifest: ${d.name}`);
   if (o.requireFresh) {
@@ -63,10 +74,11 @@ export interface RestoreOpts {
 
 export async function restoreAll(o: RestoreOpts): Promise<RestoreResult> {
   assertIsolatedTarget(o.targetUrl, o.liveUrl);
+  if (o.stamp !== undefined && !/^\d{8}T\d{6}Z$/.test(o.stamp)) throw new Error("stamp must look like 20261203T021700Z");
   const clock = o.clock ?? Date.now;
   const t0 = clock();
   const log = o.log ?? (() => {});
-  const m = parseManifest(await o.s3.getText(o.s3.key(o.stamp ? `${o.stamp}/manifest.json` : "latest.json")), o.key, { now: o.now, requireFresh: !o.stamp });
+  const m = parseManifest(await o.s3.getText(o.s3.key(`${o.stamp ?? (await latestStamp(o.s3))}/manifest.json`)), o.key, { now: o.now, requireFresh: !o.stamp });
   await sweepWorkDir(o.workDir);
   const dir = await mkdtemp(join(o.workDir, "restore-"));
   const admin = new pg.Client({ connectionString: o.targetUrl });
@@ -75,6 +87,7 @@ export async function restoreAll(o: RestoreOpts): Promise<RestoreResult> {
   try {
     if (!o.allowNonEmptyTarget) await assertEmptyServer(admin, o.targetUrl);
     for (const d of m.databases) {
+      const td = clock();
       const enc = join(dir, `${d.name}.dump.enc`), plain = join(dir, `${d.name}.dump`);
       await o.s3.getFile(d.object, enc);
       if ((await sha256File(enc)) !== d.encSha256) throw new Error(`${d.name}: downloaded file does not match the manifest checksum`);
@@ -90,18 +103,35 @@ export async function restoreAll(o: RestoreOpts): Promise<RestoreResult> {
       const c = new pg.Client({ connectionString: withDb(o.targetUrl, target) });
       await c.connect();
       let got: Record<string, number>;
-      try { got = await countTables(c); } finally { await c.end().catch(() => {}); }
       const mismatches: string[] = [];
-      for (const t of new Set([...Object.keys(d.tables), ...Object.keys(got)])) {
-        if (d.tables[t] !== got[t]) mismatches.push(`${t}: manifest ${d.tables[t] ?? "missing"}, restored ${got[t] ?? "missing"}`);
-      }
+      try {
+        await fixFormats(c);
+        got = await countTables(c);
+        for (const t of new Set([...Object.keys(d.tables), ...Object.keys(got)])) {
+          if (d.tables[t] !== got[t]) mismatches.push(`${t}: manifest ${d.tables[t] ?? "missing"}, restored ${got[t] ?? "missing"}`);
+        }
+        mismatches.push(...compareFacts(d.facts, await readFacts(c)), ...(await healthChecks(c)));
+      } finally { await c.end().catch(() => {}); }
+      const smoke = await appSmoke(withDb(o.targetUrl, target));
+      mismatches.push(...smoke.problems);
       const rows = Object.values(got).reduce((a, b) => a + b, 0);
-      out.push({ name: d.name, target, tables: Object.keys(got).length, rows, mismatches });
-      log("database restored", { database: d.name, target, rows, mismatches: mismatches.length });
+      const smokeText = `${smoke.kind}: ${Object.entries(smoke.detail).map(([k, v]) => `${k}=${v}`).join(" ")}`;
+      out.push({ name: d.name, target, tables: Object.keys(got).length, rows, seconds: Math.round((clock() - td) / 100) / 10, smoke: smokeText, mismatches });
+      log("database restored", { database: d.name, target, rows, smoke: smokeText, mismatches: mismatches.length });
     }
   } finally {
     await admin.end().catch(() => {});
     await rm(dir, { recursive: true, force: true });
   }
-  return { stamp: m.stamp, seconds: Math.round((clock() - t0) / 1000), databases: out };
+  if (out.length !== m.databases.length) throw new Error("not every database in the manifest was restored");
+  return { stamp: m.stamp, seconds: Math.round((clock() - t0) / 1000), snapshotSpreadMs: m.snapshotSpreadMs, databases: out };
+}
+
+/** Newest backup folder (stamps sort as text). Incomplete runs have no manifest and are skipped by the caller's GET. */
+export async function latestStamp(s3: S3): Promise<string> {
+  const stamps = (await s3.listPrefixes(s3.prefix)).filter((x) => /^\d{8}T\d{6}Z$/.test(x)).sort().reverse();
+  for (const st of stamps.slice(0, 5)) {
+    try { await s3.size(s3.key(`${st}/manifest.json`)); return st; } catch {}
+  }
+  throw new Error("no complete backup found under the prefix");
 }
