@@ -290,3 +290,8 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
   - Objects are write-once with no latest.json, so the bucket can use object lock; restore lists stamps. The lifecycle policy is stated exactly.
   - CI job `image-check` on claude/** builds the Dockerfile (no push) and runs backup + isolated restore inside the image.
   - Owner order: bucket/keys (owner) -> image check -> review -> deploy approval -> first backup -> restore-test project approval -> restore test + RTO. Each step is a separate approval.
+- 2026-12-03 22:05 UTC CI on 57b15b2: test success (574 passed); image-check success.
+  - Image build OK: postgresql16-client 16.16-r0 installed; pg_dump and pg_restore are 16.16.
+  - Inside the image (read-only root, /data volume): migrate, then BACKUP OK (3 DBs, snapshotSpreadMs 386), then RESTORE TEST PASSED (rtoSeconds 1, all checks), and a restore into the live server is refused.
+  - Image not pushed, nothing deployed.
+  - Fixes on the way: a pg_restore newer than the target is refused up front; the CI test job is pinned to ubuntu-24.04 for the pg 16 client.
