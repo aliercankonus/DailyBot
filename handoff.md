@@ -314,3 +314,32 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
     - Info 3/4 applied: the logged failure is also redacted, and whitespace is collapsed.
     - Info 1 (docker actions pinned by tag, same as the existing image job) and info 2 (= finding 7, later hardening) were left as they are.
   - Local: 591 tests pass. The memory test runs locally only (it needs the db backend's /proc); re-run it after any change to the digest: `TEST_DATABASE_URL=... npx vitest run test/backupDigest.test.ts`.
+
+### Final security review of the backup feature (2026-12-03, on 1304e38 minus the info 3/4 fix)
+Verdict: no blocker, no major. Reviewer read the source only.
+- Last five fixes confirmed:
+  - BACKUP_AT validated as a controlled state with fixed reasons;
+  - recordRun bounded by connect/query/statement timeouts, and a failed write never turns a failure into success;
+  - the latest run and the latest success are read separately;
+  - redact() on stored errors;
+  - the digest is documented as accidental-difference detection only.
+- Whole feature:
+  - no secret (BACKUP_KEY, the S3 secret, the DB password) in logs, backup_runs, the report, argv or stack traces;
+  - no false-success path (dump, decrypt round trip, upload, HEAD size and the signed manifest written last all gate success);
+  - restore into the live DB refused by host `db`, by the DATABASE_URL host:port and by the empty-server check;
+  - schema.sql idempotent; backup_runs standalone, read by nothing in the engine;
+  - compose: trading services unchanged;
+  - CI: contents read only, image-check push:false with no secrets, the publishing job still main-only;
+  - digest edge cases (NULL vs '', boundaries, duplicates, signed cast + numeric sum) handled.
+- Info notes:
+  1. Docker actions pinned by tag, not SHA (same as the existing image job). Tech debt.
+  2. Restore target only checked for "no other databases", not that the target db itself is empty. Tech debt (= review finding 7).
+  3. The logged failure is not redacted. Applied in 1304e38.
+  4. Newlines in the stored error. Applied in 1304e38.
+
+### Technical debt (owner 2026-12-03: kept out of P0, do not lose)
+- TD-1: pin docker/setup-buildx-action and docker/build-push-action to commit SHAs in .github/workflows/ci.yml (image and image-check jobs).
+- TD-2: restore hardening: also refuse a target whose own database holds tables (e.g. `to_regclass('public.engine_accounts')`), so a single-database live server cannot pass the empty-server check.
+- TD-3 (from review finding 8): least-privilege role for the backup service instead of the superuser `trader` (e.g. pg_read_all_data plus INSERT on backup_runs).
+- TD-4 (from review finding 9): a manual migrate during a backup can queue engine queries behind its lock; documented in docs/BACKUP.md; revisit (e.g. lock_timeout in migrate).
+- TD-5 (from review finding 5): size the restore-test PostgreSQL (RAM tmpfs, 512 MB) and the bkwork disk from the first real backup's sizes.
