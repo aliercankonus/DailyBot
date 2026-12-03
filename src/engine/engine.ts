@@ -722,25 +722,33 @@ export class Engine {
     }
     // The first snapshot is a wallet balance only if no position was open then (equity = wallet + unrealized).
     const open = await this.d.repo.listOpenPositions();
-    const heldAtStart = [...(await this.d.repo.listClosedSince(anchor.time)), ...open].some((p) => p.entryTime < anchor.time);
     // Bounded: a slow (not failing) exchange must not hold the tick and the next stop/exit work.
     const rows = await ex.getIncome(anchor.time, balanceAt, this.now() + WALLET_RECON_BUDGET_MS);
-    const w = reconcileWallet(rows, { since: anchor.time, until: balanceAt, walletStart: anchor.equity, walletEnd: balance.wallet });
+    // USDT start (security review f29bcbb): the first equity snapshot is account equity, which can hold
+    // another asset's USD value. With per-asset balances a USDT-only start is recorded once; the equity
+    // snapshot stays the start only while it is provably USDT-only (no other asset held when the USDT
+    // start was recorded and no other-asset income before it), else the recorded USDT balance is used.
+    let usdtStart = await this.d.repo.getState<UsdtAnchor>(WALLET_USDT_STATE);
+    if (!usdtStart && balance.assets) {
+      usdtStart = { at: balanceAt, usdt: balance.assets.USDT ?? 0, otherHeld: Object.entries(balance.assets).some(([a, v]) => a !== "USDT" && v !== 0) };
+      await this.d.repo.setState(WALLET_USDT_STATE, usdtStart);
+    }
+    const legacyOk = !usdtStart || (!usdtStart.otherHeld && !rows.some((r) => r.asset !== "USDT" && r.time <= usdtStart!.at));
+    const start = legacyOk ? { time: anchor.time, wallet: anchor.equity } : { time: usdtStart!.at + 1, wallet: usdtStart!.usdt };
+    const heldAtStart = [...(await this.d.repo.listClosedSince(start.time)), ...open].some((p) => p.entryTime < start.time);
+    const w = reconcileWallet(rows, { since: start.time, until: balanceAt, walletStart: start.wallet, walletEnd: balance.wallet });
     // Other assets (BNB commission) in their own units, between the previous balance snapshot and now
     // (owner 2026-12-03: per-asset reconciliation, never converted into USDT).
     const prev = await this.d.repo.getState<BalanceSnapshot>(WALLET_ASSETS_STATE);
     const assetRecons = reconcileAssets(rows, { fetchedSince: anchor.time, until: balanceAt, prev, balances: balance.assets });
     const assetsOk = assetRecons.every((r) => r.status === "reconciled" && Math.abs(r.residual) < ASSET_TOLERANCE);
-    // The first snapshot is in USDT terms only if no other asset was held: otherwise its value may hold
-    // another asset's USD value and the cumulative USDT residual is not conclusive (security review ab11979).
-    const anchorMixed = [prev?.balances, balance.assets].some((b) => Object.entries(b ?? {}).some(([a, v]) => a !== "USDT" && v !== 0));
-    const ok = !heldAtStart && !anchorMixed && Math.abs(w.residual) < WALLET_RECON_TOLERANCE && assetsOk;
+    const ok = !heldAtStart && Math.abs(w.residual) < WALLET_RECON_TOLERANCE && assetsOk;
     const others = assetRecons.map((r) => `; ${r.asset}: ${r.status === "reconciled" ? `residual ${(Math.abs(r.residual) < 5e-9 ? 0 : r.residual).toFixed(8)} ${r.asset}` : r.status}`).join("");
     await this.event(ok ? "info" : "warn", "WALLET_RECON", null,
-      `wallet ${w.walletStart.toFixed(2)} -> ${w.walletEnd.toFixed(2)} = realized ${w.realized.toFixed(4)} + funding ${w.funding.toFixed(4)} - fees ${w.fees.toFixed(4)} + deposits ${w.deposits.toFixed(2)} - withdrawals ${w.withdrawals.toFixed(2)} + other ${w.otherTotal.toFixed(4)}, residual ${w.residual.toFixed(4)}${heldAtStart ? " (NOT comparable: a position was open at the starting snapshot)" : ""}${anchorMixed ? " (NOT conclusive: other assets held, the starting snapshot may include their value)" : ""}${others}`,
+      `wallet ${w.walletStart.toFixed(2)} -> ${w.walletEnd.toFixed(2)} = realized ${w.realized.toFixed(4)} + funding ${w.funding.toFixed(4)} - fees ${w.fees.toFixed(4)} + deposits ${w.deposits.toFixed(2)} - withdrawals ${w.withdrawals.toFixed(2)} + other ${w.otherTotal.toFixed(4)}, residual ${w.residual.toFixed(4)}${heldAtStart ? " (NOT comparable: a position was open at the starting snapshot)" : ""}${others}`,
       // All rows are kept (the report matches them one by one against the booked fills); a cut list is
       // flagged and keeps the newest rows (the trades the report checks are the recent ones).
-      { ...w, assetRecons, anchorMixed, openPositions: open.length, heldAtStart, incomeRows: rows.slice(-INCOME_ROWS_KEPT), incomeRowsTruncated: rows.length > INCOME_ROWS_KEPT });
+      { ...w, assetRecons, usdtStart: legacyOk ? "first equity snapshot" : "USDT wallet balance", openPositions: open.length, heldAtStart, incomeRows: rows.slice(-INCOME_ROWS_KEPT), incomeRowsTruncated: rows.length > INCOME_ROWS_KEPT });
     // The per-asset start moves on only after a clean interval, and only once the event is written
     // (security review ab11979): an unexplained movement stays in every later interval until it is
     // explained, never absorbed into the next starting balance. A first or unusable start is set.
@@ -1543,6 +1551,9 @@ const INCOME_ROWS_KEPT = 5000;
 const WALLET_RECON_STATE = "walletReconAt";
 /** Per-asset wallet balances at the last reconciliation: the start of the next per-asset interval. */
 const WALLET_ASSETS_STATE = "walletAssets";
+/** USDT wallet balance (USDT asset only) at the first reconciliation with per-asset balances. Never moved. */
+const WALLET_USDT_STATE = "walletUsdtStart";
+interface UsdtAnchor { at: number; usdt: number; otherHeld: boolean }
 const PNL_SWEEP_MS = 5 * 60_000;
 const PNL_RETRY_WINDOW_MS = 14 * 86_400_000;
 /**

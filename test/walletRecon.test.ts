@@ -291,10 +291,25 @@ describe("engine wallet reconciliation", () => {
     expect((d2.data as any).assetRecons[0]).toMatchObject({ asset: "BNB", status: "reconciled", walletStart: 0.1, walletEnd: 0.099, fees: 0.001 });
     expect((d2.data as any).fees).toBe(0); // never in the USDT sum
     expect(d2.message).toMatch(/BNB: residual 0\.00000000 BNB/);
-    // BNB held: the first (equity) snapshot may include its value, so the USDT residual is not conclusive.
-    expect((d2.data as any).anchorMixed).toBe(true);
-    expect(d2.level).toBe("warn");
-    expect(reconLines(d2.data as any, full({ assetRecons: (d2.data as any).assetRecons, anchorMixed: true })).at(-1)).toMatch(/NOT MATCHED \(starting USDT snapshot may include other assets\)/);
+    // BNB held: the equity snapshot may include its value, so USDT starts from the recorded USDT-only
+    // balance (day 1) and both assets can match (no permanent NOT MATCHED while BNB is held).
+    expect((d2.data as any).usdtStart).toBe("USDT wallet balance");
+    expect((d2.data as any).since).toBe((await repo.getState<any>("walletUsdtStart")).at + 1);
+    expect(d2.level).toBe("info");
+    expect(reconLines(d2.data as any, full({ assetRecons: (d2.data as any).assetRecons })).at(-1)).toMatch(/verdict: MATCH/);
+  });
+
+  it("USDT-only account: the first equity snapshot stays the USDT start (history kept)", async () => {
+    const { ex, repo, e } = setup([r("REALIZED_PNL", 41), r("COMMISSION", -2.41)], 5038.59);
+    ex.balance = { ...ex.balance, assets: { USDT: 5038.59, BNB: 0 } };
+    await e.tick();
+    const d = recon(repo)[0]!.data as any;
+    expect([d.usdtStart, d.since, recon(repo)[0]!.level]).toEqual(["first equity snapshot", repo.equity[0]!.time, "info"]);
+    // Other-asset income before the USDT start was recorded: the equity snapshot is no longer provably USDT-only.
+    const b = setup([r("COMMISSION", -0.001, 0, "BNB", "1")], 5000);
+    b.ex.balance = { ...b.ex.balance, assets: { USDT: 5000 } };
+    await b.e.tick();
+    expect((recon(b.repo)[0]!.data as any).usdtStart).toBe("USDT wallet balance");
   });
 
   it("an unexplained BNB movement is never absorbed into the next day's start (security review ab11979)", async () => {
