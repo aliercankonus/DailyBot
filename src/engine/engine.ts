@@ -729,7 +729,9 @@ export class Engine {
     // snapshot stays the start only while it is provably USDT-only (no other asset held when the USDT
     // start was recorded and no other-asset income before it), else the recorded USDT balance is used.
     let usdtStart = await this.d.repo.getState<UsdtAnchor>(WALLET_USDT_STATE);
-    if (!usdtStart && balance.assets) {
+    // Recorded only while flat (re-review f7bbdd9): no trade straddles the start (its entry fee before,
+    // its exit after) and no funding or commission can land between the clock read and the balance read.
+    if (!usdtStart && balance.assets && open.length === 0) {
       usdtStart = { at: balanceAt, usdt: balance.assets.USDT ?? 0, otherHeld: Object.entries(balance.assets).some(([a, v]) => a !== "USDT" && v !== 0) };
       await this.d.repo.setState(WALLET_USDT_STATE, usdtStart);
     }

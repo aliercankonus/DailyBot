@@ -312,6 +312,20 @@ describe("engine wallet reconciliation", () => {
     expect((recon(b.repo)[0]!.data as any).usdtStart).toBe("USDT wallet balance");
   });
 
+  it("the USDT-only start is recorded only while flat (no trade straddles it)", async () => {
+    const { ex, repo, e } = setup([], 5000);
+    ex.balance = { ...ex.balance, assets: { USDT: 5000, BNB: 0.1 } };
+    repo.positions.push({ id: "open", symbol: "ETHUSDT", side: "LONG", status: "OPEN", quantity: 1, entryPrice: 1, entryTime: ex.now - 1000,
+      entryCandleOpenTime: 0, initialStop: 0.5, stop: 0.5, stopOrderId: null, leverage: 1, riskAmount: 1, exitPrice: null, exitTime: null,
+      exitReason: null, realizedPnl: null, fees: null, strategy: "t", plannedRisk: null, entryQuantity: 1 });
+    await e.tick();
+    expect(await repo.getState("walletUsdtStart")).toBeNull();
+    repo.positions.length = 0;
+    ex.now += 86_400_000;
+    await e.tick();
+    expect(await repo.getState("walletUsdtStart")).toMatchObject({ usdt: 5000, otherHeld: true });
+  });
+
   it("an unexplained BNB movement is never absorbed into the next day's start (security review ab11979)", async () => {
     const { ex, repo, e } = setup([], 5000);
     let rows: IncomeRow[] = [];
