@@ -73,7 +73,7 @@ Binance USDⓈ-M futures bot (long + short) with a proven out-of-sample edge, ru
 4. Dashboard (React) reading the API.
 5. Not yet done: Docker image build was not tested in the build environment (no Docker daemon); first `docker compose up --build` on the VPS is the check.
 
-6. P0 DB backup (2026-12-03): code, tests and docs on the branch (docs/BACKUP.md); not deployed. CI image-check passed on 57b15b2 (image builds with pg 16.16; backup and isolated restore pass inside the image). Exit criterion (a restore test on the VPS) is open: it needs the owner's bucket and keys, then an approved deploy.
+6. P0 DB backup (2026-12-03): code, tests and docs on the branch (docs/BACKUP.md); not deployed. CI image-check passed on 57b15b2 (image builds with pg 16.16; backup and isolated restore pass inside the image). Exit criterion (a restore test on the VPS) is open: it needs the owner's bucket and keys, then an approved deploy. Branch review accepted by the owner at 24697af (not a deploy approval); P0 open until the real VPS restore test passes.
 
 ## Backtest results
 

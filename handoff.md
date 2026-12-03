@@ -344,3 +344,7 @@ Verdict: no blocker, no major. Reviewer read the source only.
 - TD-4 (from review finding 9): a manual migrate during a backup can queue engine queries behind its lock; documented in docs/BACKUP.md; revisit (e.g. lock_timeout in migrate).
 - TD-5 (from review finding 5): size the restore-test PostgreSQL (RAM tmpfs, 512 MB) and the bkwork disk from the first real backup's sizes.
 - 2026-12-03 22:38 UTC CI on 1304e38: test success (591 passed); image-check success (pg 16.16; BACKUP OK; RESTORE TEST PASSED inside the image; a restore into the live server is refused). Code review of the backup branch is complete pending the owner's acceptance. Next is a separate decision: bucket setup by the owner, then a deploy approval.
+- 2026-12-03 owner: branch review ACCEPTED at 24697af (code, tests, image, security review). This is NOT a deploy approval; P0 stays open. No more backup code changes are planned.
+  - Gate 1 (owner): bucket, versioning or object lock, 35-day retention, a no-delete key, BACKUP_KEY stored off-VPS, hPanel env.
+  - Gate 2 (separate approvals): deploy, then the first VPS backup and manifest check, then the restore-test project, then the real restore with integrity and smoke checks and the RTO.
+  - TD-1..TD-5 tracked above.
