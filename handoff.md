@@ -306,3 +306,4 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
   6. Scope doc: postgres db, roles/globals, --no-owner, roles on a new server; the manual-migrate behaviour is documented (finding 9).
   - Security review of the fixes: 5 minor findings, all fixed: BACKUP_AT validated; status-write timeouts; report reads the last run and the last success separately; stored errors redacted; digest claim reworded.
   - Local: 588 tests pass. CLI end to end with a second, empty cluster: BACKUP OK, then RESTORE TEST PASSED, and the backup_runs row is written.
+- 2026-12-03 22:33 UTC CI on 91ad9bb: test success (588 passed; the memory test is skipped in CI because the db backend's /proc is not readable, so it was measured locally); image-check success (pg 16.16; BACKUP OK; RESTORE TEST PASSED inside the image; a restore into the live server is refused). Nothing pushed to the registry, nothing deployed.
