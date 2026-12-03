@@ -23,11 +23,12 @@ x-node: &node
     driver: json-file
     options: { max-size: "10m", max-file: "3" }
 
-x-db-url: &dburl postgres://trader:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/trader
+x-db-url: &dburl postgres://trader:${POSTGRES_PASSWORD:?}@db:5432/trader
 # A_DB: engine A database (set A_DB=trader_a_testnet for testnet so paper state such as the equity peak does not carry over).
-x-db-a: &db_a postgres://trader:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/${A_DB:-trader_a}
-x-db-gc: &db_gc postgres://trader:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/trader_gc
-x-db-ts: &db_ts postgres://trader:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/trader_ts
+x-db-a: &db_a postgres://trader:${POSTGRES_PASSWORD:?}@db:5432/${A_DB:-trader_a}
+x-db-gc: &db_gc postgres://trader:${POSTGRES_PASSWORD:?}@db:5432/trader_gc
+x-db-ts: &db_ts postgres://trader:${POSTGRES_PASSWORD:?}@db:5432/trader_ts
+x-mig: &mig { migrate: { condition: service_completed_successfully } }
 
 # Shared engine settings; each engine adds its own strategy, account and limits.
 x-engine-env: &engine_env
@@ -45,8 +46,7 @@ x-engine-env: &engine_env
 
 x-engine-common: &engine_common
   command: ["node", "dist/cli/engine.js"]
-  depends_on:
-    migrate: { condition: service_completed_successfully }
+  depends_on: *mig
   mem_limit: 384m
   restart: unless-stopped
   # The engine's own shutdown deadline is 45s; this leaves room for it to persist and exit.
@@ -61,8 +61,7 @@ x-engine-common: &engine_common
 
 x-api-common: &api_common
   command: ["node", "dist/cli/api.js"]
-  depends_on:
-    migrate: { condition: service_completed_successfully }
+  depends_on: *mig
   mem_limit: 256m
   restart: unless-stopped
   healthcheck:
@@ -76,7 +75,7 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: trader
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: trader
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -194,7 +193,7 @@ services:
   release:
     image: postgres:16-alpine
     environment:
-      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
       RELEASE_BOT: ${RELEASE_BOT:-}
     command:
       - sh
@@ -202,8 +201,7 @@ services:
       - >-
         if [ -z "$${RELEASE_BOT}" ]; then echo "release skipped"; exit 0; fi;
         echo "DELETE FROM engine_accounts WHERE bot_name = :'bot';" | psql -h db -U trader -d trader -v ON_ERROR_STOP=1 -v bot="$${RELEASE_BOT}"
-    depends_on:
-      migrate: { condition: service_completed_successfully }
+    depends_on: *mig
     restart: "no"
 
   # Research data: Binance USD-M forced liquidations for BTC/ETH (public stream, no key) into the
@@ -220,8 +218,7 @@ services:
       BINANCE_API_KEY: ${BINANCE_API_KEY:-}
       BINANCE_API_SECRET: ${BINANCE_API_SECRET:-}
       BINANCE_BASE_URL: ${BINANCE_BASE_URL:-}
-    depends_on:
-      migrate: { condition: service_completed_successfully }
+    depends_on: *mig
     mem_limit: 128m
     restart: "no"
 
@@ -233,8 +230,7 @@ services:
       LIQ_SYMBOLS: BTCUSDT,ETHUSDT
       LIQ_WS_BASE: ${LIQ_WS_BASE:-wss://fstream.binance.com/market}
       LIQ_CONTROL: "1"
-    depends_on:
-      migrate: { condition: service_completed_successfully }
+    depends_on: *mig
     mem_limit: 128m
     restart: unless-stopped
     healthcheck:
@@ -292,10 +288,26 @@ services:
       - >-
         if [ "$${REPORT}" != "1" ]; then echo "report skipped (set REPORT=1 to run)"; exit 0; fi;
         node dist/cli/paperReport.js
-    depends_on:
-      migrate: { condition: service_completed_successfully }
+    depends_on: *mig
     mem_limit: 256m
     restart: "no"
 
+  # Off-host encrypted DB backup (docs/BACKUP.md): daily at BACKUP_AT UTC, unhealthy after 26 h without success.
+  backup:
+    <<: *node
+    command: ["node", "dist/cli/backup.js"]
+    environment:
+      DATABASE_URL: *dburl
+      BACKUP_S3_URL: ${BACKUP_S3_URL:-}
+      BACKUP_KEY: ${BACKUP_KEY:-}
+    volumes: [bkwork:/data]
+    depends_on: *mig
+    mem_limit: 256m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "dist/cli/backup.js", "--health"]
+      start_period: 2h
+
 volumes:
   pgdata:
+  bkwork:

@@ -73,6 +73,8 @@ Binance USDⓈ-M futures bot (long + short) with a proven out-of-sample edge, ru
 4. Dashboard (React) reading the API.
 5. Not yet done: Docker image build was not tested in the build environment (no Docker daemon); first `docker compose up --build` on the VPS is the check.
 
+6. P0 DB backup (2026-12-03): code, tests and docs on the branch (docs/BACKUP.md); not deployed. Exit criterion (a restore test on the VPS) is open: it needs the owner's bucket and keys, then an approved deploy.
+
 ## Backtest results
 
 ### 2026-11-17 — trend-breakout(20, 50/200, atr14 x2/3), 4h, BTC/ETH/SOL/BNB/XRP, data 2021-01 → 2026-11

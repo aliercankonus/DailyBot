@@ -260,3 +260,27 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 - Branch offline check (same data through the branch's evidenceChecks, requireTradeIds): 0 issues. realized = (1576.24 - 1607.13) x 0.641 = -19.80049 exactly; net = realized - fees + funding exactly. Commission USDT only (no BNB).
 - Pending: wallet reconciliation with this trade (next daily WALLET_RECON ~22:53 UTC; the row-by-row tradeId match exists only on the branch). Stop status "NEW" in the evidence was read right after the cancel; the next ticks cancel any of our stops on a flat symbol every minute and no CANCEL_STOP_FAILED event exists.
 - 16:00 tick "degraded" once (market fill without a price fallback); next tick healthy.
+
+## P0 DB backup (2026-12-03, branch only, NOT deployed)
+- Owner approved branch work ("Evet, branch'te başla") and external storage. No deploy, no merge, no project creation without approval.
+- Code: src/backup/{crypto,s3,run,restore}.ts, src/cli/backup.ts.
+  - New `backup` service in docker-compose.vps.yml: stripped size 8123/8192. Other services resolve identically (`docker compose config` diff).
+  - Dockerfile adds postgresql16-client.
+  - docker-compose.restore-test.yml is the isolated restore project.
+  - Details, RPO/RTO and the Change Impact Report are in docs/BACKUP.md.
+- Verified locally:
+  - 12 backup tests and the full suite (571) pass with Postgres 16;
+  - CLI --once / --health / --restore work end to end against a fake S3;
+  - restore into the live server is refused.
+- Security review: 7 minor findings, all fixed.
+- NOT verified:
+  - the image build (no Docker daemon, Alpine index blocked);
+  - a real provider upload;
+  - the VPS restore test.
+  - The exit criterion "restore test passed" is therefore still OPEN.
+- Owner to do (values never in chat):
+  - bucket with versioning or object lock plus a lifecycle rule (35 d);
+  - a read+write key without delete;
+  - `openssl rand -base64 32` stored off-VPS;
+  - hPanel env BACKUP_S3_URL and BACKUP_KEY.
+- Then, each step with approval: deploy, then create the restore-test project, then read `RESTORE TEST PASSED`, then record the RTO.

@@ -1,0 +1,34 @@
+# Isolated restore test (docs/BACKUP.md). A separate Docker project with its own empty PostgreSQL:
+# it never touches the live `db` service or its volume. It downloads the latest backup, checks the
+# manifest signature and checksums, restores every database into restore_* and compares row counts.
+# Result: the `restore` service log ends with RESTORE TEST PASSED or RESTORE TEST FAILED.
+# Needs BACKUP_S3_URL and BACKUP_KEY (the same values as the live project) and IMAGE_TAG.
+services:
+  restoredb:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: restore
+      POSTGRES_PASSWORD: restore
+      POSTGRES_DB: restore
+    tmpfs: [/var/lib/postgresql/data]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U restore"]
+      interval: 5s
+      retries: 20
+  restore:
+    image: ghcr.io/aliercankonus/dailybot:${IMAGE_TAG:-main}
+    command: ["node", "dist/cli/backup.js", "--restore"]
+    environment:
+      RESTORE_DATABASE_URL: postgres://restore:restore@restoredb:5432/restore
+      BACKUP_S3_URL: ${BACKUP_S3_URL:?}
+      BACKUP_KEY: ${BACKUP_KEY:?}
+      BACKUP_STAMP: ${BACKUP_STAMP:-}
+    read_only: true
+    tmpfs: [/tmp]
+    volumes: [work:/data]
+    depends_on:
+      restoredb: { condition: service_healthy }
+    restart: "no"
+volumes:
+  work:
