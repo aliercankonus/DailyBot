@@ -15,6 +15,7 @@ import { p3Report, pgP3Store } from "../report/p3Report.js";
 import { incomeCoverage, reconLines, type AssetRecon, type IncomeCoverage, type WalletRecon } from "../report/walletRecon.js";
 import type { IncomeRow } from "../exchange/types.js";
 import { evidenceLines, type TradeEvidence } from "../report/tradeEvidence.js";
+import { backupHealthLines, readBackupRuns } from "../report/backupHealth.js";
 
 /** Trades closed after the evidence release are printed with their raw exchange fills and funding (owner, 2026-12-02). */
 const EVIDENCE_SINCE = Date.UTC(2026, 11, 2, 22, 0);
@@ -177,6 +178,19 @@ if (process.env.REPORT_LIQ_DB) {
     await lp.end();
   }
 }
+// Database backup health (backup_runs in REPORT_LIQ_DB = the main database the backup service writes to).
+console.log("==================== database backup ====================");
+if (process.env.REPORT_LIQ_DB) {
+  const bp = new pg.Pool({ connectionString: process.env.REPORT_LIQ_DB, max: 1 });
+  bp.on("error", () => {});
+  try {
+    for (const line of backupHealthLines(await readBackupRuns(bp), new Date())) console.log(line);
+  } catch (e) {
+    console.log(`backup: CHECK: status query failed: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await bp.end();
+  }
+} else console.log("backup: CHECK NOT RUN (REPORT_LIQ_DB missing)");
 console.log("==================== market brief (report only, no trading effect) ====================");
 for (const line of briefLines(latest, liq, Date.now())) console.log(line);
 

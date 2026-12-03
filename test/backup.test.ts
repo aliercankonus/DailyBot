@@ -254,7 +254,7 @@ describe.skipIf(!url)("backup -> S3 -> restore round trip (postgres)", () => {
     objects.delete("/bucket/dailybot/29991231T000000Z/partial.dump.enc");
     expect(existsSync(join(work(), "run-stale"))).toBe(false);
     expect(r.databases.map(({ seconds: _s, ...d }) => d)).toEqual([
-      { name: eng, target: `restore_${eng}`, tables: 8, rows: 355, smoke: "engine: openPositions=1 closedPositions=2 pnlCorrections=0", mismatches: [] },
+      { name: eng, target: `restore_${eng}`, tables: 9, rows: 355, smoke: "engine: openPositions=1 closedPositions=2 pnlCorrections=0", mismatches: [] },
       { name: gen, target: `restore_${gen}`, tables: 3, rows: 6234, smoke: "generic: tablesRead=3", mismatches: [] },
     ]);
     expect((await sql(`restore_${gen}`, "SELECT sum(qty)::text AS s FROM lots")).rows[0].s).toBe("761.995");

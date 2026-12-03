@@ -125,3 +125,19 @@ UPDATE pnl_corrections c
  WHERE p.id = c.position_id AND a.position_id = c.position_id AND c.source_hash IS NULL AND c.created_at < 1796256000000
    AND abs(c.new_pnl - a.expected_net) <= 1e-6 AND abs((c.evidence->>'net')::double precision - a.expected_net) <= 1e-6
    AND p.realized_pnl IS NOT DISTINCT FROM c.old_pnl AND p.fees IS NOT DISTINCT FROM c.old_fees;
+
+-- Backup runs (src/backup/status.ts), written by the backup service into the main database; the daily
+-- report flags a failed run or no successful backup within 26 h (src/report/backupHealth.ts).
+CREATE TABLE IF NOT EXISTS backup_runs (
+  id                  BIGSERIAL PRIMARY KEY,
+  started_at          TIMESTAMPTZ NOT NULL,
+  finished_at         TIMESTAMPTZ NOT NULL,
+  ok                  BOOLEAN NOT NULL,
+  stamp               TEXT,
+  databases           INTEGER,
+  bytes               BIGINT,
+  snapshot_spread_ms  BIGINT,
+  warning             TEXT,
+  error               TEXT
+);
+CREATE INDEX IF NOT EXISTS backup_runs_finished ON backup_runs (finished_at DESC);

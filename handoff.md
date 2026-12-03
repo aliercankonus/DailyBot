@@ -295,3 +295,14 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
   - Inside the image (read-only root, /data volume): migrate, then BACKUP OK (3 DBs, snapshotSpreadMs 386), then RESTORE TEST PASSED (rtoSeconds 1, all checks), and a restore into the live server is refused.
   - Image not pushed, nothing deployed.
   - Fixes on the way: a pg_restore newer than the target is refused up front; the CI test job is pinned to ubuntu-24.04 for the pg 16 client.
+- 2026-12-03 review fixes 1–4 + doc 6 (owner approved code/test/CI only; no merge, no push to the registry, no deploy):
+  1. Content digest: per-row md5, two 64-bit halves summed. Order-independent, plain aggregate.
+     - Backend private memory: 1.0/1.3 MB on 75/150 MB of row text; the old string_agg used 146/290 MB.
+     - It gives the same equal/different verdict as the old method on 10 cases (test/backupDigest.test.ts).
+  2. Retention table: without object lock, non-current versions are kept 35 days; 1 day only with a lock.
+  3. backup_runs table (schema.sql, idempotent) holds every run.
+     - The daily report section "database backup" shows a CHECK for a failed run, a stale backup (>26 h) or no run, and a WARNING for a spread >60 s.
+  4. Invalid or missing BACKUP_KEY / BACKUP_S3_URL / BACKUP_AT is a controlled state: no restart loop, fixed reasons, recorded.
+  6. Scope doc: postgres db, roles/globals, --no-owner, roles on a new server; the manual-migrate behaviour is documented (finding 9).
+  - Security review of the fixes: 5 minor findings, all fixed: BACKUP_AT validated; status-write timeouts; report reads the last run and the last success separately; stored errors redacted; digest claim reworded.
+  - Local: 588 tests pass. CLI end to end with a second, empty cluster: BACKUP OK, then RESTORE TEST PASSED, and the backup_runs row is written.

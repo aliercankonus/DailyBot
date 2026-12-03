@@ -16,7 +16,7 @@ export const CRITICAL_TABLES = ["public.positions", "public.events", "public.bot
 
 export interface DbFacts {
   columns: string[]; constraints: string[]; indexes: string[];
-  /** table -> md5 of all rows (critical tables present in this database only). */
+  /** table -> order-independent content digest (critical tables present in this database only), see tableDigest. */
   digests: Record<string, string>;
 }
 
@@ -43,12 +43,27 @@ export async function readFacts(c: pg.ClientBase): Promise<DbFacts> {
   const present = new Set((await c.query<{ x: string }>(
     `SELECT n.nspname || '.' || c.relname AS x FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND ${USER_NS}`)).rows.map((r) => r.x));
   const digests: Record<string, string> = {};
-  for (const t of CRITICAL_TABLES) {
-    if (!present.has(t)) continue;
-    const [s, n] = t.split(".");
-    digests[t] = (await c.query<{ d: string }>(`SELECT md5(coalesce(string_agg(r::text, E'\\n' ORDER BY r::text), '')) AS d FROM ${pg.escapeIdentifier(s!)}.${pg.escapeIdentifier(n!)} r`)).rows[0]!.d;
-  }
+  for (const t of CRITICAL_TABLES) if (present.has(t)) digests[t] = await tableDigest(c, t);
   return { columns: col.rows.map((r) => r.x), constraints: con.rows.map((r) => r.x), indexes: idx.rows.map((r) => r.x), digests };
+}
+
+/**
+ * Content digest of a table in constant memory (review 2026-12-03: the earlier sorted string_agg held the
+ * whole table text in the server backend, a risk for the 512 MB live db container).
+ * Each row's text (fixed formats, see fixFormats) is hashed to its own 32-hex md5; the two 64-bit halves of
+ * those row hashes are summed as exact numerics. The sum is commutative, so row order cannot change it, the
+ * plan is a plain aggregate (no sort, no buffered text), and memory does not grow with the table.
+ * Format: rows:sumHigh:sumLow. It detects accidental differences (added, removed, duplicated or changed
+ * rows); it is not a defence against deliberate forgery: the dump checksums and the signed manifest are.
+ */
+export const DIGEST_SQL = (table: string) =>
+  `SELECT count(*)::text || ':' || coalesce(sum(('x' || substr(h, 1, 16))::bit(64)::bigint::numeric), 0)::text
+          || ':' || coalesce(sum(('x' || substr(h, 17, 16))::bit(64)::bigint::numeric), 0)::text AS d
+     FROM (SELECT md5(r::text) AS h FROM ${table} r) q`;
+
+export async function tableDigest(c: pg.ClientBase, qualified: string): Promise<string> {
+  const [s, n] = qualified.split(".");
+  return (await c.query<{ d: string }>(DIGEST_SQL(`${pg.escapeIdentifier(s!)}.${pg.escapeIdentifier(n!)}`))).rows[0]!.d;
 }
 
 /** Differences between two sorted lists, as "missing: x" / "extra: x" (at most `max` lines). */
