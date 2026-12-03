@@ -349,11 +349,26 @@ describe("owner 2026-12-02: audited PnL corrections", () => {
     expect((await repo.listPnlCorrections())[0]!.valid).toBe(false);
   });
 
-  it("a commission paid in another asset keeps the PnL pending (never booked without it)", () => {
+  it("a commission paid in another asset without its amount keeps the PnL pending (never booked without it)", () => {
     const fills = [f({ clientOrderId: E, commission: 0, commissionAsset: "BNB" }), f({ time: T + 1000, side: "SELL", price: 110, realizedPnl: 100, clientOrderId: X1 })];
     const r = positionPnl(pos, fills, [], { owner, entryQty: 10 });
     expect(r.net).toBeNull();
-    expect(r.ambiguous).toMatch(/commission paid in BNB/);
+    expect(r.ambiguous).toMatch(/commission paid in BNB without a readable amount/);
+    // Also counted in USDT at the same time: contradictory, pending.
+    const both = positionPnl(pos, [f({ clientOrderId: E, commission: 1, commissionAsset: "BNB", commissionAmount: 0.002 }), fills[1]!], [], { owner, entryQty: 10 });
+    expect(both.net).toBeNull();
+  });
+
+  it("owner 2026-12-03: a BNB commission is its own asset: USDT net without it, BNB fee kept per asset, final", () => {
+    const fills = [
+      f({ clientOrderId: E, commission: 0, commissionAsset: "BNB", commissionAmount: 0.0015 }),
+      f({ time: T + 1000, side: "SELL", price: 110, realizedPnl: 100, clientOrderId: X1, commission: 0.6, commissionAsset: "USDT", commissionAmount: 0.6 }),
+    ];
+    const r = positionPnl(pos, fills, [{ time: T + 500, amount: -0.2 }], { owner, entryQty: 10 });
+    expect(r.ambiguous).toBeNull();
+    expect(r.fees).toBeCloseTo(0.6, 12); // USDT only
+    expect(r.feesOther).toEqual({ BNB: 0.0015 }); // never converted
+    expect(r.net).toBeCloseTo(100 - 0.6 - 0.2, 12);
   });
 
   it("a deleted correction is reported, never recreated (owner 2026-12-02 C)", async () => {
@@ -465,11 +480,26 @@ describe("owner 2026-12-02 A: one missing link of the exchange chain keeps the P
     expect(repo.events.find((e) => e.kind === "PNL_AMBIGUOUS")!.message).toMatch(/has no exchange trade id/);
   });
 
-  it("commission paid in BNB -> pending, never booked with the fee as zero", async () => {
-    const ex0 = (ex: FakeExchange) => { for (const f of ex.fills.BTCUSDT!) { f.commissionAsset = "BNB"; } };
+  it("commission paid in BNB without its amount -> pending, never booked with the fee as zero", async () => {
+    const ex0 = (ex: FakeExchange) => { for (const f of ex.fills.BTCUSDT!) { f.commissionAsset = "BNB"; delete f.commissionAmount; } };
     const repo = await stopOut(ex0);
     expect(repo.positions[0]!.realizedPnl).toBeNull();
-    expect(repo.events.find((e) => e.kind === "PNL_AMBIGUOUS")!.message).toMatch(/commission paid in BNB/);
+    expect(repo.events.find((e) => e.kind === "PNL_AMBIGUOUS")!.message).toMatch(/commission paid in BNB without a readable amount/);
+  });
+
+  it("commission paid in BNB with its amount -> booked in USDT without it, the BNB fee in the evidence (not pending forever)", async () => {
+    const usdt = await stopOut(() => {});
+    const repo = await stopOut((ex) => {
+      for (const f of ex.fills.BTCUSDT!) { f.commissionAmount = f.commission / 600; f.commission = 0; f.commissionAsset = "BNB"; }
+    });
+    const p = repo.positions[0]!, u = usdt.positions[0]!;
+    expect(p.realizedPnl).not.toBeNull();
+    expect(p.fees).toBe(0); // no USDT commission was paid
+    // USDT net = the same trade's realized PnL without the commission (it was paid in BNB, not USDT).
+    expect(p.realizedPnl!).toBeCloseTo(u.realizedPnl! + u.fees!, 9);
+    const ev = repo.events.find((e) => e.kind === "PNL_FILLS")!.data as any;
+    expect(ev.feesOther.BNB).toBeCloseTo(u.fees! / 600, 12);
+    expect(ev.fills.every((x: any) => x.commissionAsset === "BNB" && x.commissionAmount > 0)).toBe(true);
   });
 });
 

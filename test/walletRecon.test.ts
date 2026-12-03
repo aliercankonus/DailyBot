@@ -4,7 +4,7 @@ import { MemoryRepo } from "../src/db/repo.js";
 import { Engine, type EngineConfig } from "../src/engine/engine.js";
 import { BinanceFutures } from "../src/exchange/binanceFutures.js";
 import type { IncomeRow } from "../src/exchange/types.js";
-import { incomeCoverage, reconcileWallet, reconLines, type ReconContext } from "../src/report/walletRecon.js";
+import { incomeCoverage, reconcileAssets, reconcileWallet, reconLines, type ReconContext } from "../src/report/walletRecon.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
 import { candlesFromCloses, FakeExchange, H4, uptrend } from "./helpers.js";
 
@@ -29,7 +29,7 @@ describe("reconcileWallet", () => {
     expect(lines[0]).toContain("deposits 100.00 - withdrawals 30.00");
     expect(lines[1]).toContain("BNB");
     // A BNB commission is never converted or added: the verdict is not a match.
-    expect(lines.at(-1)).toMatch(/NOT MATCHED .*other assets not valued in USDT/);
+    expect(lines.at(-1)).toMatch(/NOT MATCHED .*BNB not reconciled \(no BNB wallet balance\)/);
   });
 
   it("a deposit makes a plain wallet match impossible to fake: the transfer is shown, the trade part is compared alone", () => {
@@ -77,16 +77,63 @@ describe("ledger vs booked fills, one by one (partial data never matches)", () =
     l[0] = { ...l[0]!, amount: -0.55 };
     l.push(r("COMMISSION", -0.2, 4, "USDT", "99"), { ...r("FUNDING_FEE", 0.3, 5), tranId: "F9" });
     const c = incomeCoverage(l, [...fills, { position: "p2", tradeId: null, commission: 0.1, realizedPnl: 0 }], funding);
-    expect(c.mismatched).toEqual(["trade 11 commission 0.5 vs ledger 0.55"]);
+    expect(c.mismatched).toEqual(["trade 11 commission 0.5 USDT vs ledger 0.55 USDT"]);
     expect(c.unattributed).toEqual(["ledger trade 99", "ledger funding F9 (BTCUSDT 0.3)"]);
     expect(c.missing).toEqual(["fill of p2 without a trade id"]);
   });
 
   it("a BNB-paid commission is compared in BNB, never mixed with USDT", () => {
-    const c = incomeCoverage([r("COMMISSION", -0.001, 1, "BNB", "11")], [{ position: "p1", tradeId: "11", commission: 0.001, commissionAsset: "BNB", realizedPnl: 0 }], []);
+    const c = incomeCoverage([r("COMMISSION", -0.001, 1, "BNB", "11")], [{ position: "p1", tradeId: "11", commission: 0, commissionAsset: "BNB", commissionAmount: 0.001, realizedPnl: 0 }], []);
     expect(c.matched).toBe(1);
     const w = reconcileWallet([r("COMMISSION", -0.001, 1, "BNB", "11")], { since: 0, until: 50, walletStart: 5000, walletEnd: 5000 });
     expect([w.fees, w.otherAssets]).toEqual([0, { BNB: { COMMISSION: -0.001 } }]);
+  });
+});
+
+describe("per-asset reconciliation (owner 2026-12-03: BNB is its own wallet, never valued in USDT)", () => {
+  const bnb = (amount: number, time: number, type = "COMMISSION", tradeId = "11") => r(type, amount, time, "BNB", tradeId);
+  const usdt = reconcileWallet([], { since: 0, until: 100, walletStart: 5000, walletEnd: 5000 });
+
+  it("explains the BNB wallet change between two snapshots by its own rows; MATCH only when every asset adds up", () => {
+    const rows = [bnb(-0.001, 5), bnb(0.5, 20, "TRANSFER", ""), bnb(-0.0015, 30), bnb(-0.002, 60, "COMMISSION", "12")];
+    const [a, ...rest] = reconcileAssets(rows, { fetchedSince: 0, until: 50, prev: { at: 10, balances: { USDT: 5000, BNB: 0.1 } }, balances: { USDT: 5000, BNB: 0.5985 } });
+    expect(rest).toEqual([]);
+    expect(a!.status).toBe("reconciled");
+    if (a!.status !== "reconciled") return;
+    // Only the rows after the previous snapshot and up to now: the row at t=5 is already in the 0.1, t=60 is later.
+    expect(a!.rows).toBe(2);
+    expect([a!.deposits, a!.fees]).toEqual([0.5, 0.0015]);
+    expect(a!.residual).toBeCloseTo(0, 12);
+    const w = { ...usdt, otherAssets: { BNB: { COMMISSION: -0.0015, TRANSFER: 0.5 } } };
+    const lines = reconLines(w, full({ assetRecons: [a!] }));
+    expect(lines.join("\n")).toMatch(/BNB wallet \(own asset, not converted.*0\.1 -> 0\.5985.*fees 0\.0015.*residual 0$/m);
+    expect(lines.at(-1)).toMatch(/verdict: MATCH/);
+    // One BNB satoshi-scale gap beyond the tolerance is not explained: no match.
+    const off = reconcileAssets(rows, { fetchedSince: 0, until: 50, prev: { at: 10, balances: { BNB: 0.1 } }, balances: { BNB: 0.5975 } })[0]!;
+    expect(reconLines(w, full({ assetRecons: [off] })).at(-1)).toMatch(/NOT MATCHED \(unexplained BNB wallet movement\)/);
+  });
+
+  it("missing data never matches: no starting balance, no balance reported, rows without any per-asset result", () => {
+    const rows = [bnb(-0.001, 30)];
+    const first = reconcileAssets(rows, { fetchedSince: 0, until: 50, prev: null, balances: { BNB: 0.099 } });
+    expect(first).toEqual([{ asset: "BNB", status: "no starting balance", rows: 1 }]);
+    const w = { ...usdt, otherAssets: { BNB: { COMMISSION: -0.001 } } };
+    expect(reconLines(w, full({ assetRecons: first })).at(-1)).toMatch(/NOT MATCHED \(BNB not reconciled \(no starting balance\)\)/);
+    expect(reconcileAssets(rows, { fetchedSince: 0, until: 50, prev: { at: 10, balances: {} }, balances: undefined })[0]!.status).toBe("no balance reported");
+    // A snapshot older than the rows read cannot anchor them.
+    expect(reconcileAssets(rows, { fetchedSince: 20, until: 50, prev: { at: 10, balances: { BNB: 0.1 } }, balances: { BNB: 0.099 } })[0]!.status).toBe("no starting balance");
+    expect(reconLines(w, full()).at(-1)).toMatch(/NOT MATCHED \(BNB not reconciled \(no BNB wallet balance\)\)/);
+    // No BNB at all (balances zero, no rows): nothing to reconcile, nothing reported.
+    expect(reconcileAssets([], { fetchedSince: 0, until: 50, prev: null, balances: { USDT: 5000, BNB: 0 } })).toEqual([]);
+  });
+
+  it("the ledger match compares a BNB fee in BNB; a fee booked in one asset and charged in another is named", () => {
+    const fill = { position: "p1", tradeId: "11", commission: 0, commissionAsset: "BNB", commissionAmount: 0.001, realizedPnl: 0 };
+    expect(incomeCoverage([bnb(-0.0011, 1)], [fill], []).mismatched).toEqual(["trade 11 commission 0.001 BNB vs ledger 0.0011 BNB"]);
+    expect(incomeCoverage([bnb(-0.001, 1)], [{ ...fill, commissionAmount: null }], []).missing).toEqual(["BNB commission amount of trade 11"]);
+    const wrong = incomeCoverage([r("COMMISSION", -0.6, 1, "USDT", "11")], [fill], []);
+    expect(wrong.matched).toBe(0);
+    expect(wrong.mismatched.join(" | ")).toMatch(/booked in BNB but the ledger has it in USDT/);
   });
 });
 
@@ -145,6 +192,11 @@ describe("Binance income history", () => {
   it("refuses an unreadable row instead of reconciling around it, and reports the wallet balance", async () => {
     const impl = (async (url: string) => new Response(JSON.stringify(url.includes("/income") ? [{ incomeType: "X", asset: "USDT", income: "abc", time: 1 }]
       : { totalMarginBalance: "5040", availableBalance: "5000", totalWalletBalance: "5038.59" }), { status: 200 })) as unknown as typeof fetch;
+    const multi = (async () => new Response(JSON.stringify({ totalMarginBalance: "5100", availableBalance: "5000", totalWalletBalance: "5098.59",
+      assets: [{ asset: "USDT", walletBalance: "5038.59" }, { asset: "BNB", walletBalance: "0.1" }] }), { status: 200 })) as unknown as typeof fetch;
+    // Multi-asset: the USDT wallet is the USDT asset's balance (the total includes BNB's USD value); BNB kept in BNB.
+    expect(await new BinanceFutures({ apiKey: "k", apiSecret: "s", baseUrl: "https://x.test", fetchImpl: multi, sleepImpl: async () => {} }).getBalance())
+      .toEqual({ equity: 5100, available: 5000, wallet: 5038.59, assets: { USDT: 5038.59, BNB: 0.1 } });
     const c = new BinanceFutures({ apiKey: "k", apiSecret: "s", baseUrl: "https://x.test", fetchImpl: impl, sleepImpl: async () => {} });
     await expect(c.getIncome(Date.now() - 1000, Date.now())).rejects.toThrow(/unreadable/);
     expect(await c.getBalance()).toEqual({ equity: 5040, available: 5000, wallet: 5038.59 });
@@ -218,6 +270,26 @@ describe("engine wallet reconciliation", () => {
     expect(repo.events.some((x) => x.kind === "WALLET_RECON_FAILED")).toBe(true);
     expect(res.healthy).toBe(true);
     expect(res.status).toBe("healthy");
+  });
+
+  it("reconciles BNB per asset from the previous day's snapshot; the first day names the missing start", async () => {
+    const { ex, repo, e } = setup([], 5000);
+    let rows: IncomeRow[] = [];
+    ex.getIncome = async (a, b) => rows.map((x) => ({ ...x, time: b - 1000 }));
+    ex.balance = { equity: 5000, available: 5000, wallet: 5000, assets: { USDT: 5000, BNB: 0.1 } };
+    await e.tick();
+    const d1 = recon(repo)[0]!;
+    expect(d1.level).toBe("warn"); // BNB held but no starting snapshot yet: not a match
+    expect((d1.data as any).assetRecons).toEqual([{ asset: "BNB", status: "no starting balance", rows: 0 }]);
+    rows = [r("COMMISSION", -0.001, 0, "BNB", "11")];
+    ex.balance = { ...ex.balance, assets: { USDT: 5000, BNB: 0.099 } };
+    ex.now += 86_400_000;
+    await e.tick();
+    const d2 = recon(repo)[1]!;
+    expect(d2.level).toBe("info");
+    expect((d2.data as any).assetRecons[0]).toMatchObject({ asset: "BNB", status: "reconciled", walletStart: 0.1, walletEnd: 0.099, fees: 0.001 });
+    expect((d2.data as any).fees).toBe(0); // never in the USDT sum
+    expect(d2.message).toMatch(/BNB: residual 0\.00000000 BNB/);
   });
 
   it("is skipped without the exchange's wallet balance (paper)", async () => {

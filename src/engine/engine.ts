@@ -11,7 +11,7 @@ import { sizePosition } from "../risk/sizing.js";
 import { floorToStep } from "../risk/precision.js";
 import { STRATEGY_WINDOW, type Strategy } from "../strategy/types.js";
 import { attachFunding } from "../data/funding.js";
-import { reconcileWallet } from "../report/walletRecon.js";
+import { ASSET_TOLERANCE, reconcileAssets, reconcileWallet, type BalanceSnapshot } from "../report/walletRecon.js";
 import { evidenceChecks, type TradeEvidence } from "../report/tradeEvidence.js";
 import { APPROVED_PNL_CORRECTIONS, CORRECTION_TOLERANCE, PNL_CALC_VERSION, type ApprovedCorrection } from "./pnlCorrections.js";
 import { entryClientIds, FILL_SKEW_MS, nextPosition, positionIds, positionPnl, verifiedEntryQty, type PositionPnl } from "./pnl.js";
@@ -636,10 +636,10 @@ export class Engine {
       position: pos.id, symbol: pos.symbol, side: pos.side, verifiedEntryQty: entryQty,
       entryQtySource: pos.entryQuantity && pos.entryQuantity > 0 ? "row" : entryOrder ? `order ${entryOrder.clientOrderId} ${entryOrder.status}` : "none",
       stop: stop ? { id: stop.id, clientId: stop.clientId, status: stop.status, triggeredOrderId: stop.triggeredOrderId } : null,
-      ambiguous: pnl.ambiguous, flat: pnl.flat, net: pnl.net, realized: pnl.realized, fees: pnl.fees, funding: pnl.funding,
+      ambiguous: pnl.ambiguous, flat: pnl.flat, net: pnl.net, realized: pnl.realized, fees: pnl.fees, feesOther: pnl.feesOther, funding: pnl.funding,
       entryOrderIds: [...new Set(pnl.fills.filter((f) => f.side === openingSide(pos.side)).map((f) => f.orderId ?? null))],
       exitOrderIds: [...new Set(pnl.fills.filter((f) => f.side !== openingSide(pos.side)).map((f) => f.orderId ?? null))],
-      fills: pnl.fills.map((f) => ({ time: f.time, tradeId: f.tradeId ?? null, orderId: f.orderId ?? null, clientOrderId: f.clientOrderId ?? null, algoId: f.algoId ?? null, side: f.side, qty: f.qty, price: f.price, realizedPnl: f.realizedPnl, commission: f.commission, commissionAsset: f.commissionAsset ?? null })),
+      fills: pnl.fills.map((f) => ({ time: f.time, tradeId: f.tradeId ?? null, orderId: f.orderId ?? null, clientOrderId: f.clientOrderId ?? null, algoId: f.algoId ?? null, side: f.side, qty: f.qty, price: f.price, realizedPnl: f.realizedPnl, commission: f.commission, commissionAsset: f.commissionAsset ?? null, commissionAmount: f.commissionAmount ?? null })),
       fundingRows: funding === null || pnl.exitTime === null ? null
         : funding.filter((x) => x.time >= pos.entryTime && x.time <= pnl.exitTime!).map((x) => ({ id: x.id ?? null, time: x.time, amount: x.amount })),
       calcVersion: PNL_CALC_VERSION,
@@ -726,13 +726,19 @@ export class Engine {
     // Bounded: a slow (not failing) exchange must not hold the tick and the next stop/exit work.
     const rows = await ex.getIncome(anchor.time, balanceAt, this.now() + WALLET_RECON_BUDGET_MS);
     const w = reconcileWallet(rows, { since: anchor.time, until: balanceAt, walletStart: anchor.equity, walletEnd: balance.wallet });
-    const ok = !heldAtStart && Math.abs(w.residual) < WALLET_RECON_TOLERANCE;
-    const others = Object.keys(w.otherAssets).length ? `; other assets: ${JSON.stringify(w.otherAssets)}` : "";
+    // Other assets (BNB commission) in their own units, between the previous balance snapshot and now
+    // (owner 2026-12-03: per-asset reconciliation, never converted into USDT).
+    const prev = await this.d.repo.getState<BalanceSnapshot>(WALLET_ASSETS_STATE);
+    const assetRecons = reconcileAssets(rows, { fetchedSince: anchor.time, until: balanceAt, prev, balances: balance.assets });
+    if (balance.assets) await this.d.repo.setState(WALLET_ASSETS_STATE, { at: balanceAt, balances: balance.assets });
+    const assetsOk = assetRecons.every((r) => r.status === "reconciled" && Math.abs(r.residual) < ASSET_TOLERANCE);
+    const ok = !heldAtStart && Math.abs(w.residual) < WALLET_RECON_TOLERANCE && assetsOk;
+    const others = assetRecons.map((r) => `; ${r.asset}: ${r.status === "reconciled" ? `residual ${(Math.abs(r.residual) < 5e-9 ? 0 : r.residual).toFixed(8)} ${r.asset}` : r.status}`).join("");
     await this.event(ok ? "info" : "warn", "WALLET_RECON", null,
       `wallet ${w.walletStart.toFixed(2)} -> ${w.walletEnd.toFixed(2)} = realized ${w.realized.toFixed(4)} + funding ${w.funding.toFixed(4)} - fees ${w.fees.toFixed(4)} + deposits ${w.deposits.toFixed(2)} - withdrawals ${w.withdrawals.toFixed(2)} + other ${w.otherTotal.toFixed(4)}, residual ${w.residual.toFixed(4)}${heldAtStart ? " (NOT comparable: a position was open at the starting snapshot)" : ""}${others}`,
       // All rows are kept (the report matches them one by one against the booked fills); a cut list is
       // flagged and keeps the newest rows (the trades the report checks are the recent ones).
-      { ...w, openPositions: open.length, heldAtStart, incomeRows: rows.slice(-INCOME_ROWS_KEPT), incomeRowsTruncated: rows.length > INCOME_ROWS_KEPT });
+      { ...w, assetRecons, openPositions: open.length, heldAtStart, incomeRows: rows.slice(-INCOME_ROWS_KEPT), incomeRowsTruncated: rows.length > INCOME_ROWS_KEPT });
   }
 
   /**
@@ -1526,6 +1532,8 @@ const WALLET_RECON_TOLERANCE = 0.01;
 const WALLET_RECON_BUDGET_MS = 20_000;
 const INCOME_ROWS_KEPT = 5000;
 const WALLET_RECON_STATE = "walletReconAt";
+/** Per-asset wallet balances at the last reconciliation: the start of the next per-asset interval. */
+const WALLET_ASSETS_STATE = "walletAssets";
 const PNL_SWEEP_MS = 5 * 60_000;
 const PNL_RETRY_WINDOW_MS = 14 * 86_400_000;
 /**

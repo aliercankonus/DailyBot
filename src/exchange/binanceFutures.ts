@@ -274,8 +274,18 @@ export class BinanceFutures implements Exchange {
 
   async getBalance(): Promise<AccountBalance> {
     const a = await this.request<any>("GET", "/fapi/v2/account", {}, true);
-    const wallet = Number(a.totalWalletBalance);
-    return { equity: Number(a.totalMarginBalance), available: Number(a.availableBalance), ...(Number.isFinite(wallet) ? { wallet } : {}) };
+    // Per-asset wallet balances: a BNB balance is reconciled in BNB, never valued in USDT. The USDT
+    // wallet is the USDT asset's own balance (totalWalletBalance would include other assets' USD value).
+    const assets: Record<string, number> = {};
+    for (const x of Array.isArray(a.assets) ? a.assets : []) {
+      const b = Number(x?.walletBalance);
+      if (typeof x?.asset === "string" && Number.isFinite(b)) assets[x.asset] = b;
+    }
+    const wallet = assets.USDT ?? Number(a.totalWalletBalance);
+    return {
+      equity: Number(a.totalMarginBalance), available: Number(a.availableBalance),
+      ...(Number.isFinite(wallet) ? { wallet } : {}), ...(Object.keys(assets).length ? { assets } : {}),
+    };
   }
 
   async getPosition(symbol: string): Promise<ExchangePosition | null> {
@@ -473,9 +483,7 @@ export class BinanceFutures implements Exchange {
    * Paginates: first page by startTime, then by fromId (Binance forbids combining them)
    * until a page has fewer than 1000 rows.
    *
-   * LIMITATIONS: commission is counted only when commissionAsset is USDT (or absent);
-   * commission paid in another asset (e.g. BNB fee discount) is ignored because TradeFill
-   * has no asset field, so net PnL is overstated by that fee. Binance may cap a
+   * Funding RATES only (no account fees). Binance may cap a
    * startTime-only query to a 7-day window; callers should not ask for older history.
    */
   async getFundingHistory(symbol: string, startTime: number): Promise<FundingPoint[]> {
@@ -561,6 +569,7 @@ export class BinanceFutures implements Exchange {
     for (let i = 0; ; i++) {
       for (const x of page) {
         const asset = x.commissionAsset;
+        const amount = Number(x.commission);
         out.push({
           time: Number(x.time), price: Number(x.price), qty: Number(x.qty), side: x.side,
           realizedPnl: Number(x.realizedPnl),
@@ -568,6 +577,7 @@ export class BinanceFutures implements Exchange {
           ...(x.orderId !== undefined ? { orderId: String(x.orderId) } : {}),
           ...(x.id !== undefined ? { tradeId: String(x.id) } : {}),
           ...(asset !== undefined ? { commissionAsset: String(asset) } : {}),
+          ...(Number.isFinite(amount) ? { commissionAmount: amount } : {}),
         });
       }
       if (page.length < FILLS_PAGE) break;

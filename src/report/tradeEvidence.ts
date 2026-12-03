@@ -3,11 +3,13 @@
 // algo stop -> actualOrderId -> exit fill -> clientAlgoId -> position -> net PnL, and the entry/exit
 // quantities, commissions and funding attached to the same position.
 
-interface EvFill { time: number; tradeId: string | null; orderId: string | null; clientOrderId: string | null; algoId: string | null; side: string; qty: number; price: number; realizedPnl: number; commission: number; commissionAsset?: string | null }
+interface EvFill { time: number; tradeId: string | null; orderId: string | null; clientOrderId: string | null; algoId: string | null; side: string; qty: number; price: number; realizedPnl: number; commission: number; commissionAsset?: string | null; commissionAmount?: number | null }
 export interface TradeEvidence {
   position: string; symbol: string; side: string; verifiedEntryQty: number | null; entryQtySource: string;
   stop: { id: string; clientId: string | null; status: string; triggeredOrderId: string | null } | null;
   ambiguous: string | null; flat: boolean; net: number | null; realized: number; fees: number; funding: number | null;
+  /** Commissions in other assets (BNB), per asset; absent in evidence written before 2026-12-03. */
+  feesOther?: Record<string, number>;
   fills: EvFill[]; fundingRows: { id: string | null; time: number; amount: number }[] | null; calcVersion: string;
 }
 
@@ -33,7 +35,18 @@ export function evidenceChecks(e: TradeEvidence, o: { requireTradeIds?: boolean 
   for (const f of e.fills) {
     if (requireTradeIds && !f.tradeId) issues.push(`fill at ${iso(f.time)} has no exchange trade id`);
     if (!f.clientOrderId) issues.push(`fill ${f.tradeId ?? iso(f.time)} has no client id (not tied to the position by id)`);
-    if (f.commissionAsset && f.commissionAsset !== "USDT") issues.push(`fill ${f.tradeId} commission in ${f.commissionAsset}`);
+    // A commission in another asset (BNB) is accounted in that asset (owner 2026-12-03): its amount must
+    // be known, must not also be in the USDT commission, and the per-asset totals must add up.
+    if (f.commissionAsset && f.commissionAsset !== "USDT") {
+      if (typeof f.commissionAmount !== "number" || !Number.isFinite(f.commissionAmount)) issues.push(`fill ${f.tradeId ?? iso(f.time)} commission in ${f.commissionAsset} without an amount`);
+      if (f.commission !== 0) issues.push(`fill ${f.tradeId ?? iso(f.time)} commission in ${f.commissionAsset} also counted in USDT`);
+    }
+  }
+  const other: Record<string, number> = {};
+  for (const f of e.fills) if (f.commissionAsset && f.commissionAsset !== "USDT") other[f.commissionAsset] = (other[f.commissionAsset] ?? 0) + (f.commissionAmount ?? NaN);
+  const booked = e.feesOther ?? {};
+  for (const a of new Set([...Object.keys(other), ...Object.keys(booked)])) {
+    if (!(Math.abs((other[a] ?? 0) - (booked[a] ?? 0)) <= 1e-12)) issues.push(`${a} commissions do not add up to the ${a} fee total`);
   }
   // An exit fill produced by an algo stop needs that stop's exchange record, triggered into exactly this order.
   for (const f of exits.filter((x) => x.algoId)) {
@@ -61,12 +74,12 @@ export function evidenceChecks(e: TradeEvidence, o: { requireTradeIds?: boolean 
 
 export function evidenceLines(e: TradeEvidence, exitReason: string | null): string[] {
   const n = (x: number | null, d = 8) => (x === null ? "pending" : String(Number(x.toFixed(d))));
-  const out = [`trade ${e.position.slice(0, 8)} ${e.symbol} ${e.side} (${exitReason ?? "?"}): entry qty ${e.verifiedEntryQty ?? "?"} [${e.entryQtySource}] | realized ${n(e.realized)} - fees ${n(e.fees)} + funding ${n(e.funding)} = net ${n(e.net)} | ${e.calcVersion}`];
+  const out = [`trade ${e.position.slice(0, 8)} ${e.symbol} ${e.side} (${exitReason ?? "?"}): entry qty ${e.verifiedEntryQty ?? "?"} [${e.entryQtySource}] | realized ${n(e.realized)} - fees ${n(e.fees)} + funding ${n(e.funding)} = net ${n(e.net)} USDT${Object.keys(e.feesOther ?? {}).length ? ` | other-asset fees (not in the USDT net): ${Object.entries(e.feesOther!).map(([a, v]) => `${n(v, 12)} ${a}`).join(", ")}` : ""} | ${e.calcVersion}`];
   out.push(e.stop
     ? `  stop: algoId ${e.stop.id} clientAlgoId ${e.stop.clientId ?? "?"} status ${e.stop.status} actualOrderId ${e.stop.triggeredOrderId ?? "none (not triggered)"}`
     : "  stop: no stop record");
   for (const f of e.fills) {
-    out.push(`  fill ${iso(f.time)} tradeId ${f.tradeId ?? "?"} orderId ${f.orderId ?? "?"} clientId ${f.clientOrderId ?? "?"}${f.algoId ? ` algoId ${f.algoId}` : ""} ${f.side} ${f.qty} @ ${f.price} realized ${f.realizedPnl} commission ${f.commission}${f.commissionAsset ? ` ${f.commissionAsset}` : ""}`);
+    out.push(`  fill ${iso(f.time)} tradeId ${f.tradeId ?? "?"} orderId ${f.orderId ?? "?"} clientId ${f.clientOrderId ?? "?"}${f.algoId ? ` algoId ${f.algoId}` : ""} ${f.side} ${f.qty} @ ${f.price} realized ${f.realizedPnl} commission ${f.commissionAsset && f.commissionAsset !== "USDT" ? `${f.commissionAmount ?? "?"} ${f.commissionAsset}` : `${f.commission}${f.commissionAsset ? ` ${f.commissionAsset}` : ""}`}`);
   }
   for (const r of e.fundingRows ?? []) out.push(`  funding ${iso(r.time)} tranId ${r.id ?? "?"} ${r.amount}`);
   if (e.fundingRows && !e.fundingRows.length) out.push("  funding: no settlement while the position was open");

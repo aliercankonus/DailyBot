@@ -57,6 +57,12 @@ export class FakeExchange implements Exchange {
   leverage: Record<string, number> = {};
   private seq = 1;
 
+  /** Binance-like: a commission in another asset is reported in that asset (BNB at a fixed 600 USDT) and is 0 in USDT. */
+  private fee(usdt: number) {
+    if (!this.commissionAsset || this.commissionAsset === "USDT") return { commission: usdt, ...(this.commissionAsset ? { commissionAsset: "USDT", commissionAmount: usdt } : {}) };
+    return { commission: 0, commissionAsset: this.commissionAsset, commissionAmount: usdt / 600 };
+  }
+
   async getServerTime() { return this.now; }
   async getClosedCandles(symbol: string, _i: string, limit: number) {
     this.lastCandleLimit = limit;
@@ -97,7 +103,7 @@ export class FakeExchange implements Exchange {
       this.positions[p.symbol] = { symbol: p.symbol, side: p.side === "BUY" ? "LONG" : "SHORT", quantity: p.quantity, entryPrice: px };
     }
     const orderId = `O${this.seq++}`;
-    (this.fills[p.symbol] ??= []).push({ time: this.now, price: px, qty, side: p.side, realizedPnl: realized, commission: px * qty * this.commissionRate, orderId, clientOrderId: p.clientOrderId, ...(this.commissionAsset ? { commissionAsset: this.commissionAsset } : {}) });
+    (this.fills[p.symbol] ??= []).push({ time: this.now, price: px, qty, side: p.side, realizedPnl: realized, orderId, clientOrderId: p.clientOrderId, ...this.fee(px * qty * this.commissionRate) });
     const f: Fill = { orderId, clientOrderId: p.clientOrderId, status: qty < p.quantity - 1e-12 ? "PARTIALLY_FILLED" : "FILLED", executedQty: qty, avgPrice: this.zeroFillPrice ? 0 : px };
     this.orders.set(p.clientOrderId, f);
     return f;

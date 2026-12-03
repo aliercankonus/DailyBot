@@ -434,7 +434,7 @@ describe("account and market data", () => {
     await expect(client(impl).getClosedCandles("BTCUSDT", "4h", 1500)).rejects.toThrow(/1499/);
   });
 
-  it("getFills paginates by fromId and ignores non-USDT commission", async () => {
+  it("getFills paginates by fromId; a non-USDT commission is kept in its own asset, never in the USDT commission", async () => {
     const row = (id: number, asset = "USDT") => ({ id, time: id, price: "1", qty: "1", side: "BUY", realizedPnl: "0", commission: "0.5", commissionAsset: asset });
     const page1 = Array.from({ length: 1000 }, (_, i) => row(i + 1));
     const { impl, calls } = router({
@@ -447,6 +447,7 @@ describe("account and market data", () => {
     expect(reqs[1]!.params.get("fromId")).toBe("1001");
     expect(reqs[1]!.params.get("startTime")).toBeNull();
     expect(fills[1000]!.commission).toBe(0);
+    expect([fills[1000]!.commissionAsset, fills[1000]!.commissionAmount]).toEqual(["BNB", 0.5]);
     expect(fills[1001]!.commission).toBe(0.5);
   });
 

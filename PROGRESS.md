@@ -33,6 +33,8 @@ Binance USDⓈ-M futures bot (long + short) with a proven out-of-sample edge, ru
 
 - 2026-11-17: Literature review (see "Research" below). Added D (`funding`, 1h, funding z-score crowding: short extreme positive / long extreme negative), E (`xsmom`, daily cross-sectional momentum on 20 coins, top/bottom 4, weekly, with a time-series gate; portfolio backtester `src/backtest/portfolio.ts`, backtest only, no live support yet) and F (`tsmom`, daily time-series momentum ensemble over 5-360 day lookbacks, long only by default). Backtests now charge real signed funding where history exists. Acceptance adds a per-year consistency rule (every out-of-sample year PF > 1) because many strategies are now tested on the same data. Tests: 186 passing.
 
+- 2026-12-03: BNB commission accounted per asset (owner): never converted to USDT, not in the USDT PnL; booked USDT net is final once the BNB amount is known (pending only when it is missing); per-asset wallet reconciliation (BNB wallet change = BNB income rows between daily snapshots); MATCH only when every asset adds up. Binance tradeId (income) = userTrades id: checked by the report row by row from the stored data at the first approved deploy (cannot be read from live without a restart). Not deployed; owner decides.
+
 ## Research (2026-11-17, from abstracts; full texts were not reachable)
 - Strongest recent evidence: multi-lookback trend/time-series momentum with volatility sizing on top coins (Zarattini, Pagani & Barbon 2025; Liu & Tsyvinski, RFS 2021). -> strategy F.
 - Cross-sectional momentum: weak net of costs, decays after 2022 (Han, Kang & Ryu 2023; Grobys et al. 2025); a time-series gate helps. -> strategy E with gate.

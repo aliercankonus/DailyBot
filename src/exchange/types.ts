@@ -20,6 +20,8 @@ export interface AccountBalance {
   available: number;
   /** Wallet balance without unrealized PnL, USDT (the number account income moves). Optional: not every exchange reports it. */
   wallet?: number;
+  /** Wallet balance per asset (multi-asset accounts: USDT, BNB, ...), when the exchange reports it. */
+  assets?: Record<string, number>;
 }
 
 /** One account income row (Binance /fapi/v1/income): realized PnL, commission, funding, transfers, other adjustments. */
@@ -94,8 +96,14 @@ export interface TradeFill {
   clientOrderId?: string;
   /** Set when the client id came from a triggered algo stop (actualOrderId -> clientAlgoId): its algo id. */
   algoId?: string;
-  /** Asset the commission was paid in, when reported. `commission` counts only USDT; anything else makes the PnL pending. */
+  /** Asset the commission was paid in, when reported. `commission` counts only USDT (0 for any other asset). */
   commissionAsset?: string;
+  /**
+   * The commission in `commissionAsset` as the exchange reported it (positive = paid). A commission in
+   * another asset (e.g. BNB) is accounted in that asset, never converted into USDT (owner 2026-12-03);
+   * without this amount such a fill keeps the PnL pending.
+   */
+  commissionAmount?: number;
 }
 
 /** The exchange's record of one order (entry-quantity verification, src/engine/pnl.ts). */

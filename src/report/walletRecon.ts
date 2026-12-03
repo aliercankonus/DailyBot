@@ -65,8 +65,49 @@ export function reconcileWallet(rows: IncomeRow[], o: { since: number; until: nu
   };
 }
 
+/** Residual tolerance of a non-USDT asset (BNB has 8 decimals). */
+export const ASSET_TOLERANCE = 1e-6;
+
+/**
+ * Owner 2026-12-03: an asset other than the base (e.g. BNB used for commission) is its own wallet,
+ * reconciled in that asset and never converted into USDT. Its wallet change between two balance
+ * snapshots (the previous reconciliation and now) must be explained by its own income rows.
+ */
+export type AssetRecon =
+  | (WalletRecon & { status: "reconciled" })
+  | { asset: string; status: "no starting balance" | "no balance reported"; rows: number };
+
+export interface BalanceSnapshot { at: number; balances: Record<string, number> }
+
+export function reconcileAssets(rows: IncomeRow[], o: {
+  base?: string;
+  /** Start of the income rows read (rows before it are unknown). */
+  fetchedSince: number;
+  until: number;
+  prev: BalanceSnapshot | null;
+  balances: Record<string, number> | undefined;
+}): AssetRecon[] {
+  const base = o.base ?? "USDT";
+  const names = new Set<string>();
+  for (const r of rows) if (r.asset !== base && r.time >= o.fetchedSince && r.time <= o.until) names.add(r.asset);
+  for (const [a, v] of Object.entries(o.prev?.balances ?? {})) if (a !== base && v !== 0) names.add(a);
+  for (const [a, v] of Object.entries(o.balances ?? {})) if (a !== base && v !== 0) names.add(a);
+  const out: AssetRecon[] = [];
+  for (const asset of [...names].sort()) {
+    const n = rows.filter((r) => r.asset === asset).length;
+    if (!o.balances) { out.push({ asset, status: "no balance reported", rows: n }); continue; }
+    // The interval starts after the previous snapshot (its balance already holds the rows up to then).
+    if (!o.prev || o.prev.at < o.fetchedSince) { out.push({ asset, status: "no starting balance", rows: n }); continue; }
+    const w = reconcileWallet(rows.filter((r) => r.asset === asset), {
+      since: o.prev.at + 1, until: o.until, walletStart: o.prev.balances[asset] ?? 0, walletEnd: o.balances[asset] ?? 0, asset,
+    });
+    out.push({ ...w, rows: rows.filter((r) => r.asset === asset && r.time > o.prev!.at && r.time <= o.until).length, status: "reconciled" });
+  }
+  return out;
+}
+
 /** A booked fill as recorded in the engine's PNL evidence. */
-export interface BookedFill { position: string; tradeId: string | null; commission: number; commissionAsset?: string | null; realizedPnl: number }
+export interface BookedFill { position: string; tradeId: string | null; commission: number; commissionAsset?: string | null; commissionAmount?: number | null; realizedPnl: number }
 export interface BookedFunding { position: string; id: string | null; amount: number }
 
 export interface IncomeCoverage {
@@ -98,12 +139,17 @@ export function incomeCoverage(rows: IncomeRow[], fills: BookedFill[], funding: 
     known.add(f.tradeId);
     const rs = byTrade.get(f.tradeId) ?? [];
     const asset = f.commissionAsset ?? "USDT";
+    // A commission in another asset is compared in that asset (its own amount, never a USDT value).
+    const want = asset === "USDT" ? f.commission : f.commissionAmount ?? NaN;
     const fee = -rs.filter((r) => r.type === "COMMISSION" && r.asset === asset).reduce((a, r) => a + r.amount, 0);
+    const feeElsewhere = rs.filter((r) => r.type === "COMMISSION" && r.asset !== asset);
     const pnl = rs.filter((r) => r.type === "REALIZED_PNL").reduce((a, r) => a + r.amount, 0);
     const feeRow = rs.some((r) => r.type === "COMMISSION"), pnlRow = rs.some((r) => r.type === "REALIZED_PNL");
     let ok = true;
-    if (f.commission !== 0 && !feeRow) { out.missing.push(`commission row of trade ${f.tradeId}`); ok = false; }
-    else if (Math.abs(fee - f.commission) > TOL) { out.mismatched.push(`trade ${f.tradeId} commission ${f.commission} vs ledger ${fee}`); ok = false; }
+    if (!Number.isFinite(want)) { out.missing.push(`${asset} commission amount of trade ${f.tradeId}`); ok = false; }
+    else if (want !== 0 && !feeRow) { out.missing.push(`commission row of trade ${f.tradeId}`); ok = false; }
+    else if (Math.abs(fee - want) > TOL) { out.mismatched.push(`trade ${f.tradeId} commission ${want} ${asset} vs ledger ${fee} ${asset}`); ok = false; }
+    if (feeElsewhere.length) { out.mismatched.push(`trade ${f.tradeId} commission booked in ${asset} but the ledger has it in ${feeElsewhere.map((r) => r.asset).join(", ")}`); ok = false; }
     if (f.realizedPnl !== 0 && !pnlRow) { out.missing.push(`realized PnL row of trade ${f.tradeId}`); ok = false; }
     else if (Math.abs(pnl - f.realizedPnl) > TOL) { out.mismatched.push(`trade ${f.tradeId} realized ${f.realizedPnl} vs ledger ${pnl}`); ok = false; }
     if (ok) out.matched++;
@@ -130,12 +176,15 @@ export interface ReconContext {
   coverage: IncomeCoverage | null;
   /** The engine kept only part of the ledger rows: the one-by-one match is incomplete. */
   truncated: boolean;
+  /** Per-asset reconciliation of the other assets (absent in events written before 2026-12-03). */
+  assetRecons?: AssetRecon[];
 }
 
 /**
- * Report lines. The verdict is MATCH only when every check holds: no residual, no other-asset rows (a
- * BNB commission is not valued in USDT), every ledger row matched one by one, the ledger complete, the
- * trade comparison possible and equal. Anything else names what is missing (never a silent match).
+ * Report lines. The verdict is MATCH only when every check holds: no residual, every other asset (e.g.
+ * BNB commission) reconciled in its own asset with no residual (never valued in USDT), every ledger row
+ * matched one by one, the ledger complete, the trade comparison possible and equal. Anything else names
+ * what is missing (never a silent match).
  */
 export function reconLines(w: WalletRecon, c: ReconContext): string[] {
   const f = (x: number) => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2); // no "-0.00"
@@ -148,9 +197,21 @@ export function reconLines(w: WalletRecon, c: ReconContext): string[] {
   ];
   const problems: string[] = [];
   if (!residualOk) problems.push("unexplained wallet movement");
-  if (assets) {
-    out.push(`  income in other assets (not converted, not in the ${w.asset} sum; the trades they belong to stay pending): ${assets}`);
-    problems.push(`fees/income in other assets not valued in ${w.asset}`);
+  if (assets) out.push(`  income in other assets (own wallets, not converted, not in the ${w.asset} sum): ${assets}`);
+  const g = (x: number) => String(Number((Math.abs(x) < 1e-12 ? 0 : x).toFixed(8)));
+  const recons = c.assetRecons ?? [];
+  for (const a of Object.keys(w.otherAssets)) {
+    if (!recons.some((r) => r.asset === a)) problems.push(`${a} not reconciled (no ${a} wallet balance)`);
+  }
+  for (const r of recons) {
+    if (r.status !== "reconciled") {
+      out.push(`  ${r.asset} wallet: not reconciled (${r.status}${r.status === "no starting balance" ? "; the next daily reconciliation has one" : ""}) | CHECK`);
+      problems.push(`${r.asset} not reconciled (${r.status})`);
+      continue;
+    }
+    const ok = Math.abs(r.residual) < ASSET_TOLERANCE;
+    out.push(`  ${r.asset} wallet (own asset, not converted; ${t(r.since)} .. ${t(r.until)} UTC, ${r.rows} rows): ${g(r.walletStart)} -> ${g(r.walletEnd)} (change ${g(r.walletChange)}) = realized ${g(r.realized)} + funding ${g(r.funding)} - fees ${g(r.fees)} + deposits ${g(r.deposits)} - withdrawals ${g(r.withdrawals)} + other ${g(r.otherTotal)} | residual ${g(r.residual)}${ok ? "" : " | CHECK: unexplained wallet movement"}`);
+    if (!ok) problems.push(`unexplained ${r.asset} wallet movement`);
   }
   if (c.truncated) problems.push("ledger rows truncated, one-by-one match incomplete");
   const cov = c.coverage;
