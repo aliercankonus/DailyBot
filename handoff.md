@@ -269,6 +269,8 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 - New transient errors since yesterday: A SYMBOL_ERROR BTC klines timeout 12-03 09:00, GC SYMBOL_ERROR ETH klines timeout 12-03 12:15 (demo/public endpoint timeouts; next ticks fine, no missed decision). No action.
 - No entries: A ETH ATR 3.35% > 3.00% (blocked), BTC in position; GC gap -5.79% / -2.81%; TS momentum -1.00 / -0.78. Backup: Gate 1 (bucket + env) still waiting for the owner.
 
+- 2026-12-04 OWNER REVIEW of this report: ETH wallet reconciliation closed. Do not trigger or move the BTC stop to test it; wait for the natural close for the algo stop -> actualOrderId chain and the post-close reconciliation. No gate loosening. Backup: next step is the bucket + hPanel preparation (owner). ETH "NEW" stop: engine evidence is indirect (every flat tick GETs /fapi/v1/openAlgoOrders?symbol=ETHUSDT and cancels any tA- order; a failed cancel logs CANCEL_STOP_FAILED, none in 7 days). Direct proof = an open-orders read on Binance; owner can check the demo UI (Open orders -> conditional, ETHUSDT); no read-only CLI is deployed for it. "Giveback ~98" mixes equity at 08:43 with the wallet at 12-03 22:53 (funding since then, tenths of a USDT); re-read both from the same report at the next check.
+
 ## P0 DB backup (2026-12-03, branch only, NOT deployed)
 - Owner approved branch work ("Evet, branch'te başla") and external storage. No deploy, no merge, no project creation without approval.
 - Code: src/backup/{crypto,s3,run,restore}.ts, src/cli/backup.ts.
