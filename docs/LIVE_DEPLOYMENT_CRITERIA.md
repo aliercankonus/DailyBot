@@ -1,8 +1,8 @@
-# Live deployment criteria (v1 draft, revision 2, 2026-12-04, awaiting owner approval)
+# Live deployment criteria (v1 draft, revision 3, 2026-12-04, awaiting owner approval)
 
 This is a decision framework only. It changes no strategy parameter, weight, stop, risk limit or live setting.
 Nothing goes to real money because of this file; real-money mode stays off until the owner decides.
-Revision 2 applies the owner's review of revision 1 (see section 8, Decision history).
+Revision 2 applied the owner's review of revision 1; revision 3 applies the owner's rejection of the 25% gap loss and adds the proposed portfolio notional cap (section 9). See section 8, Decision history.
 
 ## 0. Principles
 
@@ -50,7 +50,7 @@ Revision 2 applies the owner's review of revision 1 (see section 8, Decision his
 | S2 | Out-of-sample, fixed window | repo backtester | C2, C3, C4 |
 | S3 | Execution validation on the real exchange API | Binance testnet (demo) | C15, C16, C18 |
 | S4 | Forward performance | testnet (A) or paper (GC, TS) | C5 to C11 |
-| S5 | Limited live | real account, 25% of planned capital, same % risk per trade | everything above + C12 to C14, C17, C19, C20 |
+| S5 | Limited live | real account, 25% of planned capital, same % risk per trade | everything above + C12 to C14, C17, C19, C20, C21 |
 | S6 | Full live | planned capital | S5 completed with every unit ACTIVE or WARNING, never PAUSE |
 
 S5 lasts at least 3 months **and** at least 30 live trades across all units, whichever is later. S5→S6 is a separate owner decision.
@@ -162,17 +162,25 @@ Every criterion is evaluated per engine; criteria marked *per coin* are also eva
 - On FAIL: revert to the configured values; owner review.
 
 **C20. Stress scenarios beyond the stop (slippage, gap, execution failure)**
-- Why: the 2% cap assumes every stop fills at its price. It does not cover gaps, slippage or a failed stop. Measured at the largest total position size seen in the backtest: 112% of total capital in notional (leverage across six positions); median initial stop distance 3.35% (p10 1.74%, p90 7.13%).
+- Why: the 2% cap assumes every stop fills at its price. It does not cover gaps, slippage or a failed stop. Measured at the largest total position size seen in the backtest: 112-121% of total capital in notional, depending on whether each position's notional is taken at its entry equity or at the current equity (leverage across six positions); median initial stop distance 3.35% (p10 1.74%, p90 7.13%). A gap through every stop is the same loss as every stop failing during a move of that size, so S-c/S-d also cover "stops do not work".
 
 | Scenario | Assumption | Loss, % of total capital (backtest worst moment) | Threshold | Status |
 |---|---|---|---|---|
 | S-a slippage | all open stops fill 0.5% beyond the stop | 2% + 112% × 0.5% ≈ **2.6%** | ≤ 3% (daily loss gate, `DAILY_LOSS_LIMIT`) | PASS |
 | S-b failed stop | all stops fail; `protectOrClose` closes at market after a further 3% move | 2% + 112% × 3% ≈ **5.4%** | < 15% (MAX_DRAWDOWN gate) | PASS |
 | S-c 10% gap | price gaps 10% through every stop at once | **11.3%** | < 15% (MAX_DRAWDOWN gate) | PASS, margin 3.7 points |
-| S-d 25% gap | price gaps 25% through every stop at once (March 2020 scale) | **28.2%** | no threshold; owner acceptance required | INSUFFICIENT_DATA until the owner accepts or rejects this tail |
+| S-d 25% gap / stops fail in a 25% move | every open position loses 25% (or its stop distance if wider) | **28.2-30.3%** | **≤ 15%** (owner, 2026-12-04) | **FAIL**: owner rejected the 28.2% loss; fixed only by C21 |
+| S-e 40% move, stops fail (information) | every open position loses 40% | 48.4% today; 23.7% under the C21 proposal | no threshold | reported only |
 
 - Measure: positions at each moment of the A/GC/TS backtest at the deployed weights. Loss per position = notional × max(gap, stop distance) + 0.1% costs. The live daily report should compute the same scenarios from open positions (report change, owner approval).
-- On FAIL: no S5 until the exposure is reduced. That would be a parameter or limit change, so it is an owner decision and never automatic.
+- On FAIL: no S5 until the exposure is reduced through a portfolio risk control (C21), not through strategy parameters. A new limit is an owner decision, a new version and a new backtest, never automatic.
+
+**C21. Total notional exposure (portfolio, all engines together)**
+- Threshold: the sum of the notional of all open positions of A, GC and TS is ≤ 59% of total capital, enforced as a fixed share per engine (section 9); S-d ≤ 15% of capital.
+- Why: the owner limit for a 25% gap is 15% of capital. Each position loses about 25.1% of its notional in that scenario (gap plus costs), so the notional cap is 15 / 25.1 ≈ 59.8%, rounded down to 59%. Simulated: 25% gap loss 14.8%.
+- Measure: the daily report sums the open notional of all engines and recomputes S-a to S-e (report change, owner approval); backtest with the cap (section 9).
+- On FAIL: no unit goes to S5. A breach in live means PAUSE for every engine until explained.
+- Status today: **FAIL**. The control is a design approved by the owner for planning only; it is not implemented, backtested in the repo or deployed.
 
 ### Operations (block S5 for every engine)
 
@@ -278,7 +286,8 @@ Sources:
 | C7 / C9 forward performance | INSUFFICIENT_DATA | INSUFFICIENT_DATA | INSUFFICIENT_DATA |
 | C10 / C11 drawdown, streak | INSUFFICIENT_DATA (no breach so far) | INSUFFICIENT_DATA | INSUFFICIENT_DATA |
 | C12 open risk ≤ 2% | **PASS** (backtest max 2.00%; live now A only) | shared | shared |
-| C20 stress | shared: S-a, S-b, S-c PASS; **S-d needs owner acceptance** | shared | shared |
+| C20 stress | shared: S-a, S-b, S-c PASS; **S-d FAIL** (28.2-30.3% > 15%) | shared | shared |
+| C21 notional ≤ 59% | shared: **FAIL** (today 112-121%; cap not implemented) | shared | shared |
 | C14 backup restore | **INSUFFICIENT_DATA** (bucket ready, not deployed) | same | same |
 | C15 evidence chain | **INSUFFICIENT_DATA** (1 chain verified, 0 exchange stop triggers) | INSUFFICIENT_DATA (paper) | INSUFFICIENT_DATA (paper) |
 | C16 / C17 execution, data | PASS so far (30-day window not complete since the preset change) | PASS so far (paper) | PASS so far (paper) |
@@ -303,9 +312,9 @@ GC note: its drawdown is measured at 1% risk of its own slice. Lower risk would 
 
 | Engine | Eligible for S5 (limited live)? | Blocking now | Earliest possible (at backtest trade rates) |
 |---|---|---|---|
-| A | **No** | C5 forward sample; C14, C15; C20 S-d owner acceptance; A-BTC barred by C4 | ~22 months for 100 trades (4.5/30d); A-ETH 50 trades ~24 months; A-BTC 100 trades ~40 months plus the diagnosis |
-| GC | **No** | C1 and C2 FAIL (drawdown > 20%); forward; C18 | Not eligible under the current preset |
-| TS | **No** | C2 FAIL (73 trades, E 0.22R); forward; C18 | Not eligible under the current preset |
+| A | **No** | C5 forward sample; C14, C15; C20 S-d and C21 FAIL; A-BTC barred by C4 | ~22 months for 100 trades (4.5/30d); A-ETH 50 trades ~24 months; A-BTC 100 trades ~40 months plus the diagnosis |
+| GC | **No** | C1 and C2 FAIL (drawdown > 20%); C20 S-d and C21 FAIL; forward; C18 | Not eligible under the current preset |
+| TS | **No** | C2 FAIL (73 trades, E 0.22R); C20 S-d and C21 FAIL; forward; C18 | Not eligible under the current preset |
 
 These timelines are long because the engines trade rarely on only two coins. Shortening them requires lowering the evidence bar, a decision this file leaves to the owner, recorded in section 8 as a new version, never inferred from results. The forward samples of the three engines are correlated (one trend bet), so they cannot be added together to reach a minimum faster.
 
@@ -358,6 +367,8 @@ Reading:
 | 2026-12-04 | Owner review of revision 1 | thresholds kept: backtest 100 / 1.3 / 0.30R / 20%; forward 100 trades, PF 1.2, E 0.10R, Sharpe 0.5; total open risk 2% | owner: lowering thresholds now would adapt the system to the criteria the current strategies fail | No |
 | 2026-12-04 | Revision 2 | (A) a C4-failed unit needs ≥ 100 forward trades **and** an independent, pre-recorded diagnosis confirmed on forward data; (B) WARNING / PAUSE / TERMINATE states; (C) C12 counts initial-stop risk of all open positions, plus C20 stress scenarios; (D) 95% bootstrap CIs for E and PF, per coin | owner review 2026-12-04 | — |
 | 2026-12-04 | C20 thresholds | S-a ≤ 3%, S-b and S-c < 15%, S-d owner acceptance | anchored to the existing DAILY_LOSS_LIMIT and MAX_DRAWDOWN gates; the scenario results were computed in the same session, so the anchors (not new numbers) are the guard against fitting | — |
+| 2026-12-04 | Owner decisions on revision 2 | approved: barring OOS-failed units, WARNING/PAUSE/TERMINATE, 2% total stop risk, bootstrap CIs, decision history. **Rejected: the 28.2% loss in a 25% gap.** New limit: ≤ 15% of capital in a 25% gap, all six positions and three engines together, with a limit on total notional and a separate stops-fail test; approved as a design, not for implementation | owner: missing a return opportunity is more acceptable than an uncontrolled 28% loss; the three engines give no diversification under stress | — |
+| 2026-12-04 | Revision 3 | C20 S-d threshold ≤ 15% (FAIL today); new C21 total notional ≤ 59% of capital, fixed per engine; section 9 proposal with simulation | owner limit 15%; 59% derived arithmetically (15 / 25.1), not fitted to returns | — |
 | pending | Owner approval of v1 | — | — | — |
 
 Diagnoses for C4-barred units (recorded before their forward evaluation):
@@ -365,3 +376,42 @@ Diagnoses for C4-barred units (recorded before their forward evaluation):
 | Unit | Recorded | Diagnosis and prediction | Confirmed on forward data? |
 |---|---|---|---|
 | A-BTC | — | none yet. The 2026-12-04 OOS analysis (PROGRESS.md) describes the failure: full initial stops in 35% of trades vs 15% IS, trades reaching +1R 37% vs 54%. A diagnosis with a cause and a forward-testable prediction still has to be written and accepted by the owner. | — |
+
+## 9. Proposed portfolio risk control: notional cap per engine (design only, not implemented)
+
+**Rule**: each engine's total open notional is ≤ 59% of its own account equity.
+- With the weights 0.5 / 0.25 / 0.25 this is 29.5% / 14.75% / 14.75% of total capital, 59% together.
+- A new position is sized as today (risk ÷ stop distance), then reduced so the engine stays within its share.
+- If the reduced position falls under the exchange minimum, the trade is not taken and is recorded as "not taken: notional cap".
+
+**Why per engine and not one shared pool**:
+- A shared 60% pool returns more (OOS 16.8%/y), because whichever engine enters first takes the room (GC alone reached 53% of capital). That is reallocation between engines, which principle 8 forbids.
+- A fixed share per engine needs no coordination between accounts. An engine that stops leaves its share unused automatically; the others can never exceed theirs.
+
+**Where it would live**: in position sizing (`src/risk/sizing.ts`, next to the existing 95% margin headroom), not as an entry gate. `src/risk/gates.ts` already holds the maximum of 8 strategy/risk gates; a sizing limit reduces size and does not add a strategy filter. It is a change under `src/risk/`, so it needs the security reviewer, tests, a backtest with the cap, a new version of this file and owner approval before any deploy.
+
+**Simulation** (replay of the A/GC/TS backtest trades of section 5 at the deployed weights; returns are simple sums in % of total capital, not compounded; an estimate, not a repo backtest):
+
+| Variant | Max notional | 25% gap loss | 40% move, stops fail | Trades reduced / not taken | Full 2020-26 return/yr, max DD | OOS 2025-26 return/yr, max DD |
+|---|---|---|---|---|---|---|
+| No cap (today) | 121% (A 68%, GC 53%, TS 17%) | 30.3% | 48.4% | 0 / 0 | 21.7%, 9.3% | 19.8%, 9.3% |
+| Per-engine cap, 80% total | 77% | 19.2% | 30.7% | 125 / ~4 | 19.5%, 8.8% | 16.0%, 8.8% |
+| Per-engine cap, 70% total | 69% | 17.4% | 27.7% | 193 / ~14 | 18.3%, 8.4% | 13.4%, 8.4% |
+| **Per-engine cap, 59% total (proposal)** | **59%** (A 30%, GC 15%, TS 15%) | **14.8%** | **23.7%** | 289 / ~29 of 1,210 | **16.5%, 7.8%** | **9.6%, 7.8%** |
+| Per-engine cap, 55% total | 55% | 13.8% | 22.1% | 329 / ~35 | 15.7%, 7.7% | 8.0%, 7.6% |
+| Shared pool 60% (rejected, reallocation) | 60% (GC up to 53%) | 15.1% | 24.1% | 33 / ~11 | 19.2%, 8.9% | 16.8%, 8.8% |
+| 59% cap, GC stopped | 44% (A 30%, TS 15%) | 11.1% | 17.7% | 59 / ~4 of 640 | 12.0%, 5.7% | 8.1%, 5.0% |
+| 59% cap, TS stopped | 44% (A 30%, GC 15%) | 11.1% | 17.7% | 287 / ~29 of 943 | 13.3%, 7.3% | 7.7%, 7.3% |
+
+Reading:
+- The 59% cap meets the owner's 15% gap limit. Max notional falls from 121% to 59%; drawdown falls from 9.3% to 7.8%.
+- **Cost**: the OOS return roughly halves (19.8% → 9.6% per year), because A's largest positions are the ones cut (A reached 68% of capital alone).
+- **Engine stop check**: with GC or TS stopped, no remaining engine goes above its own share (A stays at 30%, the total drops to 44%). Nothing is reallocated.
+- **Alternative for comparison** (not proposed, it changes strategy parameters): halving every engine's risk per trade would meet the same 15% gap limit with about 10.7%/yr full period and 9.8%/yr OOS. That is similar to the cap OOS and worse over the full period.
+- The 40% move with failed stops still loses 23.7% under the cap; no notional cap short of about 37% would keep that under 15%. That tail is reported, not limited.
+
+**Open decisions for the owner before implementation**:
+1. Confirm 59% (arithmetic from the 15% limit) or choose a lower value with a buffer (55% gives 13.8%).
+2. Whether the cap keeps the forward count running. It reduces size and skips about 2.4% of trades but does not change signals or R per trade; the proposal is that the forward count continues and capped or skipped trades are listed separately.
+3. Approval to implement (code, tests, security review, repo backtest), as a separate step from this file.
+
