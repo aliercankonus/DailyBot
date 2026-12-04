@@ -261,6 +261,14 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 - Pending: wallet reconciliation with this trade (next daily WALLET_RECON ~22:53 UTC; the row-by-row tradeId match exists only on the branch). Stop status "NEW" in the evidence was read right after the cancel; the next ticks cancel any of our stops on a flat symbol every minute and no CANCEL_STOP_FAILED event exists.
 - 16:00 tick "degraded" once (market fill without a price fallback); next tick healthy.
 
+## Daily report 2026-12-04 08:44 UTC
+- TAMAM. All dailybot services healthy on 0496ae9 (up 34 h), no VPS action running except the report start, kill switch off on all engines, decision logs none missing, no warn/error lines in the engine A log since 03:47.
+- A (testnet): equity 5125.46 (+2.51%), 4 closed trades, PF 1.41. Open: BTCUSDT SHORT 0.0201 @ 56094.1, stop 55584.9 (below entry: locks ~+10.2 USDT). Unrealized ~+107.9 (equity minus reconciled wallet), BTC ~50.7k (estimate). Correlated BTC+ETH group = BTC only: risk at stop 0 (gain locked), giveback to stop ~97.7 USDT = ~1.9% of equity, notional ~1020 USDT (~20%). Stop not moved since 12-03: chandelier = lowest low + 3 ATR, no new low, consistent.
+- ETH close c6df704e now in WALLET_RECON (exchange income to 2026-12-03 22:53, 18 rows): wallet 5000 -> 5017.54 = realized 21.82 (41.62 - 19.80) + funding 0.03 - fees 4.31, residual 0.00. Booked 17.89 vs exchange 17.54: the 0.35 is the open BTC short (entry fee ~0.45, funding ~+0.11). Pending item "ETH in wallet reconciliation" closed.
+- Stop line "status NEW" for ETH: recorded in PNL_FILLS before the cancel (see 2026-12-03 entry); no CANCEL_STOP_FAILED event. Still untested: algo stop -> actualOrderId (at the BTC close).
+- New transient errors since yesterday: A SYMBOL_ERROR BTC klines timeout 12-03 09:00, GC SYMBOL_ERROR ETH klines timeout 12-03 12:15 (demo/public endpoint timeouts; next ticks fine, no missed decision). No action.
+- No entries: A ETH ATR 3.35% > 3.00% (blocked), BTC in position; GC gap -5.79% / -2.81%; TS momentum -1.00 / -0.78. Backup: Gate 1 (bucket + env) still waiting for the owner.
+
 ## P0 DB backup (2026-12-03, branch only, NOT deployed)
 - Owner approved branch work ("Evet, branch'te başla") and external storage. No deploy, no merge, no project creation without approval.
 - Code: src/backup/{crypto,s3,run,restore}.ts, src/cli/backup.ts.

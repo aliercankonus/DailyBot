@@ -35,6 +35,7 @@ Binance USDⓈ-M futures bot (long + short) with a proven out-of-sample edge, ru
 
 - 2026-12-03: BNB commission accounted per asset (owner): never converted to USDT, not in the USDT PnL; booked USDT net is final once the BNB amount is known (pending only when it is missing); per-asset wallet reconciliation (BNB wallet change = BNB income rows between daily snapshots); MATCH only when every asset adds up. Binance tradeId (income) = userTrades id: checked by the report row by row from the stored data at the first approved deploy (cannot be read from live without a restart). Not deployed; owner decides.
 
+- 2026-12-04 daily report: TAMAM. A 5125.46 (+2.51%), BTC short open with the stop past entry (locks ~+10 USDT); the ETH close (-20.70) is now in the wallet reconciliation with residual 0.00. GC/TS flat. Only transient klines timeouts. P0 backup waits for Gate 1 (owner bucket/env).
 ## Research (2026-11-17, from abstracts; full texts were not reachable)
 - Strongest recent evidence: multi-lookback trend/time-series momentum with volatility sizing on top coins (Zarattini, Pagani & Barbon 2025; Liu & Tsyvinski, RFS 2021). -> strategy F.
 - Cross-sectional momentum: weak net of costs, decays after 2022 (Han, Kang & Ryu 2023; Grobys et al. 2025); a time-series gate helps. -> strategy E with gate.
