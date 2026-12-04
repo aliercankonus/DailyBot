@@ -273,6 +273,8 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 
 - 2026-12-04 OWNER CONFIRMED in the Binance demo UI: no open ETHUSDT order (conditional included). The ETH "NEW" stop record is closed: the stop was cancelled after the close. Still open: BTC algo stop -> actualOrderId at the natural close, then post-close reconciliation.
 
+- 2026-12-04 GATE 1 progress (owner, B2): bucket dailybot-backup-2027 (private, SSE on, endpoint s3.us-east-005.backblazeb2.com, region us-east-005), Object Lock default retention 35 days (mode not shown in the classic UI, not verified), lifecycle dailybot/ hide 36 / delete 1. OWNER DECISION: no computer, so the app key was made in the web UI (Read and Write, this bucket only) = it HAS delete; "key without delete" dropped, protection relies on the 35-day Object Lock. BACKUP_KEY to be generated in the hPanel browser terminal and kept in the owner's password manager. Values never in chat or git.
+
 ## P0 DB backup (2026-12-03, branch only, NOT deployed)
 - Owner approved branch work ("Evet, branch'te başla") and external storage. No deploy, no merge, no project creation without approval.
 - Code: src/backup/{crypto,s3,run,restore}.ts, src/cli/backup.ts.
