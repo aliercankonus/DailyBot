@@ -271,6 +271,8 @@ Keys never go through chat. The user puts them in hPanel → VPS → Docker mana
 
 - 2026-12-04 OWNER REVIEW of this report: ETH wallet reconciliation closed. Do not trigger or move the BTC stop to test it; wait for the natural close for the algo stop -> actualOrderId chain and the post-close reconciliation. No gate loosening. Backup: next step is the bucket + hPanel preparation (owner). ETH "NEW" stop: engine evidence is indirect (every flat tick GETs /fapi/v1/openAlgoOrders?symbol=ETHUSDT and cancels any tA- order; a failed cancel logs CANCEL_STOP_FAILED, none in 7 days). Direct proof = an open-orders read on Binance; owner can check the demo UI (Open orders -> conditional, ETHUSDT); no read-only CLI is deployed for it. "Giveback ~98" mixes equity at 08:43 with the wallet at 12-03 22:53 (funding since then, tenths of a USDT); re-read both from the same report at the next check.
 
+- 2026-12-04 OWNER CONFIRMED in the Binance demo UI: no open ETHUSDT order (conditional included). The ETH "NEW" stop record is closed: the stop was cancelled after the close. Still open: BTC algo stop -> actualOrderId at the natural close, then post-close reconciliation.
+
 ## P0 DB backup (2026-12-03, branch only, NOT deployed)
 - Owner approved branch work ("Evet, branch'te başla") and external storage. No deploy, no merge, no project creation without approval.
 - Code: src/backup/{crypto,s3,run,restore}.ts, src/cli/backup.ts.
