@@ -1,4 +1,4 @@
-script sha256 6542cd88cf84a2428ebb8d734b67d90fdf6f18f0176cd5f7b5713d85c8d96897
+script sha256 68c83154b97461da45f13f50ec5b1d99d3db1fae46a1b0b7ea00fc0012e912c4
 === normal run; --base reaches the mock; request count = records; analyze completes; seals
 ok
   PASS ok                         run_rc       = 0
@@ -15,7 +15,7 @@ ok
   PASS ok                         message      /^FINALITY: NOT PROVEN by R0/
   PASS ok                         analyze_with_method_arg = 2
   mock served 29; raw.jsonl 29 records; method (from the manifest): offsets [0, 1, 2, 3, 4, 5, 6, 8, 10]; window [o-0.25s, o+1.5s]; two-read rule later >= 4s, gap >= 2s; min valid 0.95; clock step > 5 ms + 500 ppm
-=== pure unit tests (classify_time/obs_interval boundaries, clock_step, schemas), run twice
+=== pure unit tests (classify_time/obs_interval boundaries, clock_step and sampling, schemas, kline body, files), run twice
     ok   hi = 0                             lo=-1.0   hi=0.0    o=0 -> BEFORE_CLOSE   (expected BEFORE_CLOSE)
     ok   lo = hi = 0                        lo=0.0    hi=0.0    o=0 -> BEFORE_CLOSE   (expected BEFORE_CLOSE)
     ok   lo = 0, hi > 0 (o = 0)             lo=0.0    hi=0.5    o=0 -> TIME_UNCERTAIN (expected TIME_UNCERTAIN)
@@ -62,6 +62,8 @@ ok
     ok   record_error unknown kind                 -> unknown kind 'x'
     ok   record_error interval 5m                  -> kline record: symbol or interval invalid
     ok   record_error close_ms float               -> kline record: field close_ms missing or not an integer
+    ok   record_error uncertainty missing          -> field mono_recv_unc_ms missing or not a finite number
+    ok   record_error uncertainty negative         -> negative monotonic sampling uncertainty
     ok   record_error time record, start read      -> None
     ok   record_error time record, half null       -> time record: close_ms/offset_s must both be integers or both null
     ok   manifest_error valid manifest             -> None
@@ -69,7 +71,45 @@ ok
     ok   manifest_error exchange_info text         -> exchange_info missing or not an object
     ok   manifest_error planned_closes floats      -> planned_closes missing or not integers
     ok   manifest_error symbols empty              -> symbols missing or not strings
-    unit tests: 53 cases, 0 failed
+    ok   clock_step v6 sampling, 20 ms pause       -> True (expected True)
+    ok   clock_step v7 bracketed, 20 ms pause      -> False (expected False)
+    ok   clock_step v7 bracketed, real 800 ms step -> True (expected True)
+    ok   clock_step v7 bracketed, 16 ms jump > 5+10 -> True (expected True)
+    ok   clock_step negative uncertainty           -> True (expected True)
+    ok   kline_row_error valid 1h row             -> None
+    ok   kline_row_error 11 fields                -> kline row is not a list of 12 fields (11)
+    ok   kline_row_error 13 fields                -> kline row is not a list of 12 fields (13)
+    ok   kline_row_error not a list               -> kline row is not a list of 12 fields (str)
+    ok   kline_row_error open time text           -> open time '7200000' is not the integer 7200000
+    ok   kline_row_error close time wrong         -> close time 10800000 is not the integer 10799999
+    ok   kline_row_error close time float         -> close time 10799999.0 is not the integer 10799999
+    ok   kline_row_error close NaN                -> field 4 (close) out of range: 'NaN'
+    ok   kline_row_error high Infinity            -> field 2 (high) out of range: 'Infinity'
+    ok   kline_row_error price zero               -> field 3 (low) out of range: '0'
+    ok   kline_row_error volume negative          -> field 5 (volume) out of range: '-1'
+    ok   kline_row_error price text               -> field 1 (open) is not a number: 'abc'
+    ok   kline_row_error price as number          -> field 4 (close) is not a decimal string: 100.7
+    ok   kline_row_error trades float             -> trades 10.5 is not an integer >= 0
+    ok   kline_row_error trades text              -> trades '10' is not an integer >= 0
+    ok   kline_row_error trades negative          -> trades -1 is not an integer >= 0
+    ok   kline_row_error trades bool              -> trades True is not an integer >= 0
+    ok   kline_row_error volume zero allowed      -> None
+    ok   kline_body_rows valid body               -> ok
+    ok   kline_body_rows target absent            -> none
+    ok   kline_body_rows empty array              -> none
+    ok   kline_body_rows not JSON                 -> bad: body is not JSON
+    ok   kline_body_rows object body              -> bad: body is not a JSON array
+    ok   kline_body_rows element not array        -> bad: body element is not an array starting with an integer open time
+    ok   kline_body_rows element open time text   -> bad: body element is not an array starting with an integer open time
+    ok   kline_body_rows target twice             -> bad: target candle appears 2 times
+    ok   kline_body_rows target 11 fields         -> bad: kline row is not a list of 12 fields (11)
+    ok   files readable file                  -> None
+    ok   files directory                      -> not a regular file
+    ok   files missing                        -> missing
+    ok   files broken symlink                 -> not a regular file
+    ok   files sha256 of a directory          -> None
+    ok   files sha256 of a missing file       -> None
+    unit tests: 93 cases, 0 failed
   PASS unit                       rc_first     = 0
   PASS unit                       rc_second    = 0
   PASS unit                       determinism  = identical
@@ -202,6 +242,18 @@ clock_jump_small
   PASS clock_jump_small           analyze_rc   = 0
   PASS clock_jump_small           INTEGRITY    = PASS
   PASS clock_jump_small           message      /wall-clock steps detected 0/
+=== scheduler pauses inside the wall read (no real clock change; wrapper schedjitter.py): must NOT be a step
+sched_pause_20ms
+  PASS sched_pause_20ms           run_rc       = 0
+  PASS sched_pause_20ms           analyze_rc   = 0
+  PASS sched_pause_20ms           INTEGRITY    = PASS
+  PASS sched_pause_20ms           message      /wall-clock steps detected 0/
+  PASS sched_pause_20ms           message      /"mono_send_unc_ms": (1[0-9]|2[0-9])\./
+sched_pause_50ms
+  PASS sched_pause_50ms           run_rc       = 0
+  PASS sched_pause_50ms           analyze_rc   = 0
+  PASS sched_pause_50ms           INTEGRITY    = PASS
+  PASS sched_pause_50ms           message      /wall-clock steps detected 0/
 === start-up and run level
 noserver
   PASS noserver                   run_rc       = 3
@@ -404,6 +456,76 @@ raw_kind_unknown
   PASS raw_kind_unknown           analyze_rc   = 2
   PASS raw_kind_unknown           INTEGRITY    = FAILED
   PASS raw_kind_unknown           message      /unknown kind/
+    Binance kline body schema (file AND seal rewritten, so only the body check can catch it)
+body_not_array
+  PASS body_not_array             analyze_rc   = 2
+  PASS body_not_array             INTEGRITY    = FAILED
+  PASS body_not_array             message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_element_not_array
+  PASS body_element_not_array     analyze_rc   = 2
+  PASS body_element_not_array     INTEGRITY    = FAILED
+  PASS body_element_not_array     message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_row11
+  PASS body_row11                 analyze_rc   = 2
+  PASS body_row11                 INTEGRITY    = FAILED
+  PASS body_row11                 message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_row13
+  PASS body_row13                 analyze_rc   = 2
+  PASS body_row13                 INTEGRITY    = FAILED
+  PASS body_row13                 message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_close_nan
+  PASS body_close_nan             analyze_rc   = 2
+  PASS body_close_nan             INTEGRITY    = FAILED
+  PASS body_close_nan             message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_price_text
+  PASS body_price_text            analyze_rc   = 2
+  PASS body_price_text            INTEGRITY    = FAILED
+  PASS body_price_text            message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_price_number
+  PASS body_price_number          analyze_rc   = 2
+  PASS body_price_number          INTEGRITY    = FAILED
+  PASS body_price_number          message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_trades_float
+  PASS body_trades_float          analyze_rc   = 2
+  PASS body_trades_float          INTEGRITY    = FAILED
+  PASS body_trades_float          message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_trades_text
+  PASS body_trades_text           analyze_rc   = 2
+  PASS body_trades_text           INTEGRITY    = FAILED
+  PASS body_trades_text           message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_closetime_wrong
+  PASS body_closetime_wrong       analyze_rc   = 2
+  PASS body_closetime_wrong       INTEGRITY    = FAILED
+  PASS body_closetime_wrong       message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_target_twice
+  PASS body_target_twice          analyze_rc   = 2
+  PASS body_target_twice          INTEGRITY    = FAILED
+  PASS body_target_twice          message      /fail the Binance kline schema \(BAD_RESPONSE/
+    unreadable files (a directory in place of the file; runs as root, so permission bits cannot be tested here)
+unreadable_manifest
+  PASS unreadable_manifest        analyze_rc   = 2
+  PASS unreadable_manifest        INTEGRITY    = FAILED
+  PASS unreadable_manifest        message      /not readable: manifest.json not a regular file/
+unreadable_raw
+  PASS unreadable_raw             analyze_rc   = 2
+  PASS unreadable_raw             INTEGRITY    = FAILED
+  PASS unreadable_raw             message      /not readable: raw.jsonl not a regular file/
+unreadable_exinfo
+  PASS unreadable_exinfo          analyze_rc   = 2
+  PASS unreadable_exinfo          INTEGRITY    = FAILED
+  PASS unreadable_exinfo          message      /exchangeinfo-raw.json not a regular file/
+unreadable_completed
+  PASS unreadable_completed       analyze_rc   = 2
+  PASS unreadable_completed       INTEGRITY    = FAILED
+  PASS unreadable_completed       message      /COMPLETED not a regular file/
+raw_broken_symlink
+  PASS raw_broken_symlink         analyze_rc   = 2
+  PASS raw_broken_symlink         INTEGRITY    = FAILED
+  PASS raw_broken_symlink         message      /raw.jsonl not a regular file/
+raw_not_utf8
+  PASS raw_not_utf8               analyze_rc   = 2
+  PASS raw_not_utf8               INTEGRITY    = FAILED
+  PASS raw_not_utf8               message      /raw.jsonl not readable during the analysis/
 raw_wall_step
   PASS raw_wall_step              analyze_rc   = 1
   PASS raw_wall_step              INTEGRITY    = INCOMPLETE
@@ -413,10 +535,10 @@ forged_resealed
   PASS forged_resealed            analyze_rc   = 0
   PASS forged_resealed            INTEGRITY    = PASS
   PASS forged_resealed            vs_recorded_hash = differs
-    forged 7abee722ce62b5f8... vs independently recorded 9f12dde25fb67988...
+    forged d6783f9a8339de85... vs independently recorded aed6edd2786eea13...
 does_not_exist
   PASS does_not_exist             analyze_rc   = 2
   PASS does_not_exist             INTEGRITY    = FAILED
   PASS does_not_exist             message      /does not exist/
 
-TOTAL: 277 assertions, 0 failed
+TOTAL: 337 assertions, 0 failed

@@ -1,5 +1,5 @@
 #!/bin/bash
-# r0_probe.py v6 test runner. CLI only, against mock.py (a local fapi imitation); no real Binance. Scaled schedule:
+# r0_probe.py v7 test runner. CLI only, against mock.py (a local fapi imitation); no real Binance. Scaled schedule:
 # offsets 0..10 s, reference +10 s, near +8 s; two-read rule later >= 4 s, gap >= 2 s (run arguments, fixed in the
 # manifest). EVERY scenario asserts its expected exit codes, INTEGRITY status and a message. The script exits 1 if
 # any assertion fails, 0 only if all pass. Run: ./runtests.sh > RESULTS.txt; echo $?
@@ -30,7 +30,7 @@ has ok out/ok.analysis "^FINALITY: NOT PROVEN by R0"
 python3 -I $P analyze --out out/ok --rule-settle 4 > /dev/null 2>&1; ok ok $? 2 analyze_with_method_arg
 echo "  mock served $(cat out/ok.served); raw.jsonl $(wc -l < out/ok/raw.jsonl) records; $(grep -m1 'method (from' out/ok.analysis | sed 's/^ *//')"
 
-echo "=== pure unit tests (classify_time/obs_interval boundaries, clock_step, schemas), run twice"
+echo "=== pure unit tests (classify_time/obs_interval boundaries, clock_step and sampling, schemas, kline body, files), run twice"
 python3 -I test_classify.py $P > out/unit1.txt; b1=$?; python3 -I test_classify.py $P > out/unit2.txt; b2=$?
 sed 's/^/    /' out/unit1.txt; ok unit "$b1" 0 rc_first; ok unit "$b2" 0 rc_second
 ok unit "$(cmp -s out/unit1.txt out/unit2.txt && echo identical || echo differ)" identical determinism
@@ -56,6 +56,10 @@ echo "=== wall-clock steps during a real run (monotonic clock untouched; wrapper
 one ok clock_jump_fwd  python3 -I clockjump.py $P 800 6.3;  expect clock_jump_fwd 0 1 INCOMPLETE "wall clock stepped [1-9]"
 one ok clock_jump_back python3 -I clockjump.py $P -800 6.3; expect clock_jump_back 0 1 INCOMPLETE "wall clock stepped [1-9]"
 one ok clock_jump_small python3 -I clockjump.py $P 3 6.3;   expect clock_jump_small 0 0 PASS "wall-clock steps detected 0"
+echo "=== scheduler pauses inside the wall read (no real clock change; wrapper schedjitter.py): must NOT be a step"
+one ok sched_pause_20ms python3 -I schedjitter.py $P 20;     expect sched_pause_20ms 0 0 PASS "wall-clock steps detected 0"
+has sched_pause_20ms out/sched_pause_20ms/raw.jsonl '"mono_send_unc_ms": (1[0-9]|2[0-9])\.'
+one ok sched_pause_50ms python3 -I schedjitter.py $P 50;     expect sched_pause_50ms 0 0 PASS "wall-clock steps detected 0"
 
 echo "=== start-up and run level"
 python3 -I $P run --out out/noserver --hours 0.001 --base http://127.0.0.1:8999 --offsets $OFF 2>/dev/null; RC=$?
@@ -118,6 +122,16 @@ tr_ raw_recv_missing         "$T out/raw_recv_missing raw_set recv_ms DEL"      
 tr_ raw_send_nan             "$T out/raw_send_nan raw_set send_ms NaN"                2 FAILED "field send_ms missing or not a finite number"
 tr_ raw_mono_backwards       "$T out/raw_mono_backwards raw_set mono_recv_ms 0"       2 FAILED "monotonic clock runs backwards"
 tr_ raw_kind_unknown         "$T out/raw_kind_unknown raw_set kind '\"other\"'"       2 FAILED "unknown kind"
+echo "    Binance kline body schema (file AND seal rewritten, so only the body check can catch it)"
+for op in not_array element_not_array row11 row13 close_nan price_text price_number trades_float trades_text closetime_wrong target_twice; do
+  tr_ body_$op "$T out/body_$op raw_body $op" 2 FAILED "fail the Binance kline schema \(BAD_RESPONSE"; done
+echo "    unreadable files (a directory in place of the file; runs as root, so permission bits cannot be tested here)"
+t   unreadable_manifest      "rm out/unreadable_manifest/manifest.json; mkdir out/unreadable_manifest/manifest.json" 2 FAILED "not readable: manifest.json not a regular file"
+t   unreadable_raw           "rm out/unreadable_raw/raw.jsonl; mkdir out/unreadable_raw/raw.jsonl" 2 FAILED "not readable: raw.jsonl not a regular file"
+t   unreadable_exinfo        "rm out/unreadable_exinfo/exchangeinfo-raw.json; mkdir out/unreadable_exinfo/exchangeinfo-raw.json" 2 FAILED "exchangeinfo-raw.json not a regular file"
+t   unreadable_completed     "rm out/unreadable_completed/COMPLETED; mkdir out/unreadable_completed/COMPLETED" 2 FAILED "COMPLETED not a regular file"
+t   raw_broken_symlink       "rm out/raw_broken_symlink/raw.jsonl; ln -s /nonexistent out/raw_broken_symlink/raw.jsonl" 2 FAILED "raw.jsonl not a regular file"
+t   raw_not_utf8             "printf '\\xff\\xfe\\n' >> out/raw_not_utf8/raw.jsonl; python3 -I tamper.py out/raw_not_utf8 reseal" 2 FAILED "raw.jsonl not readable during the analysis"
 tr_ raw_wall_step            "$T out/raw_wall_step raw_shift_wall 1000"               1 INCOMPLETE "CLOCK_STEP"
 echo "  documented limit: a forger who rewrites a file AND its seal passes the local check; only the independently recorded hash shows it"
 tr_ forged_resealed          "$T out/forged_resealed raw_close 99999"                 0 PASS ""

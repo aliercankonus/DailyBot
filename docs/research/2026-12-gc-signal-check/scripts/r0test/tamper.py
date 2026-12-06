@@ -10,6 +10,9 @@
 #   DIR raw_set FIELD JSON|DEL     set (or delete) a field of one kline record (JSON may be NaN)
 #   DIR raw_append TEXT            append a raw text line
 #   DIR raw_shift_wall MS          shift one kline record's wall send/recv by MS, monotonic untouched
+#   DIR raw_body OP                break one kline response body: not_array, element_not_array, row11, row13,
+#                                  close_nan, price_text, price_number, trades_float, trades_text, closetime_wrong,
+#                                  target_twice
 #   DIR strip_seal                 remove the seal tokens from COMPLETED
 #   DIR reseal                     recompute the seal in COMPLETED
 import hashlib, json, os, sys
@@ -59,6 +62,21 @@ elif what == "raw_append":
     open(P("raw.jsonl"), "a").write(args[0] + "\n")
 elif what == "raw_shift_wall":
     L = raw(); i = kline_index(L); L[i]["send_ms"] += float(args[0]); L[i]["recv_ms"] += float(args[0]); write_raw(L)
+elif what == "raw_body":
+    L = raw(); i = kline_index(L); body = json.loads(L[i]["body"]); op = args[0]; tgt = body[0]
+    if op == "not_array": body = {"code": 0}
+    elif op == "element_not_array": body = body + [5]
+    elif op == "row11": body[0] = tgt[:11]
+    elif op == "row13": body[0] = tgt + ["x"]
+    elif op == "close_nan": tgt[4] = "NaN"
+    elif op == "price_text": tgt[1] = "abc"
+    elif op == "price_number": tgt[4] = 100.7
+    elif op == "trades_float": tgt[8] = 10.5
+    elif op == "trades_text": tgt[8] = "10"
+    elif op == "closetime_wrong": tgt[6] = tgt[6] + 1
+    elif op == "target_twice": body = [tgt, list(tgt)] + body[1:]
+    else: sys.exit("unknown raw_body op " + op)
+    L[i]["body"] = json.dumps(body); write_raw(L)
 elif what == "strip_seal":
     t = completed(); write_completed(t[:t.index("manifest_sha256")])
 elif what == "reseal":

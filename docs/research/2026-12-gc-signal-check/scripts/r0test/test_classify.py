@@ -1,5 +1,6 @@
 # Unit tests of r0_probe's pure functions: classify_time / obs_interval (boundaries), clock_step (wall vs monotonic),
-# record_error / manifest_error (schemas). No network, files or clock.
+# record_error / manifest_error (schemas), kline_row_error / kline_body_rows (Binance kline body), sha256_file /
+# file_error (unreadable files; uses a temporary directory only). No network or clock.
 # Usage: python3 -I test_classify.py PATH/TO/r0_probe.py   (exit 0 = all as expected)
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("r0_probe", sys.argv[1]); r0 = importlib.util.module_from_spec(spec)
@@ -58,7 +59,7 @@ for name, args, exp in ck:
     got = r0.clock_step(*args, 5.0, 500.0); ok = got == exp; bad += not ok
     print("%-4s clock_step %-30s -> %s (expected %s)" % ("ok" if ok else "FAIL", name, got, exp))
 good = {"run_id": "R", "seq": 3, "kind": "kline", "path": "/k", "body": "[]", "send_ms": 1.0, "recv_ms": 2.0,
-        "mono_send_ms": 10.0, "mono_recv_ms": 11.0, "planned_ms": 1.0, "lag_ms": 0.0, "status": 200, "hdr": {},
+        "mono_send_ms": 10.0, "mono_recv_ms": 11.0, "mono_send_unc_ms": 0.01, "mono_recv_unc_ms": 0.01, "planned_ms": 1.0, "lag_ms": 0.0, "status": 200, "hdr": {},
         "close_ms": 7200000, "offset_s": 4, "open_ms": 3600000, "symbol": "BTCUSDT", "interval": "1h", "slot_offset_ms": 0.5}
 mut = lambda **kw: {**good, **kw}
 drop = lambda k: {x: v for x, v in good.items() if x != k}
@@ -69,8 +70,9 @@ sc = [("valid kline record", good, None), ("a list", [], "not an object"), ("a n
       ("status text", mut(status="200"), "status"), ("hdr list", mut(hdr=[]), "hdr"),
       ("unknown kind", mut(kind="x"), "unknown kind"), ("interval 5m", mut(interval="5m"), "interval"),
       ("close_ms float", mut(close_ms=1.5), "close_ms"),
-      ("time record, start read", {**{k: good[k] for k in ("run_id", "seq", "path", "body", "send_ms", "recv_ms", "mono_send_ms", "mono_recv_ms")}, "kind": "time", "close_ms": None, "offset_s": None}, None),
-      ("time record, half null", {**{k: good[k] for k in ("run_id", "seq", "path", "body", "send_ms", "recv_ms", "mono_send_ms", "mono_recv_ms")}, "kind": "time", "close_ms": 5, "offset_s": None}, "both")]
+      ("uncertainty missing", drop("mono_recv_unc_ms"), "mono_recv_unc_ms"), ("uncertainty negative", mut(mono_send_unc_ms=-1.0), "negative"),
+      ("time record, start read", {**{k: good[k] for k in ("run_id", "seq", "path", "body", "send_ms", "recv_ms", "mono_send_ms", "mono_recv_ms", "mono_send_unc_ms", "mono_recv_unc_ms")}, "kind": "time", "close_ms": None, "offset_s": None}, None),
+      ("time record, half null", {**{k: good[k] for k in ("run_id", "seq", "path", "body", "send_ms", "recv_ms", "mono_send_ms", "mono_recv_ms", "mono_send_unc_ms", "mono_recv_unc_ms")}, "kind": "time", "close_ms": 5, "offset_s": None}, "both")]
 for name, rec, exp in sc:
     got = r0.record_error(rec); ok = (got is None) if exp is None else (got is not None and exp in got); bad += not ok
     print("%-4s record_error %-28s -> %s" % ("ok" if ok else "FAIL", name, got))
@@ -80,5 +82,49 @@ ms = [("valid manifest", gm, None), ("a list", [], "not an object"), ("exchange_
 for name, m, exp in ms:
     got = r0.manifest_error(m); ok = (got is None) if exp is None else (got is not None and exp in got); bad += not ok
     print("%-4s manifest_error %-26s -> %s" % ("ok" if ok else "FAIL", name, got))
-print("unit tests: %d cases, %d failed" % (len(cases) + len(iv) + len(ck) + len(sc) + len(ms), bad))
+# clock sampling: a 20 ms pause of the process between the first monotonic read and the wall read at the send edge.
+# v6 sampled mono once before the wall read: mono 0, wall 20 -> a false 20 ms "step". v7 brackets the wall read:
+# mono reads 0 and 20 -> midpoint 10, uncertainty 10; the pause is inside the uncertainty, no step.
+cu = [("v6 sampling, 20 ms pause",        (0, 1000, 0, 1020), 0.0,  True),
+      ("v7 bracketed, 20 ms pause",       (0, 1000, 10, 1020), 10.0, False),
+      ("v7 bracketed, real 800 ms step",  (0, 1800, 10, 1020), 10.0, True),
+      ("v7 bracketed, 16 ms jump > 5+10", (0, 1026, 10, 1020), 10.0, True),
+      ("negative uncertainty",            (0, 1000, 0, 1000), -1.0, True)]
+for name, args, u, exp in cu:
+    got = r0.clock_step(*args, 5.0, 500.0, u); ok = got == exp; bad += not ok
+    print("%-4s clock_step %-30s -> %s (expected %s)" % ("ok" if ok else "FAIL", name, got, exp))
+H = 3600000; OT = 7200000
+row = lambda **kw: [kw.get("ot", OT), kw.get("o", "100.5"), kw.get("h", "101"), kw.get("l", "99"), kw.get("c", "100.7"), kw.get("v", "5"),
+                    kw.get("ct", OT + H - 1), kw.get("qv", "500"), kw.get("n", 10), kw.get("tb", "2"), kw.get("tq", "200"), "0"]
+kr = [("valid 1h row", row(), None), ("11 fields", row()[:11], "12 fields"), ("13 fields", row() + ["x"], "12 fields"),
+      ("not a list", "abc", "12 fields"), ("open time text", row(ot=str(OT)), "open time"),
+      ("close time wrong", row(ct=OT + H), "close time"), ("close time float", row(ct=float(OT + H - 1)), "close time"),
+      ("close NaN", row(c="NaN"), "out of range"), ("high Infinity", row(h="Infinity"), "out of range"),
+      ("price zero", row(l="0"), "out of range"), ("volume negative", row(v="-1"), "out of range"),
+      ("price text", row(o="abc"), "not a number"), ("price as number", row(c=100.7), "not a decimal string"),
+      ("trades float", row(n=10.5), "trades"), ("trades text", row(n="10"), "trades"), ("trades negative", row(n=-1), "trades"),
+      ("trades bool", row(n=True), "trades"), ("volume zero allowed", row(v="0"), None)]
+for name, rw, exp in kr:
+    got = r0.kline_row_error(rw, OT, H); ok = (got is None) if exp is None else (got is not None and exp in got); bad += not ok
+    print("%-4s kline_row_error %-24s -> %s" % ("ok" if ok else "FAIL", name, got))
+import json as _j
+other = row(ot=OT + H, ct=OT + 2 * H - 1)
+kb = [("valid body", _j.dumps([row(), other]), "ok"), ("target absent", _j.dumps([other]), "none"), ("empty array", "[]", "none"),
+      ("not JSON", "{oops", "bad"), ("object body", '{"code": -1}', "bad"), ("element not array", _j.dumps([row(), 5]), "bad"),
+      ("element open time text", _j.dumps([other, ["x"]]), "bad"), ("target twice", _j.dumps([row(), row()]), "bad"),
+      ("target 11 fields", _j.dumps([row()[:11]]), "bad")]
+for name, body, exp in kb:
+    got = r0.kline_body_rows(body, OT, H); ok = got[0] == exp; bad += not ok
+    print("%-4s kline_body_rows %-24s -> %s" % ("ok" if ok else "FAIL", name, got[0] + ("" if got[0] != "bad" else ": " + got[1])))
+import os, tempfile
+with tempfile.TemporaryDirectory() as td:
+    f = os.path.join(td, "f"); open(f, "w").write("x"); dd = os.path.join(td, "d"); os.mkdir(dd)
+    ln = os.path.join(td, "broken"); os.symlink(os.path.join(td, "nowhere"), ln)
+    fe = [("readable file", r0.file_error(f), None), ("directory", r0.file_error(dd), "not a regular file"),
+          ("missing", r0.file_error(os.path.join(td, "no")), "missing"), ("broken symlink", r0.file_error(ln), "not a regular file"),
+          ("sha256 of a directory", r0.sha256_file(dd), "None"), ("sha256 of a missing file", r0.sha256_file(os.path.join(td, "no")), "None")]
+    for name, got, exp in fe:
+        ok = (got is None and exp in (None, "None")) if exp in (None, "None") else (got is not None and exp in got); bad += not ok
+        print("%-4s files %-30s -> %s" % ("ok" if ok else "FAIL", name, got))
+print("unit tests: %d cases, %d failed" % (len(cases) + len(iv) + len(ck) + len(sc) + len(ms) + len(cu) + len(kr) + len(kb) + len(fe), bad))
 sys.exit(1 if bad else 0)

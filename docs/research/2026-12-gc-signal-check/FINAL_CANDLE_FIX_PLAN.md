@@ -360,3 +360,20 @@ Still: FINALITY is NOT PROVEN by R0; the VPS run needs separate approval.
   no traceback on `[]`, text or missing fields. `main(argv)` added so a test wrapper can run the real code.
 - MAJOR-03 tests: runtests.sh asserts exit codes, INTEGRITY and a message for every scenario and exits 1 on any
   failure; test_classify.py (53 pure unit cases) included; clockjump.py steps the wall clock ±800 ms in a real run.
+
+## Revision 9 (2026-12-06): R0 v7, owner's v6 review (commit 9fc5102)
+
+- MAJOR-01 kline body: `kline_body_rows` / `kline_row_error` check the Binance response itself: a JSON array of
+  arrays with integer open times; the target candle at most once; exactly 12 fields; integer open/close time with
+  closeTime = openTime + interval − 1; price/volume fields decimal strings, finite, ≥ 0 (prices > 0); trades an
+  integer ≥ 0. Otherwise BAD_RESPONSE → FAILED (never VALID, never "no change"). 11 tamper scenarios + 27 unit cases.
+- MAJOR-02 clock sampling: two monotonic reads bracket each wall read; the midpoint is stored with half the distance
+  as sampling uncertainty (`mono_*_unc_ms`), and `clock_step` allows tol + both uncertainties + 500 ppm. A pause of
+  the process between the reads no longer looks like a step. Evidence: the v6 probe under 20 ms injected pauses
+  (schedjitter.py) reported 25 false steps (INCOMPLETE); v7 reports 0 at 20 ms and 50 ms, while ±800 ms real steps
+  are still detected.
+- MINOR-01 files: `sha256_file` returns None on OSError; `file_error` checks every required file and end marker
+  before the seal check (directory, broken symlink, permission); raw.jsonl read errors and non-UTF-8 bytes → FAILED.
+  Permission bits cannot be tested here because the tests run as root.
+- Unchanged: classify_time, obs_interval, offsets, 0.25 / 1.5 s window, settle/gap rule.
+- Tests: 337 assertions, 0 failed (runtests.sh exit 0); 93 pure unit cases.

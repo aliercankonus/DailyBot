@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R0: read-only probe of Binance USD-M (futures) kline finality. Python 3.8+ stdlib only. Version 6.
+"""R0: read-only probe of Binance USD-M (futures) kline finality. Python 3.8+ stdlib only. Version 7.
 
 Feed: the one the engines use, fapi.binance.com /fapi/v1/klines; server time from the same API (/fapi/v1/time);
 /fapi/v1/exchangeInfo once at start. Public endpoints only: no API key, no orders, no DB, no engine, no Docker.
@@ -22,9 +22,12 @@ Run integrity
   WEIGHT_STOP_FRACTION of the limit; 10 consecutive failures (network error or HTTP 5xx).
 - A finished run writes DIR/COMPLETED with its record count. A run without it is INCOMPLETE in the analysis.
 - Clocks: every request records the wall clock (send_ms/recv_ms, used for the server-time interval) AND the
-  monotonic clock (mono_send_ms/mono_recv_ms, immune to NTP steps and clock changes). A wall-clock step is a
-  difference between the wall and monotonic elapsed times larger than CLOCK_STEP_TOL_MS plus CLOCK_SLEW_PPM of the
-  elapsed time (500 ppm is the kernel's maximum NTP slew, so a normal slew is never a step). Both values are in the
+  monotonic clock (mono_send_ms/mono_recv_ms, immune to NTP steps and clock changes). Each monotonic value is the
+  midpoint of two monotonic reads taken immediately before and after the wall read, and half their distance is
+  stored as its sampling uncertainty (mono_send_unc_ms/mono_recv_unc_ms): a pause of the process between the reads
+  widens the uncertainty instead of looking like a clock step. A wall-clock step is a difference between the wall
+  and monotonic elapsed times larger than CLOCK_STEP_TOL_MS plus both sampling uncertainties plus CLOCK_SLEW_PPM of
+  the elapsed time (500 ppm is the kernel's maximum NTP slew, so a normal slew is never a step). Both values are in the
   manifest. The method itself (offsets, windows, interval rule, two-read rule) is unchanged.
 - File seals: after manifest.json is written its sha256 is printed to stderr. COMPLETED and STOPPED carry
   "manifest_sha256 <hex> raw_sha256 <hex>" (raw.jsonl closed first; "none" if the file was never written); the
@@ -49,6 +52,13 @@ Measurement timing (methodology)
   EARLY; entirely after it: LATE; partly in, partly out: TIME_UNCERTAIN. Uncertain observations are never VALID.
   The order of these tests is fixed in classify_time() (a pure function, unit-tested at its boundaries). A
   non-finite or non-numeric time value is INVALID_TIME and makes the run FAILED.
+- Kline response body: HTTP 200 must carry a JSON array of arrays, each starting with an integer open time; the
+  target candle must appear at most once and match the Binance kline layout (kline_row_error): 12 fields; open
+  and close time integers with closeTime = openTime + interval - 1; open/high/low/close/volume/quote volume/taker
+  volumes decimal strings with finite values >= 0 (prices > 0); trades an integer >= 0. Anything else is
+  BAD_RESPONSE and makes the run FAILED (never VALID, never "no change").
+- Unreadable files (permission, a directory instead of a file, a file vanishing during the analysis) -> FAILED
+  with the reason, never a traceback.
 - CLOCK_STEP: if the wall clock stepped inside the kline request, inside the slot's /time request, or between the
   two, the observation is CLOCK_STEP and never VALID. Any wall-clock step anywhere in the run (between consecutive
   records too) makes the run at best INCOMPLETE.
@@ -104,7 +114,26 @@ def mono_ms():
 
 
 def sha256_file(path):
-    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+    """sha256 hex of a file, or None if it cannot be read (missing, permission, a directory, vanished)."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def file_error(path):
+    """None if path is a readable regular file, else a short reason."""
+    if not os.path.lexists(path):
+        return "missing"
+    if not os.path.isfile(path):
+        return "not a regular file"
+    try:
+        with open(path, "rb") as f:
+            f.read(1)
+    except OSError as e:
+        return "unreadable (%s)" % (e.strerror or type(e).__name__)
+    return None
 
 
 def num(x):
@@ -134,12 +163,65 @@ def classify_time(lo, hi, o, early_tol, window):
     return "VALID"
 
 
-def clock_step(w0, w1, m0, m1, tol_ms, ppm):
+def clock_step(w0, w1, m0, m1, tol_ms, ppm, unc_ms=0.0):
     """Pure. True if the wall clock (w) and the monotonic clock (m) disagree about the elapsed time w0->w1 / m0->m1
-    by more than tol_ms + ppm of the elapsed time. Non-finite input counts as a step (cannot be trusted)."""
-    if not all(num(x) for x in (w0, w1, m0, m1, tol_ms, ppm)):
+    by more than tol_ms + unc_ms (the summed sampling uncertainty of m0 and m1) + ppm of the elapsed time.
+    Non-finite or negative input counts as a step (cannot be trusted)."""
+    if not all(num(x) for x in (w0, w1, m0, m1, tol_ms, ppm, unc_ms)) or unc_ms < 0:
         return True
-    return abs((w1 - w0) - (m1 - m0)) > tol_ms + ppm * 1e-6 * abs(m1 - m0)
+    return abs((w1 - w0) - (m1 - m0)) > tol_ms + unc_ms + ppm * 1e-6 * abs(m1 - m0)
+
+
+def rec_clock_step(a, ea, b, eb, tol_ms, ppm):
+    """clock_step between record a's 'send'/'recv' edge (ea) and record b's edge (eb), with their sampling
+    uncertainties."""
+    return clock_step(a[ea + "_ms"], b[eb + "_ms"], a["mono_%s_ms" % ea], b["mono_%s_ms" % eb], tol_ms, ppm,
+                      a["mono_%s_unc_ms" % ea] + b["mono_%s_unc_ms" % eb])
+
+
+DEC = (1, 2, 3, 4, 5, 7, 9, 10)  # decimal-string fields of a Binance kline row; 1-4 are prices
+
+
+def kline_row_error(row, open_ms, interval_ms):
+    """Pure. None if row is a valid Binance USD-M kline for this open time and interval, else a short reason.
+    Layout: [openTime, open, high, low, close, volume, closeTime, quoteVol, trades, takerBase, takerQuote, ignore]."""
+    if not isinstance(row, list) or len(row) != 12:
+        return "kline row is not a list of 12 fields (%s)" % (len(row) if isinstance(row, list) else type(row).__name__)
+    if not _int(row[0]) or row[0] != open_ms:
+        return "open time %r is not the integer %d" % (row[0], open_ms)
+    if not _int(row[6]) or row[6] != open_ms + interval_ms - 1:
+        return "close time %r is not the integer %d" % (row[6], open_ms + interval_ms - 1)
+    for i in DEC:
+        if not isinstance(row[i], str):
+            return "field %d (%s) is not a decimal string: %r" % (i, FIELDS[i - 1], row[i])
+        try:
+            v = float(row[i])
+        except ValueError:
+            return "field %d (%s) is not a number: %r" % (i, FIELDS[i - 1], row[i])
+        if not math.isfinite(v) or v < 0 or (i <= 4 and v <= 0):
+            return "field %d (%s) out of range: %r" % (i, FIELDS[i - 1], row[i])
+    if not _int(row[8]) or row[8] < 0:
+        return "trades %r is not an integer >= 0" % (row[8],)
+    return None
+
+
+def kline_body_rows(body, open_ms, interval_ms):
+    """Pure. ('ok', row) / ('none', None) if the target candle is absent / ('bad', reason) for a malformed body."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return "bad", "body is not JSON"
+    if not isinstance(data, list):
+        return "bad", "body is not a JSON array"
+    if not all(isinstance(x, list) and x and _int(x[0]) for x in data):
+        return "bad", "body element is not an array starting with an integer open time"
+    rows = [x for x in data if x[0] == open_ms]
+    if not rows:
+        return "none", None
+    if len(rows) > 1:
+        return "bad", "target candle appears %d times" % len(rows)
+    err = kline_row_error(rows[0], open_ms, interval_ms)
+    return ("bad", err) if err else ("ok", rows[0])
 
 
 def _int(x):
@@ -156,9 +238,11 @@ def record_error(r):
             return "field %s missing or not %s" % (k, t.__name__)
     if not _int(r.get("seq")) or r["seq"] < 1:
         return "field seq missing or not a positive integer"
-    for k in ("send_ms", "recv_ms", "mono_send_ms", "mono_recv_ms"):
+    for k in ("send_ms", "recv_ms", "mono_send_ms", "mono_recv_ms", "mono_send_unc_ms", "mono_recv_unc_ms"):
         if not num(r.get(k)):
             return "field %s missing or not a finite number" % k
+    if r["mono_send_unc_ms"] < 0 or r["mono_recv_unc_ms"] < 0:
+        return "negative monotonic sampling uncertainty"
     if r["mono_recv_ms"] < r["mono_send_ms"]:
         return "monotonic clock runs backwards inside the request"
     for k in ("planned_ms", "lag_ms"):
@@ -204,7 +288,7 @@ def manifest_error(m):
 
 def seal_text(out):
     """'manifest_sha256 <hex|none> raw_sha256 <hex|none>' for the files as they are now."""
-    h = [sha256_file(os.path.join(out, f)) if os.path.exists(os.path.join(out, f)) else "none"
+    h = [(sha256_file(os.path.join(out, f)) or "unreadable") if os.path.lexists(os.path.join(out, f)) else "none"
          for f in ("manifest.json", "raw.jsonl")]
     return "manifest_sha256 %s raw_sha256 %s" % tuple(h)
 
@@ -256,8 +340,9 @@ class Probe:
         """One GET; returns (status, body, headers, send_ms, recv_ms, mono_send_ms, mono_recv_ms). Never raises for
         HTTP/network errors."""
         status, body, hdr = None, "", {}
-        m0 = mono_ms()
+        ma = mono_ms()  # monotonic reads bracket the wall read: midpoint = value, half-distance = uncertainty
         t0 = now_ms()
+        mb = mono_ms()
         try:
             req = urllib.request.Request(BASE + path, headers={"User-Agent": "r0-probe"})
             with urllib.request.urlopen(req, timeout=5) as r:
@@ -268,14 +353,17 @@ class Probe:
             hdr = {k: e.headers.get(k) for k in HDRS}
         except Exception as e:
             body = "ERR " + repr(e)
+        mc = mono_ms()
         t1 = now_ms()
-        return status, body, hdr, t0, t1, m0, mono_ms()
+        md = mono_ms()
+        return status, body, hdr, t0, t1, (ma + mb) / 2, (mc + md) / 2, (mb - ma) / 2, (md - mc) / 2
 
     def record(self, kind, path, planned_ms, res, extra):
-        status, body, hdr, t0, t1, m0, m1 = res
+        status, body, hdr, t0, t1, m0, m1, u0, u1 = res
         self.seq += 1
         rec = {"run_id": self.run_id, "seq": self.seq, "kind": kind, "path": path, "planned_ms": planned_ms,
-               "send_ms": round(t0, 1), "recv_ms": round(t1, 1), "mono_send_ms": round(m0, 3), "mono_recv_ms": round(m1, 3),
+               "send_ms": round(t0, 1), "recv_ms": round(t1, 1), "mono_send_ms": round(m0, 4), "mono_recv_ms": round(m1, 4),
+               "mono_send_unc_ms": round(u0, 4), "mono_recv_unc_ms": round(u1, 4),
                "lag_ms": None if planned_ms is None else round(t0 - planned_ms, 1),
                "status": status, "hdr": hdr, "body": body, **extra}
         self.raw.write(json.dumps(rec) + "\n")
@@ -319,7 +407,7 @@ class Probe:
             except Exception as e:
                 err = e
         # the raw.jsonl record holds the parsed summary; the full body is the file above
-        rec = self.record("exchangeInfo", "/fapi/v1/exchangeInfo", None, (status, json.dumps(summary), hdr) + tuple(res[3:7]), {})
+        rec = self.record("exchangeInfo", "/fapi/v1/exchangeInfo", None, (status, json.dumps(summary), hdr) + tuple(res[3:9]), {})
         if status != 200:
             self.check(rec)  # 403/418/429/Retry-After give their own reason
             raise Stop("exchangeInfo HTTP %s: not started" % status)
@@ -433,9 +521,13 @@ def analyze(a):
     out = a.out
     if not os.path.isdir(out):
         return fail_now(["directory %s does not exist" % out], out)
-    missing = [f for f in REQUIRED if not os.path.exists(os.path.join(out, f))]
+    missing = [f for f in REQUIRED if not os.path.lexists(os.path.join(out, f))]
     if missing:
         return fail_now(["required file(s) missing: %s" % ", ".join(missing)], out)
+    unread = ["%s %s" % (f, file_error(os.path.join(out, f))) for f in REQUIRED + ("COMPLETED", "STOPPED")
+              if os.path.lexists(os.path.join(out, f)) and file_error(os.path.join(out, f))]
+    if unread:
+        return fail_now(["file(s) not readable: %s" % "; ".join(unread)], out)
 
     # --- file seals FIRST, before anything is parsed (local integrity only; compare the printed hashes with the
     #     independently recorded ones)
@@ -488,14 +580,21 @@ def analyze(a):
     print("  base URL measured: %s" % m.get("base"))
     print("  exchangeInfo: limit %s/min, %s, raw sha256 %s" % (
         m["exchange_info"].get("request_weight_per_min"), m["exchange_info"].get("contract_types"), m["exchange_info"].get("raw_sha256")))
-    if sha256_file(os.path.join(out, "exchangeinfo-raw.json")) != m["exchange_info"].get("raw_sha256"):
+    ex_sha = sha256_file(os.path.join(out, "exchangeinfo-raw.json"))
+    if ex_sha is None or ex_sha != m["exchange_info"].get("raw_sha256"):
         failed.append("exchangeinfo-raw.json does not match the sha256 in the manifest")
     for fn in sorted(os.listdir(out)):
-        print("  file sha256 %s  %s" % (sha256_file(os.path.join(out, fn)), fn))
+        print("  file sha256 %s  %s" % (sha256_file(os.path.join(out, fn)) or "(not a readable file)", fn))
 
     # --- records, run_id, sequence
     recs, bad_lines = [], []
-    for i, l in enumerate(open(os.path.join(out, "raw.jsonl"))):
+    try:
+        raw_lines = open(os.path.join(out, "raw.jsonl"), encoding="utf-8", errors="strict").read().split("\n")
+    except (OSError, UnicodeDecodeError) as e:
+        return fail_now(["raw.jsonl not readable during the analysis: %r" % e], out)
+    if raw_lines and raw_lines[-1] == "":
+        raw_lines.pop()
+    for i, l in enumerate(raw_lines):
         try:
             r = json.loads(l)
         except Exception:
@@ -561,9 +660,9 @@ def analyze(a):
     by_seq = sorted(recs, key=lambda r: r["seq"])
     steps = [(a_["seq"], b_["seq"], round((b_["send_ms"] - a_["send_ms"]) - (b_["mono_send_ms"] - a_["mono_send_ms"]), 1))
              for a_, b_ in zip(by_seq, by_seq[1:])
-             if clock_step(a_["send_ms"], b_["send_ms"], a_["mono_send_ms"], b_["mono_send_ms"], ctol, cppm)]
+             if rec_clock_step(a_, "send", b_, "send", ctol, cppm)]
     steps += [(r["seq"], r["seq"], round((r["recv_ms"] - r["send_ms"]) - (r["mono_recv_ms"] - r["mono_send_ms"]), 1))
-              for r in by_seq if clock_step(r["send_ms"], r["recv_ms"], r["mono_send_ms"], r["mono_recv_ms"], ctol, cppm)]
+              for r in by_seq if rec_clock_step(r, "send", r, "recv", ctol, cppm)]
     offs = [r["send_ms"] - r["mono_send_ms"] for r in by_seq]
     print("clock: wall - monotonic offset range over the run %s ms; wall-clock steps detected %d %s" % (
         round(max(offs) - min(offs), 1) if offs else None, len(steps), steps[:5]))
@@ -599,7 +698,7 @@ def analyze(a):
     seen_closes = {r["close_ms"] for r in recs if r.get("close_ms")}
     missing_closes = [c for c in closes if c not in seen_closes]
 
-    classes, obs, expected, widths = {}, {}, 0, []
+    classes, obs, expected, widths, bad_resp = {}, {}, 0, [], []
     for c in closes:
         for s, iv, ot in targets_of(c, symbols):
             for o in offsets:
@@ -610,22 +709,19 @@ def analyze(a):
                 elif r.get("status") != 200:
                     cls = "HTTP_ERROR"
                 else:
-                    try:
-                        rows = [x for x in json.loads(r["body"]) if x[0] == ot]
-                    except Exception:
-                        rows = None
-                    if rows is None:
-                        cls = "HTTP_ERROR"
-                    elif not rows:
+                    kind_, row = kline_body_rows(r["body"], ot, H if iv == "1h" else H4)
+                    if kind_ == "bad":
+                        cls = "BAD_RESPONSE"
+                        bad_resp.append("seq %d %s %s +%ds: %s" % (r["seq"], s, iv, o, row))
+                    elif kind_ == "none":
                         cls = "NO_CANDLE"
                     elif not time_b.get((c, o)):
                         cls = "NO_SERVER_TIME"
                     else:
                         off_lo, off_hi = time_b[(c, o)]
                         tr = time_rec[(c, o)]
-                        if (clock_step(r["send_ms"], r["recv_ms"], r["mono_send_ms"], r["mono_recv_ms"], ctol, cppm)
-                                or clock_step(tr["send_ms"], tr["recv_ms"], tr["mono_send_ms"], tr["mono_recv_ms"], ctol, cppm)
-                                or clock_step(tr["send_ms"], r["send_ms"], tr["mono_send_ms"], r["mono_send_ms"], ctol, cppm)):
+                        if (rec_clock_step(r, "send", r, "recv", ctol, cppm) or rec_clock_step(tr, "send", tr, "recv", ctol, cppm)
+                                or rec_clock_step(tr, "send", r, "send", ctol, cppm)):
                             classes["CLOCK_STEP"] = classes.get("CLOCK_STEP", 0) + 1
                             continue
                         lo, hi = obs_interval(r.get("send_ms"), r.get("recv_ms"), off_lo, off_hi, c)
@@ -633,9 +729,11 @@ def analyze(a):
                         if cls != "INVALID_TIME":
                             widths.append(round(hi - lo, 3))
                         if cls == "VALID":
-                            obs.setdefault((s, iv, ot), {})[o] = (round((lo + hi) / 2, 3), tuple(rows[0][1:11]))
+                            obs.setdefault((s, iv, ot), {})[o] = (round((lo + hi) / 2, 3), tuple(row[1:11]))
                 classes[cls] = classes.get(cls, 0) + 1
     valid = classes.get("VALID", 0)
+    if bad_resp:
+        failed.append("%d kline responses fail the Binance kline schema (BAD_RESPONSE; first %s)" % (len(bad_resp), bad_resp[:2]))
     if classes.get("CLOCK_STEP"):
         problems.append("%d observations with a wall-clock step around them (CLOCK_STEP, not VALID)" % classes["CLOCK_STEP"])
     if classes.get("INVALID_TIME"):
