@@ -7,6 +7,8 @@ Binance USDⓈ-M futures bot (long + short) with a proven out-of-sample edge, ru
 - 2026-12-06 OWNER RULE (standing): commit and push to the working branch are allowed without asking each time; DEPLOY is forbidden without the owner's explicit approval (also: no merge to main, no VPS/container change, no real-money mode). R0 VPS run, engine fix and shadow still need separate approval.
 - 2026-12-06 OWNER: dashboard login removed (no username/password; read-only page, noindex, no write endpoints). Owner was told it is then open to anyone with the URL. Needs deploy (separate approval) to take effect.
 - 2026-12-06 OWNER: 48 h R0 VPS run approved (procedure in docs/research/2026-12-gc-signal-check/R0_VPS_RUNBOOK.md, compose scripts/r0/r0-probe.compose.yml).
+- 2026-12-06 20:33 UTC DEPLOYED (owner "Deploy et"): IMAGE_TAG 0496ae9 -> 57591ebd940b0f2bd24e06b3abda80963b2af68b (main = 0496ae9 + dashboard without login only; branch engine/backup work NOT included). Env unchanged apart from IMAGE_TAG (DASHBOARD_PASSWORD left, now ignored). All services healthy, migrate/report OK, kill switch off. Rollback: IMAGE_TAG=0496ae9506854ff6c8c208c9fd55e6a62a29a2cf.
+- 2026-12-06 19:54 UTC R0 started as VPS project r0-probe (run 20261206T195454Z-a0b5205a, script sha OK, start manifest sha256 dad198de07b2056b6e52f777ded066689881c7fd2df95aeeb9342a242ff8d7ec); ends ~2026-12-08 20:05 UTC.
 - 2026-11-17: Rewrite instead of repairing `dailytradingbot` (see `docs/legacy-review.md`).
 - 2026-11-17: TypeScript + Postgres + Docker Compose on the VPS; Lovable/Supabase dropped.
 - 2026-11-17: Futures, long + short, isolated margin, one-way mode. Max 5x leverage, max 2% risk/trade enforced in config.
