@@ -244,14 +244,12 @@ services:
       retries: 3
       start_period: 3m
 
-  # Operations dashboard (read-only; HTTP Basic auth, DASHBOARD_PASSWORD >= 16 chars is mandatory: the container exits without it) for all engines, served over HTTPS by the
+  # Operations dashboard (read-only, no login: owner decision 2026-12-06) for all engines, served over HTTPS by the
   # traefik project (Let's Encrypt) at DASHBOARD_HOST; also on 127.0.0.1:8090 for an SSH tunnel.
   dashboard:
     <<: [*node, *api_common]
     command: ["node", "dist/cli/dashboard.js"]
     environment:
-      DASHBOARD_USER: ${DASHBOARD_USER:-admin}
-      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
       DASH_DB_A: *db_a
       DASH_DB_GC: *db_gc
       DASH_DB_TS: *db_ts
