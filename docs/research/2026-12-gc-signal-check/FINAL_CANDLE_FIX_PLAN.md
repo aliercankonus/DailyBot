@@ -263,3 +263,100 @@ Status:
 
 - **Script:** `step3/r0/r0_probe.py`, 251 lines, sha256 `49e2b96e011259ad958404bc98d9e064da03dc2614680895ef622a0b345909a8`.
 - Not run on the VPS. Waiting for the owner's decision on R3.1.
+
+---------------------------------------------------------------------------------------------------
+# Revision 4: R0 probe v2 after the owner's code review (2026-12-06)
+- **Scope:** scratchpad only. Not run on the VPS; no request to Binance; no engine, DB, container, deploy, commit or push.
+- **Script:** `step3/r0/r0_probe.py` v2, 433 lines, sha256 `8a9884d1c26a7f934d03e70c22ee65b2bd85e43968e95f2a95302fe031dff51e`.
+- **Tests:** `step3/r0test/mock.py` + `runtests.sh`; results in `step3/r0test/RESULTS.txt`.
+
+## Fixes
+| # | Finding | Fix |
+|---|---|---|
+| 1 | an incomplete run could look successful | `analyze` ends with **INTEGRITY: PASS / INCOMPLETE / FAILED** (exit 0/1/2): FAILED = STOPPED, foreign or mixed run_id, no manifest; INCOMPLETE = no COMPLETED marker, a planned close with no record, a candle without a valid reference, or VALID < 95% of the expected observations |
+| 2 | silent fall back to the local clock | an observation without a successful `/time` read in the same slot is **NO_SERVER_TIME** and excluded |
+| 3 | late reads not in the verdict | every request has its own planned time, `send_ms` and `lag_ms`; a kline sent > 1,000 ms after plan is **LATE** and excluded |
+| 4 | HTTP 5xx not counted | 10 consecutive failures (network error **or 5xx**) stop the run |
+| 5 | missing weight header skipped the check | any response without a valid integer `X-MBX-USED-WEIGHT-1M` stops the run |
+| 6 | exchangeInfo not raw | the original response is kept verbatim in `exchangeinfo-raw.json` (sha256 in the manifest); the parsed summary is separate |
+| A | +600 s treated as final | named **REFERENCE_SNAPSHOT**; **STILL_CHANGING_AT_REFERENCE** when the +300 s read differs from it; a fixed line "FINALITY: NOT PROVEN by R0" in every analysis |
+| B | the lag of the /time call reused for klines | the lag is computed per request against the slot's planned time |
+| C | old files mixed into a new run | a run refuses a non-empty directory; every record carries a unique `run_id`; STOPPED/COMPLETED from another run make it FAILED |
+| D | default limit used when exchangeInfo failed | no start without a valid REQUEST_WEIGHT/MINUTE limit and PERPETUAL contracts |
+| E | the two-read rule accepted a read before the close | both reads must be VALID and after the close in server time; accepted pairs and **unique candles** wrongly accepted are reported separately |
+| 8 | states not separated | MISSING / HTTP_ERROR / NO_CANDLE / NO_SERVER_TIME / LATE / BEFORE_CLOSE / VALID per expected observation; STOPPED reason; planned closes without a record |
+
+- **Observation classes:**
+  - The expected observations are planned closes × targets × offsets.
+  - An observation is VALID only if all hold: HTTP 200 with the target candle in the body, server time known for the slot, sent ≤ 1 s late, and taken after the close.
+- **Files per run:** `manifest.json` (run_id, script sha256, parameters, planned closes, exchangeInfo summary), `exchangeinfo-raw.json`, `raw.jsonl` (every request, full body), `COMPLETED` or `STOPPED`.
+
+## Test scenarios (scaled schedule: offsets 0..10 s, reference +10 s, near +8 s, rule later ≥ 4 s, gap ≥ 2 s)
+See RESULTS.txt; summary in the owner report.
+
+---------------------------------------------------------------------------------------------------
+# Revision 5: R0 probe v3 after the owner's second review (2026-12-06)
+- **Script:** `step3/r0/r0_probe.py` v3, 512 lines, sha256 `47c2393f7bc1a354ed3b6c2ca9610af69e799ab36baffd7b15723cae198ec70a`.
+- **Tests:**
+  - `r0test/mock.py` (sha256 74c4a27a…4e68);
+  - `r0test/runtests.sh` (sha256 07c0edfd…dd41), CLI only;
+  - output in `r0test/RESULTS.txt`.
+  - 42 scenarios, all with the expected outcome.
+- **Not done:** VPS, Binance, engine, DB, container, deploy, commit and push all untouched.
+
+| Review item | Change |
+|---|---|
+| 1 `--base` not applied | v2 already had `if a.base: BASE = a.base` at the end of the file (module level, so it rebinds the global). To make it provable, v3 writes the base URL into the manifest, prints it at start and in the analysis, and the test shows the mock's own request count equal to the raw.jsonl record count (29 = 29) |
+| 2 early requests valid | an observation must fall in its slot window [o − 0.25 s, o + 1.5 s] (server time); earlier = **EARLY**, later = **LATE** |
+| 3 "no change" from a single read | a candle with only the reference read valid is **INSUFFICIENT_COMPARISON**, excluded from "no change observed", and makes the run INCOMPLETE |
+| 4 parameters | hours > 0, ≥ 2 offsets, integers ≥ 0, strictly increasing, checked before any request (no directory created); "no close in the window" stops the run; analysis re-checks the manifest; zero expected observations → FAILED |
+| 5 missing files | manifest.json, raw.jsonl and exchangeinfo-raw.json are required → controlled FAILED; the exchangeInfo raw file must match its sha256 in the manifest |
+| 6 completion count | COMPLETED (and STOPPED) carry the record count; the analysis checks it against raw.jsonl and the max seq; sequence gaps and duplicates → FAILED |
+| 7 sequential requests and LATE | after the slot's /time read, all kline reads of the slot are sent **in parallel**, so 4 targets at a 4h close are not delayed by each other. Validity uses the **observed** server time of each kline (request midpoint + slot offset − close) against the slot window, not the send order. A slot that starts late because the previous one overran is LATE (seen in the `kline_delay` test: 6 LATE) |
+
+**Methodology** (also in the script header):
+- one slot per close and offset:
+  1. the /time read at server time close + o;
+  2. then the kline reads, sent in parallel;
+- each observation is dated in server time with that slot's /time offset;
+- the comparison uses the actual observed time;
+- the window only decides whether the observation belongs to its planned slot.
+
+## Revision 6 (2026-12-06): R0 v4, owner's v3 review
+
+| Owner item | v4 change |
+|---|---|
+| rule_settle / rule_gap | (In v3 they were defined as CLI options, so there was no runtime error.) As the owner prefers: the whole method (offsets, early_tol, window, rule settle/gap, min valid share) is written to the manifest at run time; `analyze` has its own sub-command with only `--out`, reads the method ONLY from the manifest and re-validates it. Passing a method argument to analyze is rejected (exit 2). |
+| Clock uncertainty | Slot offset interval [serverTime − recv − 1 ms, serverTime − send + 1 ms]; observation interval [k_send + off_lo − close, k_recv + off_hi − close]. VALID only if the whole interval is after the close and inside [o − 0.25 s, o + 1.5 s]; partly outside → TIME_UNCERTAIN (never VALID). Interval widths (median/p99/max) printed. Comparisons use the interval midpoint. |
+| Logical duplicates | A second kline record with the same (close_ms, offset_s, symbol, interval), or a second /time record for the same slot, makes the run FAILED with the keys listed; nothing is silently overwritten. |
+| NaN / inf / invalid | `check_params` uses `math.isfinite` for hours, rule settle/gap, window, early_tol (and min valid share at analysis); applied before a run (nothing created) and to the manifest at analysis (FAILED). Non-integer offsets rejected cleanly. |
+| Tests | 56 CLI scenarios (42 old + 14 new: time_uncertain, hours nan/inf, settle nan, gap −1/inf, text offsets, 5 manifest tampers, kline and time logical duplicates). Helper `r0test/tamper.py` edits copies only. |
+
+Still: FINALITY is NOT PROVEN by R0; the VPS run needs separate approval.
+
+## Revision 7 (2026-12-06): R0 v5, owner items A (file seals) and B (boundary tests)
+
+- A. After manifest.json is written its sha256 goes to stderr. COMPLETED and STOPPED carry
+  `manifest_sha256 <hex> raw_sha256 <hex>` (raw.jsonl closed first); the same line goes to stderr. The manifest does
+  not contain its own hash. `analyze` recomputes both, prints them, and is FAILED on a missing or different seal.
+  The local seal is not a signature: a forger who edits a file and its seal passes it (test `forged_resealed`);
+  the owner records both hashes independently after the VPS run and compares them before the analysis.
+- B. Classification moved unchanged into the pure functions `obs_interval()` and `classify_time()`; order of tests
+  unchanged. 22 deterministic boundary cases (run twice, identical output). Added guard: a non-finite / non-numeric
+  time value or lo > hi is INVALID_TIME and makes the run FAILED (before v5 a NaN time passed every comparison as
+  False and would have been VALID).
+- Tests: 63 CLI scenarios (56 previous, no regression in exit code or integrity status; 7 new seal/NaN scenarios)
+  plus the 22 boundary cases.
+
+## Revision 8 (2026-12-06): R0 v6, owner's v5 review (MAJOR-01..03)
+
+- MAJOR-01 clocks: every request records wall (send/recv_ms) and monotonic (mono_send/recv_ms) times. A wall-clock
+  step = |Δwall − Δmono| > 5 ms + 500 ppm·Δmono (500 ppm = kernel maximum NTP slew). Checked inside each request,
+  between the slot's /time and kline reads (observation → CLOCK_STEP, never VALID) and between consecutive records
+  (run → at best INCOMPLETE). Both tolerances are in the manifest and validated. classify_time, offsets, windows and
+  the two-read rule are unchanged.
+- MAJOR-02 analyzer: seals checked before anything is parsed (mismatch → FAILED at once); manifest structure
+  (manifest_error) and every raw line (record_error: object, types, kind fields, monotonic not backwards) validated;
+  no traceback on `[]`, text or missing fields. `main(argv)` added so a test wrapper can run the real code.
+- MAJOR-03 tests: runtests.sh asserts exit codes, INTEGRITY and a message for every scenario and exits 1 on any
+  failure; test_classify.py (53 pure unit cases) included; clockjump.py steps the wall clock ±800 ms in a real run.

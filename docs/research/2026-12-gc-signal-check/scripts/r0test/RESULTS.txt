@@ -1,0 +1,422 @@
+script sha256 6542cd88cf84a2428ebb8d734b67d90fdf6f18f0176cd5f7b5713d85c8d96897
+=== normal run; --base reaches the mock; request count = records; analyze completes; seals
+ok
+  PASS ok                         run_rc       = 0
+  PASS ok                         analyze_rc   = 0
+  PASS ok                         INTEGRITY    = PASS
+  PASS ok                         message      /expected kline observations [0-9]+: \{'VALID': [0-9]+\}/
+  PASS ok                         manifest_base = http://127.0.0.1:8901
+  PASS ok                         served=records = 29
+  PASS ok                         completed=recs = 29
+  PASS ok                         message      /^manifest.json sha256 [0-9a-f]{64}/
+  PASS ok                         message      /^COMPLETED: manifest_sha256 [0-9a-f]{64} raw_sha256 [0-9a-f]{64}/
+  PASS ok                         message      /file seal COMPLETED: raw.jsonl matches/
+  PASS ok                         message      /wall-clock steps detected 0/
+  PASS ok                         message      /^FINALITY: NOT PROVEN by R0/
+  PASS ok                         analyze_with_method_arg = 2
+  mock served 29; raw.jsonl 29 records; method (from the manifest): offsets [0, 1, 2, 3, 4, 5, 6, 8, 10]; window [o-0.25s, o+1.5s]; two-read rule later >= 4s, gap >= 2s; min valid 0.95; clock step > 5 ms + 500 ppm
+=== pure unit tests (classify_time/obs_interval boundaries, clock_step, schemas), run twice
+    ok   hi = 0                             lo=-1.0   hi=0.0    o=0 -> BEFORE_CLOSE   (expected BEFORE_CLOSE)
+    ok   lo = hi = 0                        lo=0.0    hi=0.0    o=0 -> BEFORE_CLOSE   (expected BEFORE_CLOSE)
+    ok   lo = 0, hi > 0 (o = 0)             lo=0.0    hi=0.5    o=0 -> TIME_UNCERTAIN (expected TIME_UNCERTAIN)
+    ok   lo < 0 < hi (o = 0)                lo=-0.1   hi=0.5    o=0 -> TIME_UNCERTAIN (expected TIME_UNCERTAIN)
+    ok   hi = w_lo, positive width          lo=4.5    hi=4.75   o=5 -> TIME_UNCERTAIN (expected TIME_UNCERTAIN)
+    ok   hi just below w_lo                 lo=4.5    hi=4.74   o=5 -> EARLY          (expected EARLY)
+    ok   lo = w_lo, hi inside               lo=4.75   hi=5.0    o=5 -> VALID          (expected VALID)
+    ok   lo = hi = w_lo                     lo=4.75   hi=4.75   o=5 -> VALID          (expected VALID)
+    ok   hi = w_hi, lo inside               lo=6.0    hi=6.5    o=5 -> VALID          (expected VALID)
+    ok   lo = hi = w_hi                     lo=6.5    hi=6.5    o=5 -> VALID          (expected VALID)
+    ok   lo = w_hi, hi outside              lo=6.5    hi=6.75   o=5 -> TIME_UNCERTAIN (expected TIME_UNCERTAIN)
+    ok   lo just above w_hi                 lo=6.51   hi=6.6    o=5 -> LATE           (expected LATE)
+    ok   interval wider than the window     lo=4.7    hi=6.6    o=5 -> TIME_UNCERTAIN (expected TIME_UNCERTAIN)
+    ok   lo NaN                             lo=nan    hi=5.0    o=5 -> INVALID_TIME   (expected INVALID_TIME)
+    ok   hi NaN                             lo=5.0    hi=nan    o=5 -> INVALID_TIME   (expected INVALID_TIME)
+    ok   hi +inf                            lo=5.0    hi=inf    o=5 -> INVALID_TIME   (expected INVALID_TIME)
+    ok   lo -inf                            lo=-inf   hi=5.0    o=5 -> INVALID_TIME   (expected INVALID_TIME)
+    ok   lo > hi (impossible interval)      lo=5.2    hi=5.1    o=5 -> INVALID_TIME   (expected INVALID_TIME)
+    ok   interval arithmetic                -> (0.995, 1.013)
+    ok   serverTime NaN -> NaN offsets      -> (nan, nan)
+    ok   send_ms missing (None)             -> (nan, nan)
+    ok   recv_ms text                       -> (nan, nan)
+    ok   clock_step no step                        -> False (expected False)
+    ok   clock_step 4.9 ms difference over 0 s     -> False (expected False)
+    ok   clock_step 5.1 ms difference over 0 s     -> True (expected True)
+    ok   clock_step exactly at tolerance (5 ms)    -> False (expected False)
+    ok   clock_step slew 500 ppm over 3000 s ok    -> False (expected False)
+    ok   clock_step slew 501 ppm over 3000 s + 5ms -> True (expected True)
+    ok   clock_step forward step +800 ms           -> True (expected True)
+    ok   clock_step backward step -800 ms          -> True (expected True)
+    ok   clock_step NaN wall time                  -> True (expected True)
+    ok   record_error valid kline record           -> None
+    ok   record_error a list                       -> not an object (list)
+    ok   record_error a number                     -> not an object (int)
+    ok   record_error seq as text                  -> field seq missing or not a positive integer
+    ok   record_error seq 0                        -> field seq missing or not a positive integer
+    ok   record_error seq true                     -> field seq missing or not a positive integer
+    ok   record_error recv_ms missing              -> field recv_ms missing or not a finite number
+    ok   record_error send_ms NaN                  -> field send_ms missing or not a finite number
+    ok   record_error mono missing                 -> field mono_send_ms missing or not a finite number
+    ok   record_error mono backwards               -> monotonic clock runs backwards inside the request
+    ok   record_error status text                  -> field status not an integer
+    ok   record_error hdr list                     -> field hdr not an object
+    ok   record_error unknown kind                 -> unknown kind 'x'
+    ok   record_error interval 5m                  -> kline record: symbol or interval invalid
+    ok   record_error close_ms float               -> kline record: field close_ms missing or not an integer
+    ok   record_error time record, start read      -> None
+    ok   record_error time record, half null       -> time record: close_ms/offset_s must both be integers or both null
+    ok   manifest_error valid manifest             -> None
+    ok   manifest_error a list                     -> not an object
+    ok   manifest_error exchange_info text         -> exchange_info missing or not an object
+    ok   manifest_error planned_closes floats      -> planned_closes missing or not integers
+    ok   manifest_error symbols empty              -> symbols missing or not strings
+    unit tests: 53 cases, 0 failed
+  PASS unit                       rc_first     = 0
+  PASS unit                       rc_second    = 0
+  PASS unit                       determinism  = identical
+=== protocol and safety (run must stop with exit 3; analysis FAILED)
+429
+  PASS 429                        run_rc       = 3
+  PASS 429                        analyze_rc   = 2
+  PASS 429                        INTEGRITY    = FAILED
+  PASS 429                        message      /HTTP 429/
+  PASS 429                        message      /raw_sha256 [0-9a-f]{64}/
+418
+  PASS 418                        run_rc       = 3
+  PASS 418                        analyze_rc   = 2
+  PASS 418                        INTEGRITY    = FAILED
+  PASS 418                        message      /HTTP 418/
+  PASS 418                        message      /raw_sha256 [0-9a-f]{64}/
+403
+  PASS 403                        run_rc       = 3
+  PASS 403                        analyze_rc   = 2
+  PASS 403                        INTEGRITY    = FAILED
+  PASS 403                        message      /HTTP 403/
+  PASS 403                        message      /raw_sha256 [0-9a-f]{64}/
+retry
+  PASS retry                      run_rc       = 3
+  PASS retry                      analyze_rc   = 2
+  PASS retry                      INTEGRITY    = FAILED
+  PASS retry                      message      /Retry-After=30/
+  PASS retry                      message      /raw_sha256 [0-9a-f]{64}/
+5xx
+  PASS 5xx                        run_rc       = 3
+  PASS 5xx                        analyze_rc   = 2
+  PASS 5xx                        INTEGRITY    = FAILED
+  PASS 5xx                        message      /10 consecutive failures/
+  PASS 5xx                        message      /raw_sha256 [0-9a-f]{64}/
+weight_high
+  PASS weight_high                run_rc       = 3
+  PASS weight_high                analyze_rc   = 2
+  PASS weight_high                INTEGRITY    = FAILED
+  PASS weight_high                message      /used weight 1300/
+  PASS weight_high                message      /raw_sha256 [0-9a-f]{64}/
+weight_missing
+  PASS weight_missing             run_rc       = 3
+  PASS weight_missing             analyze_rc   = 2
+  PASS weight_missing             INTEGRITY    = FAILED
+  PASS weight_missing             message      /header missing or invalid \(None\)/
+  PASS weight_missing             message      /raw_sha256 [0-9a-f]{64}/
+weight_bad
+  PASS weight_bad                 run_rc       = 3
+  PASS weight_bad                 analyze_rc   = 2
+  PASS weight_bad                 INTEGRITY    = FAILED
+  PASS weight_bad                 message      /invalid \('abc'\)/
+  PASS weight_bad                 message      /raw_sha256 [0-9a-f]{64}/
+exinfo_500
+  PASS exinfo_500                 run_rc       = 3
+  PASS exinfo_500                 analyze_rc   = 2
+  PASS exinfo_500                 INTEGRITY    = FAILED
+  PASS exinfo_500                 message      /exchangeInfo HTTP 500/
+  PASS exinfo_500                 message      /raw_sha256 [0-9a-f]{64}/
+exinfo_nolimit
+  PASS exinfo_nolimit             run_rc       = 3
+  PASS exinfo_nolimit             analyze_rc   = 2
+  PASS exinfo_nolimit             INTEGRITY    = FAILED
+  PASS exinfo_nolimit             message      /REQUEST_WEIGHT/MINUTE limit/
+  PASS exinfo_nolimit             message      /raw_sha256 [0-9a-f]{64}/
+spotinfo
+  PASS spotinfo                   run_rc       = 3
+  PASS spotinfo                   analyze_rc   = 2
+  PASS spotinfo                   INTEGRITY    = FAILED
+  PASS spotinfo                   message      /not USD-M perpetuals/
+  PASS spotinfo                   message      /raw_sha256 [0-9a-f]{64}/
+=== observation quality
+time_fail
+  PASS time_fail                  run_rc       = 0
+  PASS time_fail                  analyze_rc   = 1
+  PASS time_fail                  INTEGRITY    = INCOMPLETE
+  PASS time_fail                  message      /'NO_SERVER_TIME': [1-9]/
+time_skew_early
+  PASS time_skew_early            run_rc       = 0
+  PASS time_skew_early            analyze_rc   = 1
+  PASS time_skew_early            INTEGRITY    = INCOMPLETE
+  PASS time_skew_early            message      /'EARLY': [1-9]/
+time_uncertain
+  PASS time_uncertain             run_rc       = 0
+  PASS time_uncertain             analyze_rc   = 1
+  PASS time_uncertain             INTEGRITY    = INCOMPLETE
+  PASS time_uncertain             message      /'TIME_UNCERTAIN': [1-9]/
+kline_delay
+  PASS kline_delay                run_rc       = 0
+  PASS kline_delay                analyze_rc   = 1
+  PASS kline_delay                INTEGRITY    = INCOMPLETE
+  PASS kline_delay                message      /'LATE': [1-9]/
+kline_missing
+  PASS kline_missing              run_rc       = 0
+  PASS kline_missing              analyze_rc   = 1
+  PASS kline_missing              INTEGRITY    = INCOMPLETE
+  PASS kline_missing              message      /'NO_CANDLE': [1-9]/
+slow
+  PASS slow                       run_rc       = 0
+  PASS slow                       analyze_rc   = 0
+  PASS slow                       INTEGRITY    = PASS
+  PASS slow                       message      /\{'VALID': [0-9]+\}/
+only_ref
+  PASS only_ref                   run_rc       = 0
+  PASS only_ref                   analyze_rc   = 1
+  PASS only_ref                   INTEGRITY    = INCOMPLETE
+  PASS only_ref                   message      /INSUFFICIENT_COMPARISON [1-9]/
+change_at_ref
+  PASS change_at_ref              run_rc       = 0
+  PASS change_at_ref              analyze_rc   = 0
+  PASS change_at_ref              INTEGRITY    = PASS
+  PASS change_at_ref              message      /STILL_CHANGING_AT_REFERENCE .*: [1-9]/
+plateau
+  PASS plateau                    run_rc       = 0
+  PASS plateau                    analyze_rc   = 0
+  PASS plateau                    INTEGRITY    = PASS
+  PASS plateau                    message      /differing from the reference [1-9][0-9]* pairs/
+=== wall-clock steps during a real run (monotonic clock untouched; wrapper clockjump.py)
+clock_jump_fwd
+  PASS clock_jump_fwd             run_rc       = 0
+  PASS clock_jump_fwd             analyze_rc   = 1
+  PASS clock_jump_fwd             INTEGRITY    = INCOMPLETE
+  PASS clock_jump_fwd             message      /wall clock stepped [1-9]/
+clock_jump_back
+  PASS clock_jump_back            run_rc       = 0
+  PASS clock_jump_back            analyze_rc   = 1
+  PASS clock_jump_back            INTEGRITY    = INCOMPLETE
+  PASS clock_jump_back            message      /wall clock stepped [1-9]/
+clock_jump_small
+  PASS clock_jump_small           run_rc       = 0
+  PASS clock_jump_small           analyze_rc   = 0
+  PASS clock_jump_small           INTEGRITY    = PASS
+  PASS clock_jump_small           message      /wall-clock steps detected 0/
+=== start-up and run level
+noserver
+  PASS noserver                   run_rc       = 3
+  PASS noserver                   message      /exchangeInfo HTTP None/
+hours0
+  PASS hours0                     run_rc       = 1
+  PASS hours0                     dir_created  = no
+  PASS hours0                     message      /hours must be finite/
+offsets_one
+  PASS offsets_one                run_rc       = 1
+  PASS offsets_one                dir_created  = no
+  PASS offsets_one                message      /at least two offsets/
+offsets_dup
+  PASS offsets_dup                run_rc       = 1
+  PASS offsets_dup                dir_created  = no
+  PASS offsets_dup                message      /unique and strictly/
+offsets_desc
+  PASS offsets_desc               run_rc       = 1
+  PASS offsets_desc               dir_created  = no
+  PASS offsets_desc               message      /unique and strictly/
+offsets_neg
+  PASS offsets_neg                run_rc       = 1
+  PASS offsets_neg                dir_created  = no
+  PASS offsets_neg                message      /integers >= 0/
+hours_nan
+  PASS hours_nan                  run_rc       = 1
+  PASS hours_nan                  dir_created  = no
+  PASS hours_nan                  message      /got nan/
+hours_inf
+  PASS hours_inf                  run_rc       = 1
+  PASS hours_inf                  dir_created  = no
+  PASS hours_inf                  message      /got inf/
+settle_nan
+  PASS settle_nan                 run_rc       = 1
+  PASS settle_nan                 dir_created  = no
+  PASS settle_nan                 message      /rule settle/
+gap_neg
+  PASS gap_neg                    run_rc       = 1
+  PASS gap_neg                    dir_created  = no
+  PASS gap_neg                    message      /rule gap/
+gap_inf
+  PASS gap_inf                    run_rc       = 1
+  PASS gap_inf                    dir_created  = no
+  PASS gap_inf                    message      /rule gap/
+offsets_text
+  PASS offsets_text               run_rc       = 1
+  PASS offsets_text               dir_created  = no
+  PASS offsets_text               message      /must be integers/
+no_close
+  PASS no_close                   run_rc       = 3
+  PASS no_close                   message      /no hourly close/
+killed
+  PASS killed                     analyze_rc   = 1
+  PASS killed                     INTEGRITY    = INCOMPLETE
+  PASS killed                     message      /no COMPLETED marker/
+  PASS killed                     message      /file seal: not verifiable \(no end marker\)/
+serverdies
+  PASS serverdies                 run_rc       = 3
+  PASS serverdies                 analyze_rc   = 2
+  PASS serverdies                 INTEGRITY    = FAILED
+  PASS serverdies                 message      /consecutive failures/
+existing_dir
+  PASS existing_dir               run_rc       = 1
+  PASS existing_dir               message      /refusing to start/
+=== tampered copies of out/ok. t = seal left as it was (must be rejected early on the seal);
+    tr = file AND seal rewritten (a forger), so the checks behind the seal are exercised
+manifest_value_changed
+  PASS manifest_value_changed     analyze_rc   = 2
+  PASS manifest_value_changed     INTEGRITY    = FAILED
+  PASS manifest_value_changed     message      /manifest.json changed after the run/
+manifest_reformatted
+  PASS manifest_reformatted       analyze_rc   = 2
+  PASS manifest_reformatted       INTEGRITY    = FAILED
+  PASS manifest_reformatted       message      /manifest.json changed after the run/
+raw_value_changed
+  PASS raw_value_changed          analyze_rc   = 2
+  PASS raw_value_changed          INTEGRITY    = FAILED
+  PASS raw_value_changed          message      /raw.jsonl changed after the run/
+raw_list_line_unsealed
+  PASS raw_list_line_unsealed     analyze_rc   = 2
+  PASS raw_list_line_unsealed     INTEGRITY    = FAILED
+  PASS raw_list_line_unsealed     message      /nothing was parsed: files rejected on the seal/
+seal_missing
+  PASS seal_missing               analyze_rc   = 2
+  PASS seal_missing               INTEGRITY    = FAILED
+  PASS seal_missing               message      /COMPLETED has no manifest.json seal/
+stopped_manifest_changed
+  PASS stopped_manifest_changed   analyze_rc   = 2
+  PASS stopped_manifest_changed   INTEGRITY    = FAILED
+  PASS stopped_manifest_changed   message      /manifest.json changed after the run: STOPPED seal/
+stale_STOPPED
+  PASS stale_STOPPED              analyze_rc   = 2
+  PASS stale_STOPPED              INTEGRITY    = FAILED
+  PASS stale_STOPPED              message      /STOPPED has no manifest.json seal/
+no_raw
+  PASS no_raw                     analyze_rc   = 2
+  PASS no_raw                     INTEGRITY    = FAILED
+  PASS no_raw                     message      /required file\(s\) missing: raw.jsonl/
+no_manifest
+  PASS no_manifest                analyze_rc   = 2
+  PASS no_manifest                INTEGRITY    = FAILED
+  PASS no_manifest                message      /required file\(s\) missing: manifest.json/
+no_exinfo_raw
+  PASS no_exinfo_raw              analyze_rc   = 2
+  PASS no_exinfo_raw              INTEGRITY    = FAILED
+  PASS no_exinfo_raw              message      /missing: exchangeinfo-raw.json/
+exinfo_changed
+  PASS exinfo_changed             analyze_rc   = 2
+  PASS exinfo_changed             INTEGRITY    = FAILED
+  PASS exinfo_changed             message      /exchangeinfo-raw.json does not match/
+count_mismatch
+  PASS count_mismatch             analyze_rc   = 2
+  PASS count_mismatch             INTEGRITY    = FAILED
+  PASS count_mismatch             message      /COMPLETED says 999 records/
+dup_kline
+  PASS dup_kline                  analyze_rc   = 2
+  PASS dup_kline                  INTEGRITY    = FAILED
+  PASS dup_kline                  message      /logical duplicate records .*kline/
+dup_time
+  PASS dup_time                   analyze_rc   = 2
+  PASS dup_time                   INTEGRITY    = FAILED
+  PASS dup_time                   message      /logical duplicate records .*time/
+mixed_run_ids
+  PASS mixed_run_ids              analyze_rc   = 2
+  PASS mixed_run_ids              INTEGRITY    = FAILED
+  PASS mixed_run_ids              message      /records with another run_id/
+seq_gap
+  PASS seq_gap                    analyze_rc   = 2
+  PASS seq_gap                    INTEGRITY    = FAILED
+  PASS seq_gap                    message      /missing sequence numbers/
+seq_dup
+  PASS seq_dup                    analyze_rc   = 2
+  PASS seq_dup                    INTEGRITY    = FAILED
+  PASS seq_dup                    message      /duplicated sequence numbers/
+zero_expected
+  PASS zero_expected              analyze_rc   = 2
+  PASS zero_expected              INTEGRITY    = FAILED
+  PASS zero_expected              message      /zero expected observations/
+bad_manifest_offsets
+  PASS bad_manifest_offsets       analyze_rc   = 2
+  PASS bad_manifest_offsets       INTEGRITY    = FAILED
+  PASS bad_manifest_offsets       message      /at least two offsets/
+manifest_settle_nan
+  PASS manifest_settle_nan        analyze_rc   = 2
+  PASS manifest_settle_nan        INTEGRITY    = FAILED
+  PASS manifest_settle_nan        message      /rule settle must be finite/
+manifest_gap_zero
+  PASS manifest_gap_zero          analyze_rc   = 2
+  PASS manifest_gap_zero          INTEGRITY    = FAILED
+  PASS manifest_gap_zero          message      /rule gap must be finite/
+manifest_no_rule
+  PASS manifest_no_rule           analyze_rc   = 2
+  PASS manifest_no_rule           INTEGRITY    = FAILED
+  PASS manifest_no_rule           message      /rule settle must be finite/
+manifest_hours_inf
+  PASS manifest_hours_inf         analyze_rc   = 2
+  PASS manifest_hours_inf         INTEGRITY    = FAILED
+  PASS manifest_hours_inf         message      /hours must be finite/
+manifest_window_nan
+  PASS manifest_window_nan        analyze_rc   = 2
+  PASS manifest_window_nan        INTEGRITY    = FAILED
+  PASS manifest_window_nan        message      /slot window invalid/
+manifest_clock_tol_nan
+  PASS manifest_clock_tol_nan     analyze_rc   = 2
+  PASS manifest_clock_tol_nan     INTEGRITY    = FAILED
+  PASS manifest_clock_tol_nan     message      /clock step tolerance invalid/
+manifest_is_list
+  PASS manifest_is_list           analyze_rc   = 2
+  PASS manifest_is_list           INTEGRITY    = FAILED
+  PASS manifest_is_list           message      /manifest.json structure invalid: not an object/
+manifest_exinfo_text
+  PASS manifest_exinfo_text       analyze_rc   = 2
+  PASS manifest_exinfo_text       INTEGRITY    = FAILED
+  PASS manifest_exinfo_text       message      /structure invalid: exchange_info/
+raw_list_line
+  PASS raw_list_line              analyze_rc   = 2
+  PASS raw_list_line              INTEGRITY    = FAILED
+  PASS raw_list_line              message      /fail the record schema .*not an object \(list\)/
+raw_not_json
+  PASS raw_not_json               analyze_rc   = 2
+  PASS raw_not_json               INTEGRITY    = FAILED
+  PASS raw_not_json               message      /fail the record schema .*not valid JSON/
+raw_seq_text
+  PASS raw_seq_text               analyze_rc   = 2
+  PASS raw_seq_text               INTEGRITY    = FAILED
+  PASS raw_seq_text               message      /field seq missing or not a positive integer/
+raw_recv_missing
+  PASS raw_recv_missing           analyze_rc   = 2
+  PASS raw_recv_missing           INTEGRITY    = FAILED
+  PASS raw_recv_missing           message      /field recv_ms missing/
+raw_send_nan
+  PASS raw_send_nan               analyze_rc   = 2
+  PASS raw_send_nan               INTEGRITY    = FAILED
+  PASS raw_send_nan               message      /field send_ms missing or not a finite number/
+raw_mono_backwards
+  PASS raw_mono_backwards         analyze_rc   = 2
+  PASS raw_mono_backwards         INTEGRITY    = FAILED
+  PASS raw_mono_backwards         message      /monotonic clock runs backwards/
+raw_kind_unknown
+  PASS raw_kind_unknown           analyze_rc   = 2
+  PASS raw_kind_unknown           INTEGRITY    = FAILED
+  PASS raw_kind_unknown           message      /unknown kind/
+raw_wall_step
+  PASS raw_wall_step              analyze_rc   = 1
+  PASS raw_wall_step              INTEGRITY    = INCOMPLETE
+  PASS raw_wall_step              message      /CLOCK_STEP/
+  documented limit: a forger who rewrites a file AND its seal passes the local check; only the independently recorded hash shows it
+forged_resealed
+  PASS forged_resealed            analyze_rc   = 0
+  PASS forged_resealed            INTEGRITY    = PASS
+  PASS forged_resealed            vs_recorded_hash = differs
+    forged 7abee722ce62b5f8... vs independently recorded 9f12dde25fb67988...
+does_not_exist
+  PASS does_not_exist             analyze_rc   = 2
+  PASS does_not_exist             INTEGRITY    = FAILED
+  PASS does_not_exist             message      /does not exist/
+
+TOTAL: 277 assertions, 0 failed

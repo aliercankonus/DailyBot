@@ -4,6 +4,7 @@
 Binance USDⓈ-M futures bot (long + short) with a proven out-of-sample edge, running on a Hostinger VPS. Phases and gates: `docs/PLAN.md`.
 
 ## Decisions
+- 2026-12-06 OWNER RULE (standing): commit and push to the working branch are allowed without asking each time; DEPLOY is forbidden without the owner's explicit approval (also: no merge to main, no VPS/container change, no real-money mode). R0 VPS run, engine fix and shadow still need separate approval.
 - 2026-11-17: Rewrite instead of repairing `dailytradingbot` (see `docs/legacy-review.md`).
 - 2026-11-17: TypeScript + Postgres + Docker Compose on the VPS; Lovable/Supabase dropped.
 - 2026-11-17: Futures, long + short, isolated margin, one-way mode. Max 5x leverage, max 2% risk/trade enforced in config.
