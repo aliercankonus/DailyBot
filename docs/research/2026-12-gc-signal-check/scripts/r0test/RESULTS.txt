@@ -1,4 +1,4 @@
-script sha256 68c83154b97461da45f13f50ec5b1d99d3db1fae46a1b0b7ea00fc0012e912c4
+script sha256 eb351f7004a40536af4547d5f8b6c5ed6bb54311c4f997d08baf1bbf60d1d596
 === normal run; --base reaches the mock; request count = records; analyze completes; seals
 ok
   PASS ok                         run_rc       = 0
@@ -71,6 +71,9 @@ ok
     ok   manifest_error exchange_info text         -> exchange_info missing or not an object
     ok   manifest_error planned_closes floats      -> planned_closes missing or not integers
     ok   manifest_error symbols empty              -> symbols missing or not strings
+    ok   manifest_error close in 1970              -> planned_closes not hourly closes between 2017 and 2103
+    ok   manifest_error close 2**63                -> planned_closes not hourly closes between 2017 and 2103
+    ok   manifest_error close not on the hour      -> planned_closes not hourly closes between 2017 and 2103
     ok   clock_step v6 sampling, 20 ms pause       -> True (expected True)
     ok   clock_step v7 bracketed, 20 ms pause      -> False (expected False)
     ok   clock_step v7 bracketed, real 800 ms step -> True (expected True)
@@ -83,17 +86,33 @@ ok
     ok   kline_row_error open time text           -> open time '7200000' is not the integer 7200000
     ok   kline_row_error close time wrong         -> close time 10800000 is not the integer 10799999
     ok   kline_row_error close time float         -> close time 10799999.0 is not the integer 10799999
-    ok   kline_row_error close NaN                -> field 4 (close) out of range: 'NaN'
-    ok   kline_row_error high Infinity            -> field 2 (high) out of range: 'Infinity'
+    ok   kline_row_error close NaN                -> field 4 (close) is not a plain decimal string: 'NaN'
+    ok   kline_row_error high Infinity            -> field 2 (high) is not a plain decimal string: 'Infinity'
     ok   kline_row_error price zero               -> field 3 (low) out of range: '0'
-    ok   kline_row_error volume negative          -> field 5 (volume) out of range: '-1'
-    ok   kline_row_error price text               -> field 1 (open) is not a number: 'abc'
-    ok   kline_row_error price as number          -> field 4 (close) is not a decimal string: 100.7
+    ok   kline_row_error volume negative          -> field 5 (volume) is not a plain decimal string: '-1'
+    ok   kline_row_error price text               -> field 1 (open) is not a plain decimal string: 'abc'
+    ok   kline_row_error price as number          -> field 4 (close) is not a plain decimal string: 100.7
+    ok   kline_row_error underscore 1_0           -> field 4 (close) is not a plain decimal string: '1_0'
+    ok   kline_row_error leading space            -> field 4 (close) is not a plain decimal string: ' 1'
+    ok   kline_row_error trailing newline         -> field 4 (close) is not a plain decimal string: '1.0\n'
+    ok   kline_row_error Arabic-Indic digit       -> field 4 (close) is not a plain decimal string: '١'
+    ok   kline_row_error full-width digit         -> field 5 (volume) is not a plain decimal string: '１'
+    ok   kline_row_error exponent 1e3             -> field 4 (close) is not a plain decimal string: '1e3'
+    ok   kline_row_error plus sign                -> field 4 (close) is not a plain decimal string: '+1'
+    ok   kline_row_error trailing dot 1.          -> field 4 (close) is not a plain decimal string: '1.'
+    ok   kline_row_error leading dot .5           -> field 4 (close) is not a plain decimal string: '.5'
+    ok   kline_row_error two dots                 -> field 4 (close) is not a plain decimal string: '1.2.3'
+    ok   kline_row_error empty string             -> field 5 (volume) is not a plain decimal string: ''
+    ok   kline_row_error ignore as object         -> field 11 (ignore) is not a plain decimal string: {}
+    ok   kline_row_error ignore as number         -> field 11 (ignore) is not a plain decimal string: 0
+    ok   kline_row_error ignore text              -> field 11 (ignore) is not a plain decimal string: 'x'
     ok   kline_row_error trades float             -> trades 10.5 is not an integer >= 0
     ok   kline_row_error trades text              -> trades '10' is not an integer >= 0
     ok   kline_row_error trades negative          -> trades -1 is not an integer >= 0
     ok   kline_row_error trades bool              -> trades True is not an integer >= 0
     ok   kline_row_error volume zero allowed      -> None
+    ok   kline_row_error real Binance BTCUSDT 1h row -> None
+    ok   kline_row_error zeros with decimals      -> None
     ok   kline_body_rows valid body               -> ok
     ok   kline_body_rows target absent            -> none
     ok   kline_body_rows empty array              -> none
@@ -109,7 +128,7 @@ ok
     ok   files broken symlink                 -> not a regular file
     ok   files sha256 of a directory          -> None
     ok   files sha256 of a missing file       -> None
-    unit tests: 93 cases, 0 failed
+    unit tests: 112 cases, 0 failed
   PASS unit                       rc_first     = 0
   PASS unit                       rc_second    = 0
   PASS unit                       determinism  = identical
@@ -501,6 +520,22 @@ body_target_twice
   PASS body_target_twice          analyze_rc   = 2
   PASS body_target_twice          INTEGRITY    = FAILED
   PASS body_target_twice          message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_close_underscore
+  PASS body_close_underscore      analyze_rc   = 2
+  PASS body_close_underscore      INTEGRITY    = FAILED
+  PASS body_close_underscore      message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_close_space
+  PASS body_close_space           analyze_rc   = 2
+  PASS body_close_space           INTEGRITY    = FAILED
+  PASS body_close_space           message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_close_unicode_digit
+  PASS body_close_unicode_digit   analyze_rc   = 2
+  PASS body_close_unicode_digit   INTEGRITY    = FAILED
+  PASS body_close_unicode_digit   message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_ignore_object
+  PASS body_ignore_object         analyze_rc   = 2
+  PASS body_ignore_object         INTEGRITY    = FAILED
+  PASS body_ignore_object         message      /fail the Binance kline schema \(BAD_RESPONSE/
     unreadable files (a directory in place of the file; runs as root, so permission bits cannot be tested here)
 unreadable_manifest
   PASS unreadable_manifest        analyze_rc   = 2
@@ -518,6 +553,28 @@ unreadable_completed
   PASS unreadable_completed       analyze_rc   = 2
   PASS unreadable_completed       INTEGRITY    = FAILED
   PASS unreadable_completed       message      /COMPLETED not a regular file/
+    STOPPED unreadable: the failure report itself must not crash (fail_now reads STOPPED)
+stopped_is_dir
+  PASS stopped_is_dir             analyze_rc   = 2
+  PASS stopped_is_dir             INTEGRITY    = FAILED
+  PASS stopped_is_dir             message      /STOPPED not a regular file/
+  PASS stopped_is_dir             message      /STOPPED: \(present but not readable: not a regular file\)/
+stopped_broken_symlink
+  PASS stopped_broken_symlink     analyze_rc   = 2
+  PASS stopped_broken_symlink     INTEGRITY    = FAILED
+  PASS stopped_broken_symlink     message      /STOPPED not a regular file/
+stopped_not_utf8
+  PASS stopped_not_utf8           analyze_rc   = 2
+  PASS stopped_not_utf8           INTEGRITY    = FAILED
+  PASS stopped_not_utf8           message      /STOPPED unreadable: UnicodeDecodeError/
+stopped_dir_plus_missing
+  PASS stopped_dir_plus_missing   analyze_rc   = 2
+  PASS stopped_dir_plus_missing   INTEGRITY    = FAILED
+  PASS stopped_dir_plus_missing   message      /STOPPED: \(present but not readable/
+  PASS stopped_is_dir             no_traceback = 0
+  PASS stopped_broken_symlink     no_traceback = 0
+  PASS stopped_not_utf8           no_traceback = 0
+  PASS stopped_dir_plus_missing   no_traceback = 0
 raw_broken_symlink
   PASS raw_broken_symlink         analyze_rc   = 2
   PASS raw_broken_symlink         INTEGRITY    = FAILED
@@ -526,6 +583,15 @@ raw_not_utf8
   PASS raw_not_utf8               analyze_rc   = 2
   PASS raw_not_utf8               INTEGRITY    = FAILED
   PASS raw_not_utf8               message      /raw.jsonl not readable during the analysis/
+    found by the fuzz run: a forged huge seq once built range(1, seq) and exhausted memory; huge closes overflowed
+raw_seq_huge
+  PASS raw_seq_huge               analyze_rc   = 2
+  PASS raw_seq_huge               INTEGRITY    = FAILED
+  PASS raw_seq_huge               message      /missing sequence numbers/
+manifest_close_huge
+  PASS manifest_close_huge        analyze_rc   = 2
+  PASS manifest_close_huge        INTEGRITY    = FAILED
+  PASS manifest_close_huge        message      /planned_closes not hourly closes/
 raw_wall_step
   PASS raw_wall_step              analyze_rc   = 1
   PASS raw_wall_step              INTEGRITY    = INCOMPLETE
@@ -535,10 +601,15 @@ forged_resealed
   PASS forged_resealed            analyze_rc   = 0
   PASS forged_resealed            INTEGRITY    = PASS
   PASS forged_resealed            vs_recorded_hash = differs
-    forged d6783f9a8339de85... vs independently recorded aed6edd2786eea13...
+    forged 4995cae363ee7441... vs independently recorded fdd3bd7beeee0963...
 does_not_exist
   PASS does_not_exist             analyze_rc   = 2
   PASS does_not_exist             INTEGRITY    = FAILED
   PASS does_not_exist             message      /does not exist/
+=== fuzz: 600 random mutations of copies of out/ok (resealed), memory capped at 3 GB: analyze must never crash
+    fuzz: 600 cases, analyze return codes {0: 19, 1: 7, 2: 574}, crashes 0
+    mutations that still gave PASS (all must be fields the analysis does not use, or values that stay valid):
+         2  manifest weight_stop_fraction
+  PASS fuzz                       rc           = 0
 
-TOTAL: 337 assertions, 0 failed
+TOTAL: 373 assertions, 0 failed

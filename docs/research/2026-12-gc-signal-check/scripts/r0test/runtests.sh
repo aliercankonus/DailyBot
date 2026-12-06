@@ -1,5 +1,5 @@
 #!/bin/bash
-# r0_probe.py v7 test runner. CLI only, against mock.py (a local fapi imitation); no real Binance. Scaled schedule:
+# r0_probe.py v8 test runner. CLI only, against mock.py (a local fapi imitation); no real Binance. Scaled schedule:
 # offsets 0..10 s, reference +10 s, near +8 s; two-read rule later >= 4 s, gap >= 2 s (run arguments, fixed in the
 # manifest). EVERY scenario asserts its expected exit codes, INTEGRITY status and a message. The script exits 1 if
 # any assertion fails, 0 only if all pass. Run: ./runtests.sh > RESULTS.txt; echo $?
@@ -123,21 +123,37 @@ tr_ raw_send_nan             "$T out/raw_send_nan raw_set send_ms NaN"          
 tr_ raw_mono_backwards       "$T out/raw_mono_backwards raw_set mono_recv_ms 0"       2 FAILED "monotonic clock runs backwards"
 tr_ raw_kind_unknown         "$T out/raw_kind_unknown raw_set kind '\"other\"'"       2 FAILED "unknown kind"
 echo "    Binance kline body schema (file AND seal rewritten, so only the body check can catch it)"
-for op in not_array element_not_array row11 row13 close_nan price_text price_number trades_float trades_text closetime_wrong target_twice; do
+for op in not_array element_not_array row11 row13 close_nan price_text price_number trades_float trades_text closetime_wrong target_twice \
+          close_underscore close_space close_unicode_digit ignore_object; do
   tr_ body_$op "$T out/body_$op raw_body $op" 2 FAILED "fail the Binance kline schema \(BAD_RESPONSE"; done
 echo "    unreadable files (a directory in place of the file; runs as root, so permission bits cannot be tested here)"
 t   unreadable_manifest      "rm out/unreadable_manifest/manifest.json; mkdir out/unreadable_manifest/manifest.json" 2 FAILED "not readable: manifest.json not a regular file"
 t   unreadable_raw           "rm out/unreadable_raw/raw.jsonl; mkdir out/unreadable_raw/raw.jsonl" 2 FAILED "not readable: raw.jsonl not a regular file"
 t   unreadable_exinfo        "rm out/unreadable_exinfo/exchangeinfo-raw.json; mkdir out/unreadable_exinfo/exchangeinfo-raw.json" 2 FAILED "exchangeinfo-raw.json not a regular file"
 t   unreadable_completed     "rm out/unreadable_completed/COMPLETED; mkdir out/unreadable_completed/COMPLETED" 2 FAILED "COMPLETED not a regular file"
+echo "    STOPPED unreadable: the failure report itself must not crash (fail_now reads STOPPED)"
+t   stopped_is_dir           "mkdir out/stopped_is_dir/STOPPED" 2 FAILED "STOPPED not a regular file"
+has stopped_is_dir out/stopped_is_dir.analysis "STOPPED: \(present but not readable: not a regular file\)"
+t   stopped_broken_symlink   "ln -s /nonexistent out/stopped_broken_symlink/STOPPED" 2 FAILED "STOPPED not a regular file"
+t   stopped_not_utf8         "printf '\\xff\\xfe' > out/stopped_not_utf8/STOPPED" 2 FAILED "STOPPED unreadable: UnicodeDecodeError"
+t   stopped_dir_plus_missing "mkdir out/stopped_dir_plus_missing/STOPPED; rm out/stopped_dir_plus_missing/raw.jsonl" 2 FAILED "STOPPED: \(present but not readable"
+for n in stopped_is_dir stopped_broken_symlink stopped_not_utf8 stopped_dir_plus_missing; do
+  ok $n "$(grep -c Traceback out/$n.analysis)" 0 no_traceback; done
 t   raw_broken_symlink       "rm out/raw_broken_symlink/raw.jsonl; ln -s /nonexistent out/raw_broken_symlink/raw.jsonl" 2 FAILED "raw.jsonl not a regular file"
 t   raw_not_utf8             "printf '\\xff\\xfe\\n' >> out/raw_not_utf8/raw.jsonl; python3 -I tamper.py out/raw_not_utf8 reseal" 2 FAILED "raw.jsonl not readable during the analysis"
+echo "    found by the fuzz run: a forged huge seq once built range(1, seq) and exhausted memory; huge closes overflowed"
+tr_ raw_seq_huge             "$T out/raw_seq_huge raw_set seq 9223372036854775808"      2 FAILED "missing sequence numbers"
+tr_ manifest_close_huge      "$T out/manifest_close_huge manifest_json planned_closes '[9223372036854775807]'" 2 FAILED "planned_closes not hourly closes"
 tr_ raw_wall_step            "$T out/raw_wall_step raw_shift_wall 1000"               1 INCOMPLETE "CLOCK_STEP"
 echo "  documented limit: a forger who rewrites a file AND its seal passes the local check; only the independently recorded hash shows it"
 tr_ forged_resealed          "$T out/forged_resealed raw_close 99999"                 0 PASS ""
 h1=$(sha256sum out/forged_resealed/raw.jsonl | cut -c1-64); h0=$(sha256sum out/ok/raw.jsonl | cut -c1-64)
 ok forged_resealed "$([ "$h1" != "$h0" ] && echo differs || echo same)" differs vs_recorded_hash; echo "    forged ${h1:0:16}... vs independently recorded ${h0:0:16}..."
 python3 -I $P analyze --out out/does_not_exist > out/does_not_exist.analysis 2>&1; AR=$?; expect does_not_exist - 2 FAILED "does not exist"
+
+echo "=== fuzz: 600 random mutations of copies of out/ok (resealed), memory capped at 3 GB: analyze must never crash"
+(ulimit -v 3000000; timeout 600 python3 -I fuzz_analyze.py $P out/ok 600 7) > out/fuzz.txt 2>&1; FZ=$?
+sed 's/^/    /' out/fuzz.txt | head -3; ok fuzz $FZ 0 rc
 
 echo
 echo "TOTAL: $N assertions, $F failed"

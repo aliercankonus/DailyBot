@@ -377,3 +377,23 @@ Still: FINALITY is NOT PROVEN by R0; the VPS run needs separate approval.
   Permission bits cannot be tested here because the tests run as root.
 - Unchanged: classify_time, obs_interval, offsets, 0.25 / 1.5 s window, settle/gap rule.
 - Tests: 337 assertions, 0 failed (runtests.sh exit 0); 93 pure unit cases.
+
+## Revision 10 (2026-12-06): R0 v8, owner's v7 review (commit dccebf1)
+
+- fail_now(): reads STOPPED only through read_text (never raises); an unreadable STOPPED is reported as
+  "(present but not readable: ...)" and the FAILED result is kept. The later STOPPED/COMPLETED reads and the seal
+  read use the same helper. Tests: STOPPED as a directory, a broken symlink, non-UTF-8, and with a missing
+  raw.jsonl; each asserts "no Traceback".
+- kline_row_error(): every decimal field, including the 12th ("ignore"), must fully match the ASCII pattern
+  `[0-9]+(\.[0-9]+)?` before the range check (no sign, exponent, spaces, underscores, non-ASCII digits,
+  NaN/Infinity). Real Binance row layout tested ("56094.10", "0.000", "0").
+- Found by a new fuzz test (not in the owner's list; fixed because it crashed the analyzer): a forged huge `seq`
+  made the gap check build range(1, seq) and exhaust memory; missing sequence numbers are now counted without it.
+  planned_closes must be hourly closes between 2017 and 2103 (huge values overflowed the date formatting).
+- fuzz_analyze.py: random mutations of copies of a good run (resealed); 2 × 3000 cases, 0 crashes; 600 cases run
+  inside runtests.sh. Mutations that still PASS are listed: unused fields, or values that remain valid.
+- Unchanged: classify_time, obs_interval, offsets, window, settle/gap rule, monotonic sampling and uncertainty.
+- Tests: 373 assertions, 0 failed; 112 pure unit cases.
+- Not fixed (outside the v8 scope, owner decision): OHLC consistency inside a row (e.g. high below close) is not
+  checked; the kline record's own open_ms is not cross-checked (the analysis uses the planned open time); method
+  values in the sealed manifest have no upper bounds.

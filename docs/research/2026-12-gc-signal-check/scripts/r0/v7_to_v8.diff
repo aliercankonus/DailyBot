@@ -1,0 +1,164 @@
+diff --git a/docs/research/2026-12-gc-signal-check/scripts/r0/r0_probe.py b/docs/research/2026-12-gc-signal-check/scripts/r0/r0_probe.py
+index 4085565..477a569 100644
+--- a/docs/research/2026-12-gc-signal-check/scripts/r0/r0_probe.py
++++ b/docs/research/2026-12-gc-signal-check/scripts/r0/r0_probe.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-"""R0: read-only probe of Binance USD-M (futures) kline finality. Python 3.8+ stdlib only. Version 7.
++"""R0: read-only probe of Binance USD-M (futures) kline finality. Python 3.8+ stdlib only. Version 8.
+ 
+ Feed: the one the engines use, fapi.binance.com /fapi/v1/klines; server time from the same API (/fapi/v1/time);
+ /fapi/v1/exchangeInfo once at start. Public endpoints only: no API key, no orders, no DB, no engine, no Docker.
+@@ -55,7 +55,9 @@ Measurement timing (methodology)
+ - Kline response body: HTTP 200 must carry a JSON array of arrays, each starting with an integer open time; the
+   target candle must appear at most once and match the Binance kline layout (kline_row_error): 12 fields; open
+   and close time integers with closeTime = openTime + interval - 1; open/high/low/close/volume/quote volume/taker
+-  volumes decimal strings with finite values >= 0 (prices > 0); trades an integer >= 0. Anything else is
++  volumes and the last ("ignore") field plain ASCII decimal strings (digits, optionally one "." followed by digits;
++  no sign, exponent, spaces, underscores or non-ASCII digits) with finite values >= 0 (prices > 0); trades an
++  integer >= 0. Anything else is
+   BAD_RESPONSE and makes the run FAILED (never VALID, never "no change").
+ - Unreadable files (permission, a directory instead of a file, a file vanishing during the analysis) -> FAILED
+   with the reason, never a traceback.
+@@ -84,7 +86,7 @@ Analysis (no silent fallback)
+   a planned close or a reference snapshot missing, VALID < MIN_VALID_SHARE of expected); else PASS. PASS means the
+   data are complete and usable; it is never a statement that candles are final.
+ """
+-import argparse, concurrent.futures, hashlib, json, math, os, secrets, sys, time, urllib.error, urllib.request
++import argparse, concurrent.futures, hashlib, json, math, os, re, secrets, sys, time, urllib.error, urllib.request
+ 
+ BASE = "https://fapi.binance.com"
+ SYMBOLS = ["BTCUSDT", "ETHUSDT"]
+@@ -122,6 +124,15 @@ def sha256_file(path):
+         return None
+ 
+ 
++def read_text(path):
++    """(text, None) or (None, reason); never raises."""
++    try:
++        with open(path, encoding="utf-8") as f:
++            return f.read(), None
++    except (OSError, UnicodeDecodeError) as e:
++        return None, (getattr(e, "strerror", None) or type(e).__name__)
++
++
+ def file_error(path):
+     """None if path is a readable regular file, else a short reason."""
+     if not os.path.lexists(path):
+@@ -179,7 +190,10 @@ def rec_clock_step(a, ea, b, eb, tol_ms, ppm):
+                       a["mono_%s_unc_ms" % ea] + b["mono_%s_unc_ms" % eb])
+ 
+ 
+-DEC = (1, 2, 3, 4, 5, 7, 9, 10)  # decimal-string fields of a Binance kline row; 1-4 are prices
++DEC = (1, 2, 3, 4, 5, 7, 9, 10, 11)  # decimal-string fields of a Binance kline row; 1-4 are prices, 11 = "ignore"
++DEC_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?")  # Binance decimal string, e.g. "56094.10", "0.000"; ASCII only
++DEC_NAMES = {1: "open", 2: "high", 3: "low", 4: "close", 5: "volume", 7: "quoteVol", 9: "takerBase",
++             10: "takerQuote", 11: "ignore"}
+ 
+ 
+ def kline_row_error(row, open_ms, interval_ms):
+@@ -192,14 +206,11 @@ def kline_row_error(row, open_ms, interval_ms):
+     if not _int(row[6]) or row[6] != open_ms + interval_ms - 1:
+         return "close time %r is not the integer %d" % (row[6], open_ms + interval_ms - 1)
+     for i in DEC:
+-        if not isinstance(row[i], str):
+-            return "field %d (%s) is not a decimal string: %r" % (i, FIELDS[i - 1], row[i])
+-        try:
+-            v = float(row[i])
+-        except ValueError:
+-            return "field %d (%s) is not a number: %r" % (i, FIELDS[i - 1], row[i])
+-        if not math.isfinite(v) or v < 0 or (i <= 4 and v <= 0):
+-            return "field %d (%s) out of range: %r" % (i, FIELDS[i - 1], row[i])
++        if not isinstance(row[i], str) or not DEC_RE.fullmatch(row[i]):
++            return "field %d (%s) is not a plain decimal string: %r" % (i, DEC_NAMES[i], row[i])
++        v = float(row[i])  # cannot fail after the format check
++        if not math.isfinite(v) or (i <= 4 and v <= 0):
++            return "field %d (%s) out of range: %r" % (i, DEC_NAMES[i], row[i])
+     if not _int(row[8]) or row[8] < 0:
+         return "trades %r is not an integer >= 0" % (row[8],)
+     return None
+@@ -279,6 +290,10 @@ def manifest_error(m):
+         return "run_id or offsets missing"
+     if not isinstance(m.get("planned_closes"), list) or not all(_int(c) for c in m["planned_closes"]):
+         return "planned_closes missing or not integers"
++    if len(m["planned_closes"]) > 10000 or len(m["offsets"]) > 10000:
++        return "planned_closes or offsets implausibly long"
++    if not all(1_500_000_000_000 <= c <= 4_200_000_000_000 and c % H == 0 for c in m["planned_closes"]):
++        return "planned_closes not hourly closes between 2017 and 2103"
+     if not isinstance(m.get("symbols"), list) or not m["symbols"] or not all(isinstance(x, str) for x in m["symbols"]):
+         return "symbols missing or not strings"
+     if not isinstance(m.get("exchange_info"), dict):
+@@ -512,8 +527,9 @@ def fail_now(msgs, out):
+     for x in msgs:
+         print("  - " + x)
+     st = os.path.join(out, "STOPPED")
+-    if os.path.exists(st):
+-        print("  - STOPPED: " + open(st).read().strip())
++    if os.path.lexists(st):
++        txt, err = read_text(st) if os.path.isfile(st) else (None, "not a regular file")
++        print("  - STOPPED: " + (txt.strip() if txt is not None else "(present but not readable: %s)" % err))
+     return 2
+ 
+ 
+@@ -539,11 +555,11 @@ def analyze(a):
+         print("file seal: not verifiable (no end marker)")
+     seal_bad = []
+     for n, pth in markers:
+-        try:
+-            tok = open(pth).read().split()
+-        except Exception as e:
+-            seal_bad.append("%s unreadable: %r" % (n, e))
++        txt, err = read_text(pth)
++        if txt is None:
++            seal_bad.append("%s unreadable: %s" % (n, err))
+             continue
++        tok = txt.split()
+         for key, now in (("manifest_sha256", now_seal[1]), ("raw_sha256", now_seal[3])):
+             fname = "manifest.json" if key == "manifest_sha256" else "raw.jsonl"
+             if key not in tok or tok.index(key) + 1 >= len(tok):
+@@ -613,22 +629,38 @@ def analyze(a):
+     recs = [r for r in recs if r.get("run_id") == rid]
+     seqs = [r.get("seq") for r in recs]
+     dup = len(seqs) - len(set(seqs))
+-    gaps = sorted(set(range(1, max(seqs) + 1)) - set(seqs)) if seqs else []
++    # missing sequence numbers without building range(1, max): a forged huge seq must not exhaust memory
++    uniq = sorted(set(seqs))
++    n_missing = (uniq[-1] - len(uniq)) if uniq else 0
++    first_gaps, expect_ = [], 1
++    for v in uniq:
++        while expect_ < v and len(first_gaps) < 5:
++            first_gaps.append(expect_)
++            expect_ += 1
++        if len(first_gaps) >= 5:
++            break
++        expect_ = v + 1
+     if dup:
+         failed.append("%d duplicated sequence numbers" % dup)
+-    if gaps:
+-        failed.append("%d missing sequence numbers (first %s)" % (len(gaps), gaps[:5]))
++    if n_missing:
++        failed.append("%d missing sequence numbers (first %s)" % (n_missing, first_gaps))
+ 
+     # --- end markers
+-    if os.path.exists(stopped):
+-        txt = open(stopped).read().strip()
++    if os.path.lexists(stopped):
++        txt, err = read_text(stopped)
++        if txt is None:
++            return fail_now(["STOPPED not readable during the analysis: %s" % err], out)
++        txt = txt.strip()
+         failed.append("STOPPED: " + txt)
+         if not txt.startswith(rid):
+             failed.append("STOPPED file belongs to another run")
+-    if not os.path.exists(completed):
++    if not os.path.lexists(completed):
+         problems.append("no COMPLETED marker (run killed, crashed or still running)")
+     else:
+-        txt = open(completed).read().split()
++        txt, err = read_text(completed)
++        if txt is None:
++            return fail_now(["COMPLETED not readable during the analysis: %s" % err], out)
++        txt = txt.split()
+         if not txt or txt[0] != rid:
+             failed.append("COMPLETED file belongs to another run")
+         else:

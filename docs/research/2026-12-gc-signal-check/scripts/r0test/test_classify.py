@@ -76,9 +76,11 @@ sc = [("valid kline record", good, None), ("a list", [], "not an object"), ("a n
 for name, rec, exp in sc:
     got = r0.record_error(rec); ok = (got is None) if exp is None else (got is not None and exp in got); bad += not ok
     print("%-4s record_error %-28s -> %s" % ("ok" if ok else "FAIL", name, got))
-gm = {"run_id": "R", "offsets": [0, 1], "planned_closes": [3600000], "symbols": ["BTCUSDT"], "exchange_info": {}}
+gm = {"run_id": "R", "offsets": [0, 1], "planned_closes": [1796547600000], "symbols": ["BTCUSDT"], "exchange_info": {}}
 ms = [("valid manifest", gm, None), ("a list", [], "not an object"), ("exchange_info text", {**gm, "exchange_info": "x"}, "exchange_info"),
-      ("planned_closes floats", {**gm, "planned_closes": [1.5]}, "planned_closes"), ("symbols empty", {**gm, "symbols": []}, "symbols")]
+      ("planned_closes floats", {**gm, "planned_closes": [1.5]}, "planned_closes"), ("symbols empty", {**gm, "symbols": []}, "symbols"),
+      ("close in 1970", {**gm, "planned_closes": [3600000]}, "hourly closes"), ("close 2**63", {**gm, "planned_closes": [2**63 - 1]}, "hourly closes"),
+      ("close not on the hour", {**gm, "planned_closes": [1796547600001]}, "hourly closes")]
 for name, m, exp in ms:
     got = r0.manifest_error(m); ok = (got is None) if exp is None else (got is not None and exp in got); bad += not ok
     print("%-4s manifest_error %-26s -> %s" % ("ok" if ok else "FAIL", name, got))
@@ -99,11 +101,21 @@ row = lambda **kw: [kw.get("ot", OT), kw.get("o", "100.5"), kw.get("h", "101"), 
 kr = [("valid 1h row", row(), None), ("11 fields", row()[:11], "12 fields"), ("13 fields", row() + ["x"], "12 fields"),
       ("not a list", "abc", "12 fields"), ("open time text", row(ot=str(OT)), "open time"),
       ("close time wrong", row(ct=OT + H), "close time"), ("close time float", row(ct=float(OT + H - 1)), "close time"),
-      ("close NaN", row(c="NaN"), "out of range"), ("high Infinity", row(h="Infinity"), "out of range"),
-      ("price zero", row(l="0"), "out of range"), ("volume negative", row(v="-1"), "out of range"),
-      ("price text", row(o="abc"), "not a number"), ("price as number", row(c=100.7), "not a decimal string"),
+      ("close NaN", row(c="NaN"), "plain decimal"), ("high Infinity", row(h="Infinity"), "plain decimal"),
+      ("price zero", row(l="0"), "out of range"), ("volume negative", row(v="-1"), "plain decimal"),
+      ("price text", row(o="abc"), "plain decimal"), ("price as number", row(c=100.7), "plain decimal"),
+      ("underscore 1_0", row(c="1_0"), "plain decimal"), ("leading space", row(c=" 1"), "plain decimal"),
+      ("trailing newline", row(c="1.0\n"), "plain decimal"), ("Arabic-Indic digit", row(c="\u0661"), "plain decimal"),
+      ("full-width digit", row(v="\uff11"), "plain decimal"), ("exponent 1e3", row(c="1e3"), "plain decimal"),
+      ("plus sign", row(c="+1"), "plain decimal"), ("trailing dot 1.", row(c="1."), "plain decimal"),
+      ("leading dot .5", row(c=".5"), "plain decimal"), ("two dots", row(c="1.2.3"), "plain decimal"),
+      ("empty string", row(v=""), "plain decimal"), ("ignore as object", row()[:11] + [{}], "ignore"),
+      ("ignore as number", row()[:11] + [0], "ignore"), ("ignore text", row()[:11] + ["x"], "ignore"),
       ("trades float", row(n=10.5), "trades"), ("trades text", row(n="10"), "trades"), ("trades negative", row(n=-1), "trades"),
-      ("trades bool", row(n=True), "trades"), ("volume zero allowed", row(v="0"), None)]
+      ("trades bool", row(n=True), "trades"), ("volume zero allowed", row(v="0"), None),
+      ("real Binance BTCUSDT 1h row", [OT, "56094.10", "56210.00", "55980.30", "56120.70", "1532.417", OT + H - 1,
+                                      "85980611.12350", 24871, "781.213", "43832012.45810", "0"], None),
+      ("zeros with decimals", row(v="0.000", qv="0.00000", tb="0.000", tq="0.00000"), None)]
 for name, rw, exp in kr:
     got = r0.kline_row_error(rw, OT, H); ok = (got is None) if exp is None else (got is not None and exp in got); bad += not ok
     print("%-4s kline_row_error %-24s -> %s" % ("ok" if ok else "FAIL", name, got))
