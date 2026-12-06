@@ -1,5 +1,5 @@
 #!/bin/bash
-# r0_probe.py v8 test runner. CLI only, against mock.py (a local fapi imitation); no real Binance. Scaled schedule:
+# r0_probe.py v9 test runner. CLI only, against mock.py (a local fapi imitation); no real Binance. Scaled schedule:
 # offsets 0..10 s, reference +10 s, near +8 s; two-read rule later >= 4 s, gap >= 2 s (run arguments, fixed in the
 # manifest). EVERY scenario asserts its expected exit codes, INTEGRITY status and a message. The script exits 1 if
 # any assertion fails, 0 only if all pass. Run: ./runtests.sh > RESULTS.txt; echo $?
@@ -26,7 +26,7 @@ ok ok "$(cat out/ok.served)" "$(wc -l < out/ok/raw.jsonl | tr -d ' ')" served=re
 ok ok "$(awk '{for(i=1;i<NF;i++) if($i=="requests") print $(i+1)}' out/ok/COMPLETED)" "$(wc -l < out/ok/raw.jsonl | tr -d ' ')" completed=recs
 has ok out/ok.stderr "^manifest.json sha256 [0-9a-f]{64}"; has ok out/ok.stderr "^COMPLETED: manifest_sha256 [0-9a-f]{64} raw_sha256 [0-9a-f]{64}"
 has ok out/ok.analysis "file seal COMPLETED: raw.jsonl matches"; has ok out/ok.analysis "wall-clock steps detected 0"
-has ok out/ok.analysis "^FINALITY: NOT PROVEN by R0"
+has ok out/ok.analysis "^FINALITY: NOT PROVEN by R0"; has ok out/ok.analysis "^METHOD: TEST"
 python3 -I $P analyze --out out/ok --rule-settle 4 > /dev/null 2>&1; ok ok $? 2 analyze_with_method_arg
 echo "  mock served $(cat out/ok.served); raw.jsonl $(wc -l < out/ok/raw.jsonl) records; $(grep -m1 'method (from' out/ok.analysis | sed 's/^ *//')"
 
@@ -66,10 +66,14 @@ python3 -I $P run --out out/noserver --hours 0.001 --base http://127.0.0.1:8999 
 echo noserver; ok noserver $RC 3 run_rc; has noserver out/noserver/STOPPED "exchangeInfo HTTP None"
 for spec in "hours0|--hours 0 --offsets $OFF|hours must be finite" "offsets_one|--hours 0.001 --offsets 5|at least two offsets" \
   "offsets_dup|--hours 0.001 --offsets 0,1,1,2|unique and strictly" "offsets_desc|--hours 0.001 --offsets 0,3,2|unique and strictly" \
-  "offsets_neg|--hours 0.001 --offsets=-1,2|integers >= 0" "hours_nan|--hours nan --offsets $OFF|got nan" \
+  "offsets_neg|--hours 0.001 --offsets=-1,2|integers in 0..3000" "hours_nan|--hours nan --offsets $OFF|got nan" \
   "hours_inf|--hours inf --offsets $OFF|got inf" "settle_nan|--hours 0.001 --offsets $OFF --rule-settle nan|rule settle" \
   "gap_neg|--hours 0.001 --offsets $OFF --rule-gap=-1|rule gap" "gap_inf|--hours 0.001 --offsets $OFF --rule-gap inf|rule gap" \
-  "offsets_text|--hours 0.001 --offsets 0,x|must be integers"; do
+  "offsets_text|--hours 0.001 --offsets 0,x|must be integers" "hours_1e308|--hours 1e308 --offsets $OFF|<= 168" \
+  "hours_169|--hours 169 --offsets $OFF|<= 168" "offsets_201|--hours 1 --offsets $(seq -s, 0 200)|at most 200 offsets" \
+  "offset_3001|--hours 1 --offsets 0,3001|0..3000" "offset_huge|--hours 1 --offsets 0,$(printf '9%.0s' {1..40})|0..3000" \
+  "too_many_obs|--hours 168 --offsets $(seq -s, 0 199)|too many planned observations" \
+  "settle_601|--hours 1 --offsets $OFF --rule-settle 601|rule settle" "gap_1e308|--hours 1 --offsets $OFF --rule-gap 1e308|rule gap"; do
   IFS='|' read -r n args pat <<< "$spec"; python3 -I $P run --out out/$n --base http://127.0.0.1:1 $args > out/$n.msg 2>&1; RC=$?
   echo $n; ok $n $RC 1 run_rc; ok $n "$([ -e out/$n ] && echo yes || echo no)" no dir_created; has $n out/$n.msg "$pat"; done
 mock ok; python3 -I $P run --out out/noclose --hours 0.0001 --base http://127.0.0.1:$port --offsets $OFF 2>/dev/null; RC=$?; kill $MP
@@ -124,7 +128,7 @@ tr_ raw_mono_backwards       "$T out/raw_mono_backwards raw_set mono_recv_ms 0" 
 tr_ raw_kind_unknown         "$T out/raw_kind_unknown raw_set kind '\"other\"'"       2 FAILED "unknown kind"
 echo "    Binance kline body schema (file AND seal rewritten, so only the body check can catch it)"
 for op in not_array element_not_array row11 row13 close_nan price_text price_number trades_float trades_text closetime_wrong target_twice \
-          close_underscore close_space close_unicode_digit ignore_object; do
+          close_underscore close_space close_unicode_digit ignore_object ohlc_bad; do
   tr_ body_$op "$T out/body_$op raw_body $op" 2 FAILED "fail the Binance kline schema \(BAD_RESPONSE"; done
 echo "    unreadable files (a directory in place of the file; runs as root, so permission bits cannot be tested here)"
 t   unreadable_manifest      "rm out/unreadable_manifest/manifest.json; mkdir out/unreadable_manifest/manifest.json" 2 FAILED "not readable: manifest.json not a regular file"
@@ -144,9 +148,21 @@ t   raw_not_utf8             "printf '\\xff\\xfe\\n' >> out/raw_not_utf8/raw.jso
 echo "    found by the fuzz run: a forged huge seq once built range(1, seq) and exhausted memory; huge closes overflowed"
 tr_ raw_seq_huge             "$T out/raw_seq_huge raw_set seq 9223372036854775808"      2 FAILED "missing sequence numbers"
 tr_ manifest_close_huge      "$T out/manifest_close_huge manifest_json planned_closes '[9223372036854775807]'" 2 FAILED "planned_closes not hourly closes"
+echo "    record and manifest consistency (v9)"
+tr_ raw_open_ms_mismatch     "$T out/raw_open_ms_mismatch raw_set open_ms 0"            2 FAILED "open_ms 0 is not close_ms - interval"
+tr_ manifest_window_other    "$T out/manifest_window_other manifest window_s 2.0"       2 FAILED "window_s is 2.0, but the method fixes it at 1.5"
+tr_ manifest_early_tol_other "$T out/manifest_early_tol_other manifest early_tol_s 0.5" 2 FAILED "early_tol_s is 0.5, but the method fixes it"
+tr_ manifest_clock_tol_other "$T out/manifest_clock_tol_other manifest clock_step_tol_ms 50" 2 FAILED "clock_step_tol_ms is 50.0, but the method fixes it"
+tr_ manifest_min_share_other "$T out/manifest_min_share_other manifest min_valid_share 0.5" 2 FAILED "min_valid_share is 0.5"
+tr_ manifest_window_huge     "$T out/manifest_window_huge manifest window_s 1e300"      2 FAILED "slot window invalid"
+tr_ manifest_settle_huge     "$T out/manifest_settle_huge manifest rule_settle_s 1e300" 2 FAILED "rule settle must be finite and in \(0, 600\]"
+tr_ manifest_hours_huge      "$T out/manifest_hours_huge manifest hours 1e300"          2 FAILED "hours must be finite, > 0 and <= 168"
+tr_ manifest_closes_gap      "$T out/manifest_closes_gap manifest_json planned_closes '[1796547600000, 1796554800000]'" 2 FAILED "not consecutive hourly closes"
+tr_ manifest_offsets_201     "$T out/manifest_offsets_201 manifest_json offsets '[$(seq -s, 0 200)]'" 2 FAILED "at most 200 offsets"
+tr_ manifest_production      "$T out/manifest_production manifest_json offsets '[$(seq -s, 0 60),120,300,600]'; $T out/manifest_production manifest rule_settle_s 30; $T out/manifest_production manifest rule_gap_s 15" 1 INCOMPLETE "^METHOD: PRODUCTION"
 tr_ raw_wall_step            "$T out/raw_wall_step raw_shift_wall 1000"               1 INCOMPLETE "CLOCK_STEP"
 echo "  documented limit: a forger who rewrites a file AND its seal passes the local check; only the independently recorded hash shows it"
-tr_ forged_resealed          "$T out/forged_resealed raw_close 99999"                 0 PASS ""
+tr_ forged_resealed          "$T out/forged_resealed raw_close 110.5"                 0 PASS ""
 h1=$(sha256sum out/forged_resealed/raw.jsonl | cut -c1-64); h0=$(sha256sum out/ok/raw.jsonl | cut -c1-64)
 ok forged_resealed "$([ "$h1" != "$h0" ] && echo differs || echo same)" differs vs_recorded_hash; echo "    forged ${h1:0:16}... vs independently recorded ${h0:0:16}..."
 python3 -I $P analyze --out out/does_not_exist > out/does_not_exist.analysis 2>&1; AR=$?; expect does_not_exist - 2 FAILED "does not exist"
@@ -154,6 +170,10 @@ python3 -I $P analyze --out out/does_not_exist > out/does_not_exist.analysis 2>&
 echo "=== fuzz: 600 random mutations of copies of out/ok (resealed), memory capped at 3 GB: analyze must never crash"
 (ulimit -v 3000000; timeout 600 python3 -I fuzz_analyze.py $P out/ok 600 7) > out/fuzz.txt 2>&1; FZ=$?
 sed 's/^/    /' out/fuzz.txt | head -3; ok fuzz $FZ 0 rc
+
+echo "=== fuzz of the run parameter checks: 400 random --hours/--offsets/--rule values; closed local port, no Binance"
+(ulimit -v 3000000; timeout 600 python3 -I fuzz_run.py $P 400 3) > out/fuzz_run.txt 2>&1; FR=$?
+sed 's/^/    /' out/fuzz_run.txt | head -3; ok fuzz_run $FR 0 rc
 
 echo
 echo "TOTAL: $N assertions, $F failed"

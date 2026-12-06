@@ -397,3 +397,19 @@ Still: FINALITY is NOT PROVEN by R0; the VPS run needs separate approval.
 - Not fixed (outside the v8 scope, owner decision): OHLC consistency inside a row (e.g. high below close) is not
   checked; the kline record's own open_ms is not cross-checked (the analysis uses the planned open time); method
   values in the sealed manifest have no upper bounds.
+
+## Revision 11 (2026-12-06): R0 v9, owner's v8 review (commit fef2464)
+
+- Run limits, checked before any request or directory: hours ≤ 168 (plan: 48), 2..200 offsets, each 0..3000 s
+  (a close's slots end before the next close), at most 100,000 planned kline observations, computed from hours and
+  offsets before any list is built; settle and gap in (0, 600] s. `--hours 1e308` and similar exit 1 with no
+  directory. fuzz_run.py: 400 random parameter sets in runtests.sh, 2000 in FUZZ_LONG.txt, 0 problems.
+- OHLC: high ≥ max(open, close, low) and low ≤ min(open, close, high), compared with decimal.Decimal.
+- Record consistency: a kline record's open_ms must equal close_ms − interval.
+- Manifest method: the values a run cannot change (early_tol 0.25, window 1.5, min valid 0.95, clock tolerance 5 ms,
+  slew 500 ppm) must equal the script's constants; settle/gap/hours/offsets within the run limits; planned closes
+  consecutive and not more than the hours allow. The analysis prints METHOD: PRODUCTION or METHOD: TEST.
+- The mock's kline rows were made OHLC-consistent (high 120, low 90); the forged-reseal test now uses a valid-looking
+  close (110.5), because the old forged value (99999) is now rejected by the OHLC check.
+- Unchanged: classify_time, obs_interval, offsets, window, settle/gap rule, monotonic sampling and uncertainty.
+- Tests: 435 assertions, 0 failed; 135 unit cases; long fuzz output kept in scripts/r0test/FUZZ_LONG.txt.

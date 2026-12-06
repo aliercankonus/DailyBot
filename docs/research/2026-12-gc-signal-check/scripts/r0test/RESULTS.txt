@@ -1,4 +1,4 @@
-script sha256 eb351f7004a40536af4547d5f8b6c5ed6bb54311c4f997d08baf1bbf60d1d596
+script sha256 133afac48d5d2da63a2b60655e3a421c2ee753a37af64768fedbf4bbde71c146
 === normal run; --base reaches the mock; request count = records; analyze completes; seals
 ok
   PASS ok                         run_rc       = 0
@@ -13,6 +13,7 @@ ok
   PASS ok                         message      /file seal COMPLETED: raw.jsonl matches/
   PASS ok                         message      /wall-clock steps detected 0/
   PASS ok                         message      /^FINALITY: NOT PROVEN by R0/
+  PASS ok                         message      /^METHOD: TEST/
   PASS ok                         analyze_with_method_arg = 2
   mock served 29; raw.jsonl 29 records; method (from the manifest): offsets [0, 1, 2, 3, 4, 5, 6, 8, 10]; window [o-0.25s, o+1.5s]; two-read rule later >= 4s, gap >= 2s; min valid 0.95; clock step > 5 ms + 500 ppm
 === pure unit tests (classify_time/obs_interval boundaries, clock_step and sampling, schemas, kline body, files), run twice
@@ -62,10 +63,26 @@ ok
     ok   record_error unknown kind                 -> unknown kind 'x'
     ok   record_error interval 5m                  -> kline record: symbol or interval invalid
     ok   record_error close_ms float               -> kline record: field close_ms missing or not an integer
+    ok   record_error open_ms not close - 1h       -> kline record: open_ms 0 is not close_ms - interval
+    ok   record_error open_ms 4h on a 1h record    -> kline record: open_ms -7200000 is not close_ms - interval
+    ok   record_error valid 4h record              -> None
     ok   record_error uncertainty missing          -> field mono_recv_unc_ms missing or not a finite number
     ok   record_error uncertainty negative         -> negative monotonic sampling uncertainty
     ok   record_error time record, start read      -> None
     ok   record_error time record, half null       -> time record: close_ms/offset_s must both be integers or both null
+    ok   check_params valid                      -> None
+    ok   check_params hours 1e308                -> hours must be finite, > 0 and <= 168 (got 1e+308)
+    ok   check_params hours 169                  -> hours must be finite, > 0 and <= 168 (got 169)
+    ok   check_params hours 168 allowed          -> None
+    ok   check_params 201 offsets                -> at most 200 offsets (got 201)
+    ok   check_params offset 3001                -> offsets must be integers in 0..3000: [0, 3001]
+    ok   check_params offset 3000 allowed        -> None
+    ok   check_params offset 10**30              -> offsets must be integers in 0..3000: [0, 1000000000000000000000000000000]
+    ok   check_params offset bool                -> offsets must be integers in 0..3000: [0, True]
+    ok   check_params settle 601                 -> rule settle must be finite and in (0, 600] s (got 601)
+    ok   check_params gap 1e308                  -> rule gap must be finite and in (0, 600] s (got 1e+308)
+    ok   check_params too many observations      -> too many planned observations: up to 135200 > 100000
+    ok   check_params production plan 48 h       -> None
     ok   manifest_error valid manifest             -> None
     ok   manifest_error a list                     -> not an object
     ok   manifest_error exchange_info text         -> exchange_info missing or not an object
@@ -74,6 +91,8 @@ ok
     ok   manifest_error close in 1970              -> planned_closes not hourly closes between 2017 and 2103
     ok   manifest_error close 2**63                -> planned_closes not hourly closes between 2017 and 2103
     ok   manifest_error close not on the hour      -> planned_closes not hourly closes between 2017 and 2103
+    ok   manifest_error closes with a gap          -> planned_closes are not consecutive hourly closes
+    ok   manifest_error closes more than hours     -> more planned_closes (3) than the hours allow
     ok   clock_step v6 sampling, 20 ms pause       -> True (expected True)
     ok   clock_step v7 bracketed, 20 ms pause      -> False (expected False)
     ok   clock_step v7 bracketed, real 800 ms step -> True (expected True)
@@ -113,6 +132,11 @@ ok
     ok   kline_row_error volume zero allowed      -> None
     ok   kline_row_error real Binance BTCUSDT 1h row -> None
     ok   kline_row_error zeros with decimals      -> None
+    ok   kline_row_error OHLC high below low      -> OHLC inconsistent (open 100 high 90 low 95 close 110)
+    ok   kline_row_error OHLC high below close    -> OHLC inconsistent (open 100.5 high 100.6 low 99 close 100.7)
+    ok   kline_row_error OHLC low above open      -> OHLC inconsistent (open 100.5 high 101 low 100.6 close 100.7)
+    ok   kline_row_error OHLC flat candle         -> None
+    ok   kline_row_error OHLC exact decimals 0.1+0.2 -> None
     ok   kline_body_rows valid body               -> ok
     ok   kline_body_rows target absent            -> none
     ok   kline_body_rows empty array              -> none
@@ -128,7 +152,7 @@ ok
     ok   files broken symlink                 -> not a regular file
     ok   files sha256 of a directory          -> None
     ok   files sha256 of a missing file       -> None
-    unit tests: 112 cases, 0 failed
+    unit tests: 135 cases, 0 failed
   PASS unit                       rc_first     = 0
   PASS unit                       rc_second    = 0
   PASS unit                       determinism  = identical
@@ -296,7 +320,7 @@ offsets_desc
 offsets_neg
   PASS offsets_neg                run_rc       = 1
   PASS offsets_neg                dir_created  = no
-  PASS offsets_neg                message      /integers >= 0/
+  PASS offsets_neg                message      /integers in 0..3000/
 hours_nan
   PASS hours_nan                  run_rc       = 1
   PASS hours_nan                  dir_created  = no
@@ -321,6 +345,38 @@ offsets_text
   PASS offsets_text               run_rc       = 1
   PASS offsets_text               dir_created  = no
   PASS offsets_text               message      /must be integers/
+hours_1e308
+  PASS hours_1e308                run_rc       = 1
+  PASS hours_1e308                dir_created  = no
+  PASS hours_1e308                message      /<= 168/
+hours_169
+  PASS hours_169                  run_rc       = 1
+  PASS hours_169                  dir_created  = no
+  PASS hours_169                  message      /<= 168/
+offsets_201
+  PASS offsets_201                run_rc       = 1
+  PASS offsets_201                dir_created  = no
+  PASS offsets_201                message      /at most 200 offsets/
+offset_3001
+  PASS offset_3001                run_rc       = 1
+  PASS offset_3001                dir_created  = no
+  PASS offset_3001                message      /0..3000/
+offset_huge
+  PASS offset_huge                run_rc       = 1
+  PASS offset_huge                dir_created  = no
+  PASS offset_huge                message      /0..3000/
+too_many_obs
+  PASS too_many_obs               run_rc       = 1
+  PASS too_many_obs               dir_created  = no
+  PASS too_many_obs               message      /too many planned observations/
+settle_601
+  PASS settle_601                 run_rc       = 1
+  PASS settle_601                 dir_created  = no
+  PASS settle_601                 message      /rule settle/
+gap_1e308
+  PASS gap_1e308                  run_rc       = 1
+  PASS gap_1e308                  dir_created  = no
+  PASS gap_1e308                  message      /rule gap/
 no_close
   PASS no_close                   run_rc       = 3
   PASS no_close                   message      /no hourly close/
@@ -536,6 +592,10 @@ body_ignore_object
   PASS body_ignore_object         analyze_rc   = 2
   PASS body_ignore_object         INTEGRITY    = FAILED
   PASS body_ignore_object         message      /fail the Binance kline schema \(BAD_RESPONSE/
+body_ohlc_bad
+  PASS body_ohlc_bad              analyze_rc   = 2
+  PASS body_ohlc_bad              INTEGRITY    = FAILED
+  PASS body_ohlc_bad              message      /fail the Binance kline schema \(BAD_RESPONSE/
     unreadable files (a directory in place of the file; runs as root, so permission bits cannot be tested here)
 unreadable_manifest
   PASS unreadable_manifest        analyze_rc   = 2
@@ -592,6 +652,51 @@ manifest_close_huge
   PASS manifest_close_huge        analyze_rc   = 2
   PASS manifest_close_huge        INTEGRITY    = FAILED
   PASS manifest_close_huge        message      /planned_closes not hourly closes/
+    record and manifest consistency (v9)
+raw_open_ms_mismatch
+  PASS raw_open_ms_mismatch       analyze_rc   = 2
+  PASS raw_open_ms_mismatch       INTEGRITY    = FAILED
+  PASS raw_open_ms_mismatch       message      /open_ms 0 is not close_ms - interval/
+manifest_window_other
+  PASS manifest_window_other      analyze_rc   = 2
+  PASS manifest_window_other      INTEGRITY    = FAILED
+  PASS manifest_window_other      message      /window_s is 2.0, but the method fixes it at 1.5/
+manifest_early_tol_other
+  PASS manifest_early_tol_other   analyze_rc   = 2
+  PASS manifest_early_tol_other   INTEGRITY    = FAILED
+  PASS manifest_early_tol_other   message      /early_tol_s is 0.5, but the method fixes it/
+manifest_clock_tol_other
+  PASS manifest_clock_tol_other   analyze_rc   = 2
+  PASS manifest_clock_tol_other   INTEGRITY    = FAILED
+  PASS manifest_clock_tol_other   message      /clock_step_tol_ms is 50.0, but the method fixes it/
+manifest_min_share_other
+  PASS manifest_min_share_other   analyze_rc   = 2
+  PASS manifest_min_share_other   INTEGRITY    = FAILED
+  PASS manifest_min_share_other   message      /min_valid_share is 0.5/
+manifest_window_huge
+  PASS manifest_window_huge       analyze_rc   = 2
+  PASS manifest_window_huge       INTEGRITY    = FAILED
+  PASS manifest_window_huge       message      /slot window invalid/
+manifest_settle_huge
+  PASS manifest_settle_huge       analyze_rc   = 2
+  PASS manifest_settle_huge       INTEGRITY    = FAILED
+  PASS manifest_settle_huge       message      /rule settle must be finite and in \(0, 600\]/
+manifest_hours_huge
+  PASS manifest_hours_huge        analyze_rc   = 2
+  PASS manifest_hours_huge        INTEGRITY    = FAILED
+  PASS manifest_hours_huge        message      /hours must be finite, > 0 and <= 168/
+manifest_closes_gap
+  PASS manifest_closes_gap        analyze_rc   = 2
+  PASS manifest_closes_gap        INTEGRITY    = FAILED
+  PASS manifest_closes_gap        message      /not consecutive hourly closes/
+manifest_offsets_201
+  PASS manifest_offsets_201       analyze_rc   = 2
+  PASS manifest_offsets_201       INTEGRITY    = FAILED
+  PASS manifest_offsets_201       message      /at most 200 offsets/
+manifest_production
+  PASS manifest_production        analyze_rc   = 1
+  PASS manifest_production        INTEGRITY    = INCOMPLETE
+  PASS manifest_production        message      /^METHOD: PRODUCTION/
 raw_wall_step
   PASS raw_wall_step              analyze_rc   = 1
   PASS raw_wall_step              INTEGRITY    = INCOMPLETE
@@ -601,15 +706,18 @@ forged_resealed
   PASS forged_resealed            analyze_rc   = 0
   PASS forged_resealed            INTEGRITY    = PASS
   PASS forged_resealed            vs_recorded_hash = differs
-    forged 4995cae363ee7441... vs independently recorded fdd3bd7beeee0963...
+    forged 3a81e84a348f8eea... vs independently recorded 45a6e4fcfb2bee64...
 does_not_exist
   PASS does_not_exist             analyze_rc   = 2
   PASS does_not_exist             INTEGRITY    = FAILED
   PASS does_not_exist             message      /does not exist/
 === fuzz: 600 random mutations of copies of out/ok (resealed), memory capped at 3 GB: analyze must never crash
-    fuzz: 600 cases, analyze return codes {0: 19, 1: 7, 2: 574}, crashes 0
+    fuzz: 600 cases, analyze return codes {0: 18, 1: 7, 2: 575}, crashes 0
     mutations that still gave PASS (all must be fields the analysis does not use, or values that stay valid):
          2  manifest weight_stop_fraction
   PASS fuzz                       rc           = 0
+=== fuzz of the run parameter checks: 400 random --hours/--offsets/--rule values; closed local port, no Binance
+    fuzz_run: 400 cases, exit codes {1: 274, 2: 120, 3: 6} (1 = rejected by the checks, 2 = not a number for argparse, 3 = accepted and stopped at the closed port), problems 0
+  PASS fuzz_run                   rc           = 0
 
-TOTAL: 373 assertions, 0 failed
+TOTAL: 435 assertions, 0 failed

@@ -12,7 +12,7 @@
 #   DIR raw_shift_wall MS          shift one kline record's wall send/recv by MS, monotonic untouched
 #   DIR raw_body OP                break one kline response body: not_array, element_not_array, row11, row13,
 #                                  close_nan, price_text, price_number, trades_float, trades_text, closetime_wrong,
-#                                  target_twice, close_underscore, close_space, close_unicode_digit, ignore_object
+#                                  target_twice, close_underscore, close_space, close_unicode_digit, ignore_object, ohlc_bad
 #   DIR strip_seal                 remove the seal tokens from COMPLETED
 #   DIR reseal                     recompute the seal in COMPLETED
 import hashlib, json, os, sys
@@ -79,6 +79,7 @@ elif what == "raw_body":
     elif op == "close_space": tgt[4] = " " + tgt[4]
     elif op == "close_unicode_digit": tgt[4] = "\u0661\u0660\u0660"
     elif op == "ignore_object": tgt[11] = {"x": 1}
+    elif op == "ohlc_bad": tgt[2] = "90"; tgt[3] = "95"; tgt[1] = "100"; tgt[4] = "110"
     else: sys.exit("unknown raw_body op " + op)
     L[i]["body"] = json.dumps(body); write_raw(L)
 elif what == "strip_seal":

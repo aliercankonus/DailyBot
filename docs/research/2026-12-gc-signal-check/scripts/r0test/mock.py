@@ -1,4 +1,5 @@
 # Mock of fapi /time, /klines, /exchangeInfo for r0_probe.py tests. Usage: mock.py MODE PORT [COUNTFILE]
+# Kline rows are OHLC-consistent (high 120 / low 90 cover every close the modes produce).
 import http.server, json, sys, time, urllib.parse
 H=3600000; MODE=sys.argv[1]; PORT=int(sys.argv[2]); COUNT=sys.argv[3] if len(sys.argv)>3 else None; SHIFT=None; N=[0]; TIMEN=[0]; SLEPT=[]
 class Hd(http.server.BaseHTTPRequestHandler):
@@ -28,7 +29,7 @@ class Hd(http.server.BaseHTTPRequestHandler):
             if MODE=='change_at_ref': c='%.1f'%(100+int(sec)); n=10+int(sec)              # changes every second, past the reference
             elif MODE=='plateau': c,n=('100.5',10) if sec<5 else ('100.7',12)          # stable 0..5 s, then changes
             else: c,n=('100.5',10) if sec<2 else ('100.7',12)
-            rows=[[ot,'100','101','99',c,'5',close-1,'500',n,'2','200','0'],[close,'1','1','1','1','0',close+H-1,'0',0,'0','0','0']]
+            rows=[[ot,'100','120','90',c,'5',close-1,'500',n,'2','200','0'],[close,'1','1','1','1','0',close+H-1,'0',0,'0','0','0']]
             if MODE=='kline_missing' and 3<=sec<4: rows=rows[1:]
             if MODE=='kline_delay' and 4<=sec<4.6: time.sleep(3.5)        # one kline 3.5 s round trip
             if MODE=='slow': time.sleep(0.6)                                   # every kline 0.6 s round trip

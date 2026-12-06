@@ -70,6 +70,8 @@ sc = [("valid kline record", good, None), ("a list", [], "not an object"), ("a n
       ("status text", mut(status="200"), "status"), ("hdr list", mut(hdr=[]), "hdr"),
       ("unknown kind", mut(kind="x"), "unknown kind"), ("interval 5m", mut(interval="5m"), "interval"),
       ("close_ms float", mut(close_ms=1.5), "close_ms"),
+      ("open_ms not close - 1h", mut(open_ms=0), "open_ms"), ("open_ms 4h on a 1h record", mut(open_ms=7200000 - 4 * 3600000), "open_ms"),
+      ("valid 4h record", mut(interval="4h", close_ms=14400000, open_ms=0), None),
       ("uncertainty missing", drop("mono_recv_unc_ms"), "mono_recv_unc_ms"), ("uncertainty negative", mut(mono_send_unc_ms=-1.0), "negative"),
       ("time record, start read", {**{k: good[k] for k in ("run_id", "seq", "path", "body", "send_ms", "recv_ms", "mono_send_ms", "mono_recv_ms", "mono_send_unc_ms", "mono_recv_unc_ms")}, "kind": "time", "close_ms": None, "offset_s": None}, None),
       ("time record, half null", {**{k: good[k] for k in ("run_id", "seq", "path", "body", "send_ms", "recv_ms", "mono_send_ms", "mono_recv_ms", "mono_send_unc_ms", "mono_recv_unc_ms")}, "kind": "time", "close_ms": 5, "offset_s": None}, "both")]
@@ -80,7 +82,22 @@ gm = {"run_id": "R", "offsets": [0, 1], "planned_closes": [1796547600000], "symb
 ms = [("valid manifest", gm, None), ("a list", [], "not an object"), ("exchange_info text", {**gm, "exchange_info": "x"}, "exchange_info"),
       ("planned_closes floats", {**gm, "planned_closes": [1.5]}, "planned_closes"), ("symbols empty", {**gm, "symbols": []}, "symbols"),
       ("close in 1970", {**gm, "planned_closes": [3600000]}, "hourly closes"), ("close 2**63", {**gm, "planned_closes": [2**63 - 1]}, "hourly closes"),
-      ("close not on the hour", {**gm, "planned_closes": [1796547600001]}, "hourly closes")]
+      ("close not on the hour", {**gm, "planned_closes": [1796547600001]}, "hourly closes"),
+      ("closes with a gap", {**gm, "planned_closes": [1796547600000, 1796554800000]}, "consecutive"),
+      ("closes more than hours", {**gm, "hours": 1, "planned_closes": [1796547600000 + i * 3600000 for i in range(3)]}, "hours allow")]
+# check_params bounds (run start and manifest)
+O9 = [0, 1, 2]
+cpc = [("valid", (48, O9, 30, 15), None), ("hours 1e308", (1e308, O9, 30, 15), "hours"), ("hours 169", (169, O9, 30, 15), "hours"),
+       ("hours 168 allowed", (168, O9, 30, 15), None), ("201 offsets", (1, list(range(201)), 30, 15), "at most 200"),
+       ("offset 3001", (1, [0, 3001], 30, 15), "0..3000"), ("offset 3000 allowed", (1, [0, 3000], 30, 15), None),
+       ("offset 10**30", (1, [0, 10**30], 30, 15), "0..3000"), ("offset bool", (1, [0, True], 30, 15), "integers"),
+       ("settle 601", (1, O9, 601, 15), "rule settle"), ("gap 1e308", (1, O9, 30, 1e308), "rule gap"),
+       ("too many observations", (168, list(range(200)), 30, 15), "too many planned observations"),
+       ("production plan 48 h", (48, list(range(61)) + [120, 300, 600], 30, 15), None)]
+for name, args, exp in cpc:
+    got = r0.check_params(*args); got = "; ".join(got) or None
+    ok = (got is None) if exp is None else (got is not None and exp in got); bad += not ok
+    print("%-4s check_params %-26s -> %s" % ("ok" if ok else "FAIL", name, got))
 for name, m, exp in ms:
     got = r0.manifest_error(m); ok = (got is None) if exp is None else (got is not None and exp in got); bad += not ok
     print("%-4s manifest_error %-26s -> %s" % ("ok" if ok else "FAIL", name, got))
@@ -115,7 +132,10 @@ kr = [("valid 1h row", row(), None), ("11 fields", row()[:11], "12 fields"), ("1
       ("trades bool", row(n=True), "trades"), ("volume zero allowed", row(v="0"), None),
       ("real Binance BTCUSDT 1h row", [OT, "56094.10", "56210.00", "55980.30", "56120.70", "1532.417", OT + H - 1,
                                       "85980611.12350", 24871, "781.213", "43832012.45810", "0"], None),
-      ("zeros with decimals", row(v="0.000", qv="0.00000", tb="0.000", tq="0.00000"), None)]
+      ("zeros with decimals", row(v="0.000", qv="0.00000", tb="0.000", tq="0.00000"), None),
+      ("OHLC high below low", row(o="100", h="90", l="95", c="110"), "OHLC"), ("OHLC high below close", row(h="100.6"), "OHLC"),
+      ("OHLC low above open", row(l="100.6"), "OHLC"), ("OHLC flat candle", row(o="5", h="5", l="5", c="5"), None),
+      ("OHLC exact decimals 0.1+0.2", row(o="0.3", h="0.30", l="0.1", c="0.300"), None)]
 for name, rw, exp in kr:
     got = r0.kline_row_error(rw, OT, H); ok = (got is None) if exp is None else (got is not None and exp in got); bad += not ok
     print("%-4s kline_row_error %-24s -> %s" % ("ok" if ok else "FAIL", name, got))
@@ -138,5 +158,5 @@ with tempfile.TemporaryDirectory() as td:
     for name, got, exp in fe:
         ok = (got is None and exp in (None, "None")) if exp in (None, "None") else (got is not None and exp in got); bad += not ok
         print("%-4s files %-30s -> %s" % ("ok" if ok else "FAIL", name, got))
-print("unit tests: %d cases, %d failed" % (len(cases) + len(iv) + len(ck) + len(sc) + len(ms) + len(cu) + len(kr) + len(kb) + len(fe), bad))
+print("unit tests: %d cases, %d failed" % (len(cases) + len(iv) + len(ck) + len(sc) + len(ms) + len(cu) + len(kr) + len(kb) + len(fe) + len(cpc), bad))
 sys.exit(1 if bad else 0)

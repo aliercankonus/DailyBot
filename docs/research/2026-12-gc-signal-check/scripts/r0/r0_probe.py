@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R0: read-only probe of Binance USD-M (futures) kline finality. Python 3.8+ stdlib only. Version 8.
+"""R0: read-only probe of Binance USD-M (futures) kline finality. Python 3.8+ stdlib only. Version 9.
 
 Feed: the one the engines use, fapi.binance.com /fapi/v1/klines; server time from the same API (/fapi/v1/time);
 /fapi/v1/exchangeInfo once at start. Public endpoints only: no API key, no orders, no DB, no engine, no Docker.
@@ -8,10 +8,15 @@ Feed: the one the engines use, fapi.binance.com /fapi/v1/klines; server time fro
   analyze: python3 -I r0_probe.py analyze --out DIR
 
 Run integrity
-- Parameters are validated before any request: hours finite and > 0; at least two offsets, integers >= 0, unique
-  and strictly increasing; the two-read rule's settle and gap finite and > 0; at least one planned close. The whole
+- Parameters are validated before any request and before DIR is created: hours finite, > 0 and <= MAX_HOURS
+  (168 = one week; the plan is 48 h); 2..MAX_OFFSETS offsets, integers 0..MAX_OFFSET_S (3000 s, so a close's slots
+  end before the next close), unique and strictly increasing; at most MAX_EXPECTED_OBS planned kline observations
+  (computed from hours and offsets before any list is built); the two-read rule's settle and gap in (0, 600] s;
+  at least one planned close. The whole
   evaluation method (offsets, windows, rule) is fixed in the manifest; `analyze` takes no method parameters and
-  re-validates the manifest's values.
+  re-validates the manifest's values: the same bounds as above, and the values a run cannot change (early_tol,
+  window, min valid share, clock tolerance and slew) must equal this script's constants. The analysis prints
+  METHOD: PRODUCTION (default offsets and rule) or METHOD: TEST (scaled values, e.g. the mock tests).
 - A run refuses to start in a non-empty DIR. Every record carries the run's unique run_id and a sequence number
   (1, 2, 3, ...). DIR/manifest.json holds the run_id, the script's sha256, the base URL, the parameters and the
   planned closes.
@@ -57,7 +62,8 @@ Measurement timing (methodology)
   and close time integers with closeTime = openTime + interval - 1; open/high/low/close/volume/quote volume/taker
   volumes and the last ("ignore") field plain ASCII decimal strings (digits, optionally one "." followed by digits;
   no sign, exponent, spaces, underscores or non-ASCII digits) with finite values >= 0 (prices > 0); trades an
-  integer >= 0. Anything else is
+  integer >= 0; and the OHLC relation high >= max(open, close, low), low <= min(open, close, high), compared as
+  exact decimals. Anything else is
   BAD_RESPONSE and makes the run FAILED (never VALID, never "no change").
 - Unreadable files (permission, a directory instead of a file, a file vanishing during the analysis) -> FAILED
   with the reason, never a traceback.
@@ -86,7 +92,7 @@ Analysis (no silent fallback)
   a planned close or a reference snapshot missing, VALID < MIN_VALID_SHARE of expected); else PASS. PASS means the
   data are complete and usable; it is never a statement that candles are final.
 """
-import argparse, concurrent.futures, hashlib, json, math, os, re, secrets, sys, time, urllib.error, urllib.request
+import argparse, concurrent.futures, decimal, hashlib, json, math, os, re, secrets, sys, time, urllib.error, urllib.request
 
 BASE = "https://fapi.binance.com"
 SYMBOLS = ["BTCUSDT", "ETHUSDT"]
@@ -99,6 +105,8 @@ EARLY_TOL_S, WINDOW_S = 0.25, 1.5  # an observation must fall in [o - 0.25 s, o 
 MIN_VALID_SHARE = 0.95
 RULE_MIN_SETTLE_S, RULE_GAP_S = 30, 15  # the two-read rule under test
 CLOCK_STEP_TOL_MS, CLOCK_SLEW_PPM = 5.0, 500.0  # wall vs monotonic: allowed difference = tol + ppm * elapsed
+MAX_HOURS, MAX_OFFSETS, MAX_OFFSET_S, MAX_EXPECTED_OBS = 168, 200, 3000, 100_000  # run size limits
+RULE_MAX_S = 600  # settle and gap upper bound (seconds)
 FIELDS = ["open", "high", "low", "close", "volume", "closeTime", "quoteVol", "trades", "takerBase", "takerQuote"]
 REQUIRED = ("manifest.json", "raw.jsonl", "exchangeinfo-raw.json")
 
@@ -213,6 +221,9 @@ def kline_row_error(row, open_ms, interval_ms):
             return "field %d (%s) out of range: %r" % (i, DEC_NAMES[i], row[i])
     if not _int(row[8]) or row[8] < 0:
         return "trades %r is not an integer >= 0" % (row[8],)
+    o, h, lo, c = (decimal.Decimal(row[i]) for i in (1, 2, 3, 4))  # exact: the strings passed DEC_RE
+    if h < max(o, c, lo) or lo > min(o, c, h):
+        return "OHLC inconsistent (open %s high %s low %s close %s)" % tuple(row[1:5])
     return None
 
 
@@ -276,6 +287,8 @@ def record_error(r):
                 return "kline record: field %s missing or not an integer" % k
         if not isinstance(r.get("symbol"), str) or r.get("interval") not in ("1h", "4h"):
             return "kline record: symbol or interval invalid"
+        if r["open_ms"] != r["close_ms"] - (H if r["interval"] == "1h" else H4):
+            return "kline record: open_ms %d is not close_ms - interval" % r["open_ms"]
         if r.get("slot_offset_ms") is not None and not num(r.get("slot_offset_ms")):
             return "kline record: slot_offset_ms not a finite number"
         return None
@@ -294,6 +307,11 @@ def manifest_error(m):
         return "planned_closes or offsets implausibly long"
     if not all(1_500_000_000_000 <= c <= 4_200_000_000_000 and c % H == 0 for c in m["planned_closes"]):
         return "planned_closes not hourly closes between 2017 and 2103"
+    pc = m["planned_closes"]
+    if any(b - a != H for a, b in zip(pc, pc[1:])):
+        return "planned_closes are not consecutive hourly closes"
+    if num(m.get("hours")) and len(pc) > int(m["hours"]) + 1:
+        return "more planned_closes (%d) than the hours allow" % len(pc)
     if not isinstance(m.get("symbols"), list) or not m["symbols"] or not all(isinstance(x, str) for x in m["symbols"]):
         return "symbols missing or not strings"
     if not isinstance(m.get("exchange_info"), dict):
@@ -312,23 +330,36 @@ def finite_pos(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x > 0
 
 
-def check_params(hours, offsets, settle, gap, early_tol=EARLY_TOL_S, window=WINDOW_S):
-    """Returns a list of problems; empty means valid. Used before a run and again on the manifest."""
+def max_expected_obs(hours, n_offsets, n_symbols):
+    """Upper bound of planned kline observations: at most floor(hours) + 1 closes, each with 1h and (every 4th) 4h
+    targets; computed without building any list."""
+    return (int(hours) + 1) * n_offsets * n_symbols * 2
+
+
+def check_params(hours, offsets, settle, gap, early_tol=EARLY_TOL_S, window=WINDOW_S, n_symbols=None):
+    """Returns a list of problems; empty means valid. Used before a run (before any request or directory) and again
+    on the manifest."""
     p = []
-    if not finite_pos(hours):
-        p.append("hours must be finite and > 0 (got %r)" % hours)
-    if not finite_pos(settle):
-        p.append("rule settle must be finite and > 0 (got %r)" % settle)
-    if not finite_pos(gap):
-        p.append("rule gap must be finite and > 0 (got %r)" % gap)
-    if not (finite_pos(window) and isinstance(early_tol, (int, float)) and math.isfinite(early_tol) and early_tol >= 0):
+    if not (finite_pos(hours) and hours <= MAX_HOURS):
+        p.append("hours must be finite, > 0 and <= %d (got %r)" % (MAX_HOURS, hours))
+    if not (finite_pos(settle) and settle <= RULE_MAX_S):
+        p.append("rule settle must be finite and in (0, %d] s (got %r)" % (RULE_MAX_S, settle))
+    if not (finite_pos(gap) and gap <= RULE_MAX_S):
+        p.append("rule gap must be finite and in (0, %d] s (got %r)" % (RULE_MAX_S, gap))
+    if not (finite_pos(window) and window <= 5 and num(early_tol) and 0 <= early_tol <= 1):
         p.append("slot window invalid (early_tol %r, window %r)" % (early_tol, window))
     if not isinstance(offsets, list) or len(offsets) < 2:
-        p.append("at least two offsets are needed (comparison + reference), got %r" % offsets)
-    elif any((not isinstance(o, int)) or o < 0 for o in offsets):
-        p.append("offsets must be integers >= 0: %r" % offsets)
+        p.append("at least two offsets are needed (comparison + reference), got %r" % (offsets if not isinstance(offsets, list) else offsets[:5]))
+    elif len(offsets) > MAX_OFFSETS:
+        p.append("at most %d offsets (got %d)" % (MAX_OFFSETS, len(offsets)))
+    elif any((not _int(o)) or o < 0 or o > MAX_OFFSET_S for o in offsets):
+        p.append("offsets must be integers in 0..%d: %r" % (MAX_OFFSET_S, offsets[:10]))
     elif any(b <= a for a, b in zip(offsets, offsets[1:])):
-        p.append("offsets must be unique and strictly increasing: %r" % offsets)
+        p.append("offsets must be unique and strictly increasing: %r" % offsets[:10])
+    elif not p:
+        n = max_expected_obs(hours, len(offsets), n_symbols or len(SYMBOLS))
+        if n > MAX_EXPECTED_OBS:
+            p.append("too many planned observations: up to %d > %d" % (n, MAX_EXPECTED_OBS))
     return p
 
 
@@ -581,14 +612,22 @@ def analyze(a):
     early_tol, window = m.get("early_tol_s"), m.get("window_s")
     settle, gap, min_share = m.get("rule_settle_s"), m.get("rule_gap_s"), m.get("min_valid_share")
     ctol, cppm = m.get("clock_step_tol_ms"), m.get("clock_slew_ppm")
-    bad = check_params(m.get("hours"), offsets, settle, gap, early_tol, window)
+    bad = check_params(m.get("hours"), offsets, settle, gap, early_tol, window, len(symbols))
     if not (finite_pos(min_share) and min_share <= 1):
         bad.append("min_valid_share invalid (%r)" % min_share)
     if not (finite_pos(ctol) and finite_pos(cppm)):
         bad.append("clock step tolerance invalid (tol %r ms, slew %r ppm)" % (ctol, cppm))
+    fixed = [("early_tol_s", early_tol, EARLY_TOL_S), ("window_s", window, WINDOW_S), ("min_valid_share", min_share, MIN_VALID_SHARE),
+             ("clock_step_tol_ms", ctol, CLOCK_STEP_TOL_MS), ("clock_slew_ppm", cppm, CLOCK_SLEW_PPM)]
+    for name, got, want in fixed:
+        if got != want or isinstance(got, bool):
+            bad.append("%s is %r, but the method fixes it at %r (a run cannot change it)" % (name, got, want))
     if bad:
         return fail_now(["invalid method values in the manifest: " + "; ".join(bad)], out)
     ref_o, near_o = offsets[-1], offsets[-2]
+    prod = offsets == OFFSETS and settle == RULE_MIN_SETTLE_S and gap == RULE_GAP_S
+    print("METHOD: %s" % ("PRODUCTION (default offsets and two-read rule)" if prod else
+                          "TEST (non-default offsets or rule; scaled values such as the mock tests)"))
     print("  method (from the manifest): offsets %s; window [o-%gs, o+%gs]; two-read rule later >= %gs, gap >= %gs; min valid %g; clock step > %g ms + %g ppm" % (
         offsets, early_tol, window, settle, gap, min_share, ctol, cppm))
     problems, failed = [], []
