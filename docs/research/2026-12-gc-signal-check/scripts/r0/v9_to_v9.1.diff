@@ -1,0 +1,70 @@
+diff --git a/docs/research/2026-12-gc-signal-check/scripts/r0/r0_probe.py b/docs/research/2026-12-gc-signal-check/scripts/r0/r0_probe.py
+index aea8edf..1cedbe5 100644
+--- a/docs/research/2026-12-gc-signal-check/scripts/r0/r0_probe.py
++++ b/docs/research/2026-12-gc-signal-check/scripts/r0/r0_probe.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-"""R0: read-only probe of Binance USD-M (futures) kline finality. Python 3.8+ stdlib only. Version 9.
++"""R0: read-only probe of Binance USD-M (futures) kline finality. Python 3.8+ stdlib only. Version 9.1.
+ 
+ Feed: the one the engines use, fapi.binance.com /fapi/v1/klines; server time from the same API (/fapi/v1/time);
+ /fapi/v1/exchangeInfo once at start. Public endpoints only: no API key, no orders, no DB, no engine, no Docker.
+@@ -16,7 +16,10 @@ Run integrity
+   evaluation method (offsets, windows, rule) is fixed in the manifest; `analyze` takes no method parameters and
+   re-validates the manifest's values: the same bounds as above, and the values a run cannot change (early_tol,
+   window, min valid share, clock tolerance and slew) must equal this script's constants. The analysis prints
+-  METHOD: PRODUCTION (default offsets and rule) or METHOD: TEST (scaled values, e.g. the mock tests).
++  METHOD: PRODUCTION only if the manifest shows the production source AND method: base exactly
++  https://fapi.binance.com, symbols exactly BTCUSDT and ETHUSDT, both listed as PERPETUAL by exchangeInfo, the
++  default offsets and the default two-read rule. Otherwise METHOD: TEST with every differing item listed
++  (method_label, a pure function).
+ - A run refuses to start in a non-empty DIR. Every record carries the run's unique run_id and a sequence number
+   (1, 2, 3, ...). DIR/manifest.json holds the run_id, the script's sha256, the base URL, the parameters and the
+   planned closes.
+@@ -94,7 +97,8 @@ Analysis (no silent fallback)
+ """
+ import argparse, concurrent.futures, decimal, hashlib, json, math, os, re, secrets, sys, time, urllib.error, urllib.request
+ 
+-BASE = "https://fapi.binance.com"
++PROD_BASE = "https://fapi.binance.com"  # production source; BASE may be replaced by --base for the mock tests
++BASE = PROD_BASE
+ SYMBOLS = ["BTCUSDT", "ETHUSDT"]
+ H, H4 = 3_600_000, 4 * 3_600_000
+ OFFSETS = list(range(0, 61)) + [120, 300, 600]  # seconds after the close
+@@ -330,6 +334,23 @@ def finite_pos(x):
+     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x > 0
+ 
+ 
++def method_label(m):
++    """Pure. ('PRODUCTION', []) only for the production source and method; else ('TEST', [differing items])."""
++    diff = []
++    if m.get("base") != PROD_BASE:
++        diff.append("base %r is not %s" % (m.get("base"), PROD_BASE))
++    if m.get("symbols") != ["BTCUSDT", "ETHUSDT"]:
++        diff.append("symbols %r are not ['BTCUSDT', 'ETHUSDT']" % (m.get("symbols"),))
++    ct = (m.get("exchange_info") or {}).get("contract_types") if isinstance(m.get("exchange_info"), dict) else None
++    if ct != {"BTCUSDT": "PERPETUAL", "ETHUSDT": "PERPETUAL"}:
++        diff.append("exchangeInfo contract types %r are not both PERPETUAL" % (ct,))
++    if m.get("offsets") != OFFSETS:
++        diff.append("offsets are not the default schedule")
++    if m.get("rule_settle_s") != RULE_MIN_SETTLE_S or m.get("rule_gap_s") != RULE_GAP_S:
++        diff.append("two-read rule %r/%r is not %d/%d s" % (m.get("rule_settle_s"), m.get("rule_gap_s"), RULE_MIN_SETTLE_S, RULE_GAP_S))
++    return ("TEST", diff) if diff else ("PRODUCTION", [])
++
++
+ def max_expected_obs(hours, n_offsets, n_symbols):
+     """Upper bound of planned kline observations: at most floor(hours) + 1 closes, each with 1h and (every 4th) 4h
+     targets; computed without building any list."""
+@@ -625,9 +646,9 @@ def analyze(a):
+     if bad:
+         return fail_now(["invalid method values in the manifest: " + "; ".join(bad)], out)
+     ref_o, near_o = offsets[-1], offsets[-2]
+-    prod = offsets == OFFSETS and settle == RULE_MIN_SETTLE_S and gap == RULE_GAP_S
+-    print("METHOD: %s" % ("PRODUCTION (default offsets and two-read rule)" if prod else
+-                          "TEST (non-default offsets or rule; scaled values such as the mock tests)"))
++    label, why = method_label(m)
++    print("METHOD: %s" % ("PRODUCTION (source %s, BTCUSDT+ETHUSDT perpetuals, default offsets and two-read rule)" % PROD_BASE
++                          if label == "PRODUCTION" else "TEST (not the production source and method: %s)" % "; ".join(why)))
+     print("  method (from the manifest): offsets %s; window [o-%gs, o+%gs]; two-read rule later >= %gs, gap >= %gs; min valid %g; clock step > %g ms + %g ppm" % (
+         offsets, early_tol, window, settle, gap, min_share, ctol, cppm))
+     problems, failed = [], []

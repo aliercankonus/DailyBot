@@ -1,5 +1,5 @@
 #!/bin/bash
-# r0_probe.py v9 test runner. CLI only, against mock.py (a local fapi imitation); no real Binance. Scaled schedule:
+# r0_probe.py v9.1 test runner. CLI only, against mock.py (a local fapi imitation); no real Binance. Scaled schedule:
 # offsets 0..10 s, reference +10 s, near +8 s; two-read rule later >= 4 s, gap >= 2 s (run arguments, fixed in the
 # manifest). EVERY scenario asserts its expected exit codes, INTEGRITY status and a message. The script exits 1 if
 # any assertion fails, 0 only if all pass. Run: ./runtests.sh > RESULTS.txt; echo $?
@@ -26,7 +26,7 @@ ok ok "$(cat out/ok.served)" "$(wc -l < out/ok/raw.jsonl | tr -d ' ')" served=re
 ok ok "$(awk '{for(i=1;i<NF;i++) if($i=="requests") print $(i+1)}' out/ok/COMPLETED)" "$(wc -l < out/ok/raw.jsonl | tr -d ' ')" completed=recs
 has ok out/ok.stderr "^manifest.json sha256 [0-9a-f]{64}"; has ok out/ok.stderr "^COMPLETED: manifest_sha256 [0-9a-f]{64} raw_sha256 [0-9a-f]{64}"
 has ok out/ok.analysis "file seal COMPLETED: raw.jsonl matches"; has ok out/ok.analysis "wall-clock steps detected 0"
-has ok out/ok.analysis "^FINALITY: NOT PROVEN by R0"; has ok out/ok.analysis "^METHOD: TEST"
+has ok out/ok.analysis "^FINALITY: NOT PROVEN by R0"; has ok out/ok.analysis "^METHOD: TEST \(not the production source and method: base 'http://127.0.0.1:[0-9]+' is not https://fapi.binance.com"
 python3 -I $P analyze --out out/ok --rule-settle 4 > /dev/null 2>&1; ok ok $? 2 analyze_with_method_arg
 echo "  mock served $(cat out/ok.served); raw.jsonl $(wc -l < out/ok/raw.jsonl) records; $(grep -m1 'method (from' out/ok.analysis | sed 's/^ *//')"
 
@@ -159,7 +159,12 @@ tr_ manifest_settle_huge     "$T out/manifest_settle_huge manifest rule_settle_s
 tr_ manifest_hours_huge      "$T out/manifest_hours_huge manifest hours 1e300"          2 FAILED "hours must be finite, > 0 and <= 168"
 tr_ manifest_closes_gap      "$T out/manifest_closes_gap manifest_json planned_closes '[1796547600000, 1796554800000]'" 2 FAILED "not consecutive hourly closes"
 tr_ manifest_offsets_201     "$T out/manifest_offsets_201 manifest_json offsets '[$(seq -s, 0 200)]'" 2 FAILED "at most 200 offsets"
-tr_ manifest_production      "$T out/manifest_production manifest_json offsets '[$(seq -s, 0 60),120,300,600]'; $T out/manifest_production manifest rule_settle_s 30; $T out/manifest_production manifest rule_gap_s 15" 1 INCOMPLETE "^METHOD: PRODUCTION"
+PRODM="manifest_json offsets '[$(seq -s, 0 60),120,300,600]'; \$T OUT manifest rule_settle_s 30; \$T OUT manifest rule_gap_s 15"
+prodm() { echo "$T out/$1 ${PRODM//OUT/out/$1}"; }   # default offsets and rule written into a copy (mock base kept)
+tr_ manifest_defaults_mock_base "$(prodm manifest_defaults_mock_base)" 1 INCOMPLETE "^METHOD: TEST \(not the production source and method: base 'http://127.0.0.1"
+has manifest_defaults_mock_base out/manifest_defaults_mock_base.analysis "^METHOD: TEST.*base" 
+tr_ manifest_production      "$(prodm manifest_production); $T out/manifest_production manifest_json base '\"https://fapi.binance.com\"'" 1 INCOMPLETE "^METHOD: PRODUCTION \(source https://fapi.binance.com"
+tr_ manifest_prod_but_symbols "$(prodm manifest_prod_but_symbols); $T out/manifest_prod_but_symbols manifest_json base '\"https://fapi.binance.com\"'; $T out/manifest_prod_but_symbols manifest_json symbols '[\"BTCUSDT\"]'" 1 INCOMPLETE "^METHOD: TEST.*symbols \['BTCUSDT'\]"
 tr_ raw_wall_step            "$T out/raw_wall_step raw_shift_wall 1000"               1 INCOMPLETE "CLOCK_STEP"
 echo "  documented limit: a forger who rewrites a file AND its seal passes the local check; only the independently recorded hash shows it"
 tr_ forged_resealed          "$T out/forged_resealed raw_close 110.5"                 0 PASS ""

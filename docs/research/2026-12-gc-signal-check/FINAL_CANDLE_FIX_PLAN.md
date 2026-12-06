@@ -413,3 +413,15 @@ Still: FINALITY is NOT PROVEN by R0; the VPS run needs separate approval.
   close (110.5), because the old forged value (99999) is now rejected by the OHLC check.
 - Unchanged: classify_time, obs_interval, offsets, window, settle/gap rule, monotonic sampling and uncertainty.
 - Tests: 435 assertions, 0 failed; 135 unit cases; long fuzz output kept in scripts/r0test/FUZZ_LONG.txt.
+
+## Revision 12 (2026-12-06): R0 v9.1, owner's v9 review (commit 3b29b4d)
+
+- METHOD: PRODUCTION now requires the production source as well as the method (`method_label`, pure): base exactly
+  https://fapi.binance.com (constant PROD_BASE; `--base` can no longer produce a PRODUCTION label), symbols exactly
+  BTCUSDT and ETHUSDT, both PERPETUAL in the recorded exchangeInfo summary, default offsets, default 30/15 s rule.
+  Otherwise METHOD: TEST with every differing item listed.
+- Tests: 9 unit cases (mock base with defaults, trailing slash, Spot base, reordered/extra symbols, non-perpetual,
+  scaled offsets, test rule) and 3 analysis scenarios (defaults + mock base → TEST; production base → PRODUCTION;
+  production base + one symbol → TEST). 442 assertions, 0 failed; 144 unit cases.
+- Limit (unchanged, documented): the label reads the manifest; someone who rewrites the manifest and its seal can
+  forge it. The VPS run must therefore be started without `--base`, and the manifest hash recorded independently.

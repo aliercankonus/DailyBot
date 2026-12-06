@@ -1,4 +1,4 @@
-script sha256 133afac48d5d2da63a2b60655e3a421c2ee753a37af64768fedbf4bbde71c146
+script sha256 8900b26b14efa3cbea279279ca4b946d80813774eea372a9605a18915015885a
 === normal run; --base reaches the mock; request count = records; analyze completes; seals
 ok
   PASS ok                         run_rc       = 0
@@ -6,16 +6,16 @@ ok
   PASS ok                         INTEGRITY    = PASS
   PASS ok                         message      /expected kline observations [0-9]+: \{'VALID': [0-9]+\}/
   PASS ok                         manifest_base = http://127.0.0.1:8901
-  PASS ok                         served=records = 29
-  PASS ok                         completed=recs = 29
+  PASS ok                         served=records = 47
+  PASS ok                         completed=recs = 47
   PASS ok                         message      /^manifest.json sha256 [0-9a-f]{64}/
   PASS ok                         message      /^COMPLETED: manifest_sha256 [0-9a-f]{64} raw_sha256 [0-9a-f]{64}/
   PASS ok                         message      /file seal COMPLETED: raw.jsonl matches/
   PASS ok                         message      /wall-clock steps detected 0/
   PASS ok                         message      /^FINALITY: NOT PROVEN by R0/
-  PASS ok                         message      /^METHOD: TEST/
+  PASS ok                         message      /^METHOD: TEST \(not the production source and method: base 'http://127.0.0.1:[0-9]+' is not https://fapi.binance.com/
   PASS ok                         analyze_with_method_arg = 2
-  mock served 29; raw.jsonl 29 records; method (from the manifest): offsets [0, 1, 2, 3, 4, 5, 6, 8, 10]; window [o-0.25s, o+1.5s]; two-read rule later >= 4s, gap >= 2s; min valid 0.95; clock step > 5 ms + 500 ppm
+  mock served 47; raw.jsonl 47 records; method (from the manifest): offsets [0, 1, 2, 3, 4, 5, 6, 8, 10]; window [o-0.25s, o+1.5s]; two-read rule later >= 4s, gap >= 2s; min valid 0.95; clock step > 5 ms + 500 ppm
 === pure unit tests (classify_time/obs_interval boundaries, clock_step and sampling, schemas, kline body, files), run twice
     ok   hi = 0                             lo=-1.0   hi=0.0    o=0 -> BEFORE_CLOSE   (expected BEFORE_CLOSE)
     ok   lo = hi = 0                        lo=0.0    hi=0.0    o=0 -> BEFORE_CLOSE   (expected BEFORE_CLOSE)
@@ -152,7 +152,16 @@ ok
     ok   files broken symlink                 -> not a regular file
     ok   files sha256 of a directory          -> None
     ok   files sha256 of a missing file       -> None
-    unit tests: 135 cases, 0 failed
+    ok   method_label production                 -> PRODUCTION []
+    ok   method_label mock base, defaults        -> TEST ["base 'http://127.0.0.1:8901' is not https://fapi.binance.com"]
+    ok   method_label base with trailing slash   -> TEST ["base 'https://fapi.binance.com/' is not https://fapi.binance.com"]
+    ok   method_label spot base                  -> TEST ["base 'https://api.binance.com' is not https://fapi.binance.com"]
+    ok   method_label symbols reordered          -> TEST ["symbols ['ETHUSDT', 'BTCUSDT'] are not ['BTCUSDT', 'ETHUSDT']"]
+    ok   method_label extra symbol               -> TEST ["symbols ['BTCUSDT', 'ETHUSDT', 'XRPUSDT'] are not ['BTCUSDT', 'ETHUSDT']"]
+    ok   method_label not perpetual              -> TEST ["exchangeInfo contract types {'BTCUSDT': '', 'ETHUSDT': 'PERPETUAL'} are not both PERPETUAL"]
+    ok   method_label scaled offsets             -> TEST ['offsets are not the default schedule']
+    ok   method_label test rule                  -> TEST ['two-read rule 4/15 is not 30/15 s']
+    unit tests: 144 cases, 0 failed
   PASS unit                       rc_first     = 0
   PASS unit                       rc_second    = 0
   PASS unit                       determinism  = identical
@@ -693,10 +702,19 @@ manifest_offsets_201
   PASS manifest_offsets_201       analyze_rc   = 2
   PASS manifest_offsets_201       INTEGRITY    = FAILED
   PASS manifest_offsets_201       message      /at most 200 offsets/
+manifest_defaults_mock_base
+  PASS manifest_defaults_mock_base analyze_rc   = 1
+  PASS manifest_defaults_mock_base INTEGRITY    = INCOMPLETE
+  PASS manifest_defaults_mock_base message      /^METHOD: TEST \(not the production source and method: base 'http://127.0.0.1/
+  PASS manifest_defaults_mock_base message      /^METHOD: TEST.*base/
 manifest_production
   PASS manifest_production        analyze_rc   = 1
   PASS manifest_production        INTEGRITY    = INCOMPLETE
-  PASS manifest_production        message      /^METHOD: PRODUCTION/
+  PASS manifest_production        message      /^METHOD: PRODUCTION \(source https://fapi.binance.com/
+manifest_prod_but_symbols
+  PASS manifest_prod_but_symbols  analyze_rc   = 1
+  PASS manifest_prod_but_symbols  INTEGRITY    = INCOMPLETE
+  PASS manifest_prod_but_symbols  message      /^METHOD: TEST.*symbols \['BTCUSDT'\]/
 raw_wall_step
   PASS raw_wall_step              analyze_rc   = 1
   PASS raw_wall_step              INTEGRITY    = INCOMPLETE
@@ -706,18 +724,18 @@ forged_resealed
   PASS forged_resealed            analyze_rc   = 0
   PASS forged_resealed            INTEGRITY    = PASS
   PASS forged_resealed            vs_recorded_hash = differs
-    forged 3a81e84a348f8eea... vs independently recorded 45a6e4fcfb2bee64...
+    forged 82be65bdf26a61fc... vs independently recorded 7b70112f98ac2e01...
 does_not_exist
   PASS does_not_exist             analyze_rc   = 2
   PASS does_not_exist             INTEGRITY    = FAILED
   PASS does_not_exist             message      /does not exist/
 === fuzz: 600 random mutations of copies of out/ok (resealed), memory capped at 3 GB: analyze must never crash
-    fuzz: 600 cases, analyze return codes {0: 18, 1: 7, 2: 575}, crashes 0
+    fuzz: 600 cases, analyze return codes {0: 23, 1: 5, 2: 572}, crashes 0
     mutations that still gave PASS (all must be fields the analysis does not use, or values that stay valid):
-         2  manifest weight_stop_fraction
+         4  manifest base
   PASS fuzz                       rc           = 0
 === fuzz of the run parameter checks: 400 random --hours/--offsets/--rule values; closed local port, no Binance
     fuzz_run: 400 cases, exit codes {1: 274, 2: 120, 3: 6} (1 = rejected by the checks, 2 = not a number for argparse, 3 = accepted and stopped at the closed port), problems 0
   PASS fuzz_run                   rc           = 0
 
-TOTAL: 435 assertions, 0 failed
+TOTAL: 442 assertions, 0 failed

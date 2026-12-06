@@ -158,5 +158,18 @@ with tempfile.TemporaryDirectory() as td:
     for name, got, exp in fe:
         ok = (got is None and exp in (None, "None")) if exp in (None, "None") else (got is not None and exp in got); bad += not ok
         print("%-4s files %-30s -> %s" % ("ok" if ok else "FAIL", name, got))
-print("unit tests: %d cases, %d failed" % (len(cases) + len(iv) + len(ck) + len(sc) + len(ms) + len(cu) + len(kr) + len(kb) + len(fe) + len(cpc), bad))
+# method_label: PRODUCTION only for the production source AND method
+PM = {"base": "https://fapi.binance.com", "symbols": ["BTCUSDT", "ETHUSDT"], "offsets": list(range(61)) + [120, 300, 600],
+      "rule_settle_s": 30, "rule_gap_s": 15, "exchange_info": {"contract_types": {"BTCUSDT": "PERPETUAL", "ETHUSDT": "PERPETUAL"}}}
+mlc = [("production", PM, "PRODUCTION", None), ("mock base, defaults", {**PM, "base": "http://127.0.0.1:8901"}, "TEST", "base"),
+       ("base with trailing slash", {**PM, "base": "https://fapi.binance.com/"}, "TEST", "base"),
+       ("spot base", {**PM, "base": "https://api.binance.com"}, "TEST", "base"),
+       ("symbols reordered", {**PM, "symbols": ["ETHUSDT", "BTCUSDT"]}, "TEST", "symbols"),
+       ("extra symbol", {**PM, "symbols": ["BTCUSDT", "ETHUSDT", "XRPUSDT"]}, "TEST", "symbols"),
+       ("not perpetual", {**PM, "exchange_info": {"contract_types": {"BTCUSDT": "", "ETHUSDT": "PERPETUAL"}}}, "TEST", "PERPETUAL"),
+       ("scaled offsets", {**PM, "offsets": [0, 1, 2]}, "TEST", "offsets"), ("test rule", {**PM, "rule_settle_s": 4}, "TEST", "two-read")]
+for name, m, exp, why in mlc:
+    lab, diff = r0.method_label(m); ok = lab == exp and (why is None or any(why in d for d in diff)); bad += not ok
+    print("%-4s method_label %-26s -> %s %s" % ("ok" if ok else "FAIL", name, lab, diff))
+print("unit tests: %d cases, %d failed" % (len(cases) + len(iv) + len(ck) + len(sc) + len(ms) + len(cu) + len(kr) + len(kb) + len(fe) + len(cpc) + len(mlc), bad))
 sys.exit(1 if bad else 0)
