@@ -1,0 +1,265 @@
+# Plan: the engine decides only on final candles (draft, 2026-12-05)
+
+Plan only. No code, no backtest rerun, no shadow code, no container or deploy, no T18/S5, no commit.
+
+## 1. Problem (evidence)
+- In 20 of 742 GC decisions the engine used a non-final close of the decision candle.
+  - Each is reproduced by one close change within the candle's range.
+  - All 20 were recorded ≤ 6.9 s after the close; 0 of 620 rows recorded ≥ 10 s differ (z = −7.34).
+  - The effect is present both before and after 0496ae9.
+- **Code cause:**
+  - `BinanceFutures.getClosedCandles` (src/exchange/binanceFutures.ts:195) treats a candle as closed as soon as `closeTime < serverTime`.
+  - `Engine.onCandle` (src/engine/engine.ts:827) processes the newest candle on the first tick that sees it, then sets `lastProcessed`.
+  - The final version of that candle is therefore never re-evaluated.
+- **Scope:** `onCandle` is shared, so this applies to all three engines:
+  - A (4h, testnet);
+  - GC (1h, paper);
+  - TS (4h, paper).
+  - It covers entry decisions, `shouldExit` (A's time stop), `trailStop` and the be2/befee overlays: every closed-candle decision.
+
+## 2. What "final" can mean on Binance REST
+- `/fapi/v1/klines` has **no finality flag**. Only the websocket kline has `x` (closed), and that flag does not guarantee a final close either.
+- A fixed wait (e.g. 10 s) matches the data seen so far, but it is not a guarantee. As you noted, it is not used alone.
+- **Practical definition (proposal):** a candle is FINAL when two reads of it, taken at least `CONFIRM_GAP` apart and the later one at least `MIN_SETTLE` after its close, return the same fingerprint.
+  - Fingerprint = open, high, low, close, volume, quote volume, **number of trades**, taker buy volume (kline fields 1–5, 7, 8, 9).
+  - The trade count and volume change with any late trade, even when the close does not.
+- This is a stability proof, not a guarantee from Binance. Its strength is measured forward (section 6, R6) and reported as such.
+
+## 3. Proposed design
+### 3.1 Exchange layer (`src/exchange/binanceFutures.ts`)
+- `parseKline` also reads `quoteVolume` (r[7]) and `trades` (r[8]) into optional `Candle` fields. They are optional so the CSV, backtest and research code are not affected.
+- `getClosedCandles` keeps its contract: closed = `closeTime < serverTime read before the klines`. Its name stays truthful ("closed", not "final").
+- No sleep or extra request inside the exchange.
+
+### 3.2 Engine (`src/engine/engine.ts`, `onCandle`): candle confirmation before any decision
+- Per symbol, in memory: `pending = { openTime, fingerprint, firstSeenAt }`.
+- On each tick, after `getClosedCandles`:
+  1. If `last.openTime <= lastProcessed`: return, as today.
+  2. If there is no pending entry for this candle, or its fingerprint differs: store or replace it, emit `CANDLE_REVISED` if it differed, and return (no decision this tick).
+  3. If the fingerprint is the same, `now − pending.firstSeenAt ≥ CONFIRM_GAP` and `now − last.closeTime ≥ MIN_SETTLE`: the candle is FINAL. Run the existing path unchanged (in-position, exit, trail, evaluate, gates, entry), using the candles of this read.
+- **Proposed values:**
+  - `MIN_SETTLE` = 30 s: 3× the observed edge, and far below the 15-min `maxCandleDelayMs`.
+  - `CONFIRM_GAP` = 1 tick: the next tick, ~60 s, at least 15 s.
+- **Expected decision time:** ~60–120 s after the close, instead of 0–60 s today. No sleep inside the tick, so stop management for other symbols is never delayed.
+- **Persistent instability:**
+  - The pending entry keeps being replaced. The existing `dataFresh` check (`now − closeTime ≤ 15 min`) still applies at decision time.
+  - After 15 min of instability the candle goes through the existing DATA_STALE path and is recorded like today.
+  - No new gate (the cap stays at 8). Confirmation is an input-readiness rule like "candle not yet closed", not a strategy or risk filter.
+- **Restart:** pending is in memory only. After a restart the first read starts confirmation again. The cost is one extra tick, never a wrong decision; nothing is added to the DB.
+- **Unchanged:**
+  - Client ids: stop ids still use the candle `openTime`, so retries stay idempotent.
+  - `protectOrClose`, risk limits, gates, strategies, funding attachment, `lastProcessed` semantics, the weights engine (1d) and the report readers.
+- **Paper:** paper delegates `getClosedCandles` to the PROD market data, so GC and TS get the same rule. Paper stop triggers on 1m mark bars are a separate path and are not affected.
+
+### 3.3 Evidence logging (diagnostics only)
+- **`CANDLE_REVISED` event** when a later read differs from the first: symbol, candle, both fingerprints, the seconds after close of each read. This is the independently captured raw evidence your method note asks for.
+- **The signal row's `detail`** gets a suffix `| final@+NNs` (confirmation delay). No schema change.
+- If a schema change is preferred instead: a nullable `confirmed_at` column via `IF NOT EXISTS`. This needs separate approval; it is not needed.
+
+## 4. Alternatives considered
+| Option | Why not chosen (or chosen) |
+|---|---|
+| Fixed wait of N s after close, single read | simple, but it assumes the observed edge is universal; no evidence of finality |
+| Sleep + re-read inside the same tick | blocks the tick (stops of the other symbols); same evidence quality as cross-tick |
+| Websocket kline `x=true` | new long-lived connection, reconnect logic and new failure modes; `x` is not a finality guarantee |
+| Rebuild the 1h close from 1m klines | the 1m klines have the same late-close property; double reads |
+| **Cross-tick fingerprint confirmation + MIN_SETTLE (chosen)** | no sleep, no new connection, no new request (the tick already reads the klines), measurable |
+
+## 5. Side effects
+1. **Entry timing:** entry moves ~1 min later. The backtest enters at the next candle's open; live already enters 0–60 s later, and will now enter ~60–120 s later. The price cost is measured in R4. Old backtest results are not accepted automatically.
+2. **Signal changes:** only on candles where a provisional close crosses the decision boundary (EMA gap within ~0.04%). This is rare, but it hits exactly the GC cross candles. R3 gives an upper bound.
+3. **A (testnet, real orders on testnet):** `shouldExit`, time stop and trailing all move by the same ~1 min. A's results so far were produced under the old behaviour; label them accordingly.
+4. **Trailing stops:** the stop is updated ~1 min later after each close. The position stays protected the whole time (the old stop remains).
+5. **Gates and data freshness:** DATA_STALE comes into play only after 15 min of instability; this is expected to be extremely rare and is counted.
+6. **API load:** no extra request; the fingerprint comes from the read already made.
+7. **Tests:** engine tests that expect a decision on the first tick need a second tick (the confirmation). They are updated explicitly. No test default switches confirmation off, because that would leave the path untested.
+8. **Comparability:**
+   - Decisions before the deploy are labelled "old candle standard" in reports.
+   - L-exact uses the old rules (with PROVISIONAL_CLOSE) before the deploy and FINAL_CLOSE only after it.
+9. **Rollback:** redeploy the previous image. No feature flag, because a flag would be an override path, and the CLAUDE.md rule on exceptions applies.
+
+## 6. Replay and test plan (each step reported before the next)
+| Id | What | Data | Pass condition |
+|---|---|---|---|
+| R0 | **Read-only probe, optional, before any code** (needs approval): a small script polls `/fapi/v1/klines` for BTC/ETH 1h every 1 s from HH:00:00 to HH:01:00 for ~48 h and logs fingerprint changes. Not the engine, no orders, public endpoint. | live public REST | gives direct proof of non-final closes, with how often and how long; fixes MIN_SETTLE on evidence |
+| R1 | Unit tests: a fingerprint change blocks the decision; a stable read decides on the confirmation tick; MIN_SETTLE is respected; restart while pending; symbols independent; trail and exit use the confirmed candle; stop client ids unchanged; gate count still 8; existing `getClosedCandles` tests unchanged | fakes | all green, `npm run typecheck` clean |
+| R2 | **Provisional injection:** a fake exchange returns, for the first 0–7 s after the close, the provisional close that `lastclose.mts` inferred for each of the 20 rows, then the final candle | archive + 20 inferred closes | new engine: 742/742 MATCH against the archive; old engine reproduces the 20 DIFF rows (shows the test can fail) |
+| R3 | **Fragility bound:** for each closed candle 2021→2026, change the close by ±0.04% and check whether the decision (GC entry, A/TS entry and exit, trail level) changes | archive | count and list of fragile candles per strategy, i.e. the most signals the fix could change; reported, not "pass/fail" |
+| R4 | **Entry-delay cost:** backtest entries at the open vs at open +60 s and +120 s (1m klines), same signals | archive 1m/1h/4h | PnL, PF, DD, trade count per strategy, full period and out-of-sample from 2025-01-01, as a delta to today; recorded in PROGRESS.md |
+| R5 | `npm test`, `npm run typecheck`; `/e2e-code-review` including the security reviewer (src/engine and src/exchange change) | repo | no open finding of severity important |
+| R6 | **Forward on GC paper first** (separate deploy approval), then TS, then A | live | post-fix rows: 100% MATCH against the archive, 0 PROVISIONAL_CLOSE; count of CANDLE_REVISED; confirmation delay p50/p99; 0 DATA_STALE caused by instability (or each one explained) |
+
+- **Backtest code:** unchanged. It already uses final candles, which is the target standard.
+- **R4 is research only:** it measures the cost of the later entry without changing the backtester. If you later want the backtest to model the delay, that is a separate change, and per CLAUDE.md it needs a rerun and the out-of-sample result in PROGRESS.md.
+
+## 7. Order and approvals
+1. Approve this plan, and decide on R0 (probe yes/no).
+2. R0 (if approved), then fix MIN_SETTLE from its data.
+3. Code + R1/R2 on a branch, no deploy.
+4. R3/R4 research report.
+5. R5 review.
+6. Separate deploy approval for GC paper (R6); TS and A follow only after a GC result.
+
+## 8. Open questions for you
+- R0 probe: run it before coding? (recommended: yes; it turns "strongly supported" into direct evidence)
+- MIN_SETTLE 30 s and CONFIRM_GAP one tick: OK as starting values, to be fixed after R0?
+- Signal `detail` suffix (no schema change) vs a `confirmed_at` column (schema change)?
+
+---------------------------------------------------------------------------------------------------
+# Revision 2, after the owner review (2026-12-05)
+Status:
+- The owner approved R0 (read-only measurement) only.
+- No engine code, tests, backtest, shadow, DB change, container, deploy, commit or push.
+- Sections 2–3 above are now **hypotheses**; the mechanism is chosen only after R0 and the WS study.
+
+## R2.1 R0 measurement (approved), status: script ready, NOT YET RUN
+- **Where it runs:**
+  - This cloud session cannot reach `fapi.binance.com`: HTTP 451, restricted location. So R0 cannot run here.
+  - It must run on the VPS **host**. That is the same IP the engines already use for PROD market data; no container is involved.
+  - Running it is the owner's step in the hPanel terminal. I have no exec route to the VPS (stated earlier).
+- **Script:** `step3/r0/r0_probe.py`, Python 3.8+ standard library only. sha256 is in the report.
+  - Public endpoints only: `/fapi/v1/time` and `/fapi/v1/klines`.
+  - No API key, no order endpoint, no DB, no engine, no Docker.
+- **Schedule per hourly close T (server time):**
+  - reads at T+0, +1, … +60 s (every second), then +120, +300 and +600 s;
+  - targets: BTC and ETH 1h; at 4h closes also the 4h candle (A and TS);
+  - `startTime = candle open, limit = 2` returns exactly the target candle plus the forming one.
+- **Recorded per request (raw, verbatim, JSON lines, one file per close):**
+  - local send and receive time (ms);
+  - HTTP status;
+  - `X-MBX-USED-WEIGHT-1M` and `Date` headers;
+  - the **full response body** (all kline fields: openTime, OHLC, volume, closeTime, quote volume, trade count, taker volumes).
+  - Server time is read each second; its offset dates every read in server time.
+- **Rate safety:**
+  - ≈ 192 requests per close (320 at 4h closes), ≈ 10,750 in 48 h;
+  - peak ≈ 3–5 requests per second, during the first minute only.
+  - On HTTP 418/429 the rest of that close is skipped and logged.
+  - The measured header weight covers the whole IP, engines included, and is reported.
+  - The weight per request and the IP limit are from my knowledge, **not verified**: the Binance docs host is not reachable from this session. The header measures the real value.
+- **Analysis (`analyze`), using the +600 s read as the reference:**
+  - candles with any post-close change, and how many of those changed the close itself;
+  - time of the last non-final read (median, p90, max), and counts still non-final at ≥ 10, 30, 60, 120, 300 s;
+  - for the rule "two identical reads, the later ≥ 30 s, gap ≥ 15 s": accepted pairs, and how many were accepted but not final;
+  - a full list of each changed candle with its versions;
+  - sha256 of every raw file. The raw files stay on the VPS for audit.
+- **Limits of R0, stated in advance:**
+  - 48 closes × 2 symbols (+ 24 4h reads) is a small sample, and a change after +600 s is invisible to it.
+  - It cannot prove finality; it measures the distribution.
+  - Between +60 and +120 s there are no reads, so a change there is seen only as "changed by +120 s".
+- **Dry run here:** a local mock server (`step3/r0test/mock.py`) imitating both endpoints, with a provisional close for 2 s. The run and analysis both work: 4 candles detected, versions listed.
+
+## R2.2 WebSocket `x=true`: feasibility (study only, no code)
+- **Facts I could verify** (official Binance connector source on GitHub; the docs host was unreachable):
+  - stream `<symbol>@kline_<interval>`;
+  - base `wss://fstream.binance.com` (`/ws` or `/stream`);
+  - "push updates to the current klines every 250 milliseconds".
+- **From my knowledge, not verified here:**
+  - payload `k.x` = "is this kline closed", `k.n` = trade count;
+  - connections are cut after 24 h; server ping, client must pong;
+  - Binance has announced changes to USDⓈ-M WebSocket routes. To be checked against the docs before any design.
+- **What `x=true` would give:**
+  - the exchange's own "closed" event with the full final kline in the payload;
+  - it arrives right after the close, so there is no 30–120 s wait.
+  - **Not known:** whether the `x=true` payload can still be revised afterwards (the REST effect may come from the same source). This needs measuring too (R0b below).
+- **Fit with the current architecture:**
+  - The engine is a stateless 60 s polling loop.
+  - WS needs a long-lived connection per engine (or a shared market-data process), reconnect with gap backfill over REST, and liveness monitoring.
+  - It also needs a rule for when WS is down: fall back to REST stability, never "decide anyway".
+  - This touches `src/exchange/` (a new interface method) and the engine tick, which is a larger change than REST stability.
+  - The paper exchange uses the same PROD market data, so all three engines would gain the WS dependency.
+- **Proposal R0b** (needs separate approval, after R0):
+  - a read-only WS recorder on the VPS host for 48 h, logging the `x=true` message plus REST reads at +60/+120/+600 s of the same candle.
+  - It needs a WebSocket client (not in the Python stdlib), i.e. a package installation on the host. That is why it is not part of R0.
+- **Decision rule:**
+  - REST stability alone, if R0 shows changes end well before 30 s and no false accepts;
+  - WS (with REST fallback) if REST shows late or long revisions, or false accepts.
+
+## R2.3 Verification record (owner preference: a separate auditable record)
+- **Proposed table `candle_confirmations`** (one per engine DB, `CREATE TABLE IF NOT EXISTS`, so `schema.sql` stays idempotent):
+
+| Column | Meaning |
+|---|---|
+| symbol, interval, candle_open_time | which candle (unique together) |
+| first_observed_at | first read after the close (ms) |
+| confirmed_at | when it was confirmed, or null |
+| first_payload_hash, confirmed_payload_hash | sha256 of the canonical kline row of each read |
+| first_payload, confirmed_payload | the raw kline rows themselves (small JSON), so a hash can be checked and the changed fields shown |
+| reads | number of reads until the decision |
+| confirmation_method | REST_STABILITY or WS_FINAL |
+| status | CONFIRMED / REVISED (confirmed after at least one change) / UNCONFIRMED (no confirmation before DATA_STALE) |
+
+- **Link:** every `signals` row and every candle-driven action (exit, trail) refers to the confirmation by (symbol, interval, candle_open_time). A decision without a CONFIRMED/REVISED row is an engine defect, and that is testable.
+- **Writes:** diagnostics only. A failed write never delays stop management (same rule as `recordSignal`). It is counted, and a missing row is reported as a gap.
+- **Without a schema change:** the same fields could go into `events` (detail JSON). It is weaker: no unique key and no join guarantee. Not recommended.
+- **This is a DB schema change:** separate approval at the coding stage.
+
+## R2.4 Test plan changes
+- **All three engines, mandatory:** R3 (fragility), R4 (entry/exit/trail delay cost) and regression tests run for A (trendlvfcd+timestop+befee, 4h), GC (gcross1h+be2, 1h) and TS (tsmom4h, 4h). A GC paper result alone is not enough for TS or A.
+- **R2 is not sufficient alone.** The 20 cases are NO_SIGNAL only.
+- **R2b:** a provisional-close injection on historical candles where each strategy actually acts:
+  - GC crossovers (LONG and SHORT);
+  - A breakouts and time-stop exits;
+  - TS entries and flips;
+  - be2/befee break-even moves;
+  - trailing-stop updates.
+  - Each is run with a close shifted inside the candle range during the first seconds, then the final close.
+  - **Pass:** the new engine acts exactly as on the final candle (same side, entry candle, stop, client id). The old engine shows the difference wherever the shift crosses the boundary, which proves the test can fail.
+- **R1 additions:**
+  - **DATA_STALE:** a candle that never stabilises for 15 min produces **no** decision, entry, exit or trail on that candle, and is recorded as UNCONFIRMED. The next candle is processed normally.
+  - Restart during confirmation.
+  - Confirmation record written for every decision.
+- **Values:** `MIN_SETTLE` 30 s, the gap of 1 tick (≥ 15 s) and the 60–120 s delay stay **test hypotheses** until R0 (and R0b, if run).
+
+## R2.5 Order (updated)
+1. Owner runs R0 on the VPS host (commands in the report); 48 h + 10 min.
+2. Owner runs `analyze` and pastes its output; I report and stop.
+3. Decision: REST stability vs WS (R0b if needed), and the values.
+4. Separate approvals: coding (incl. the `candle_confirmations` schema), R1/R2/R2b, R3/R4 for A/GC/TS, review, then deploy GC → TS → A.
+
+---------------------------------------------------------------------------------------------------
+# Revision 3: owner review on the market (Spot vs USD-M), rate safety (2026-12-05)
+## R3.1 Which feed R0 must measure: USD-M futures, not Spot (evidence)
+- The owner asked to switch to Spot (`api.binance.com/api/v3/klines`). The repo shows the engines use **only** USD-M futures:
+  - **Binance paths in `src/`:** every one is `/fapi/v1/*` or `/fapi/v2/*`: klines, time, exchangeInfo, premiumIndex, fundingRate, markPriceKlines, order, algoOrder, positionRisk. There is **no** `/api/v3` reference anywhere.
+  - **`src/config.ts`:**
+    - paper market data is hard-wired to `https://fapi.binance.com` (line 116);
+    - live allows only `https://fapi.binance.com` (line 17);
+    - testnet market data is limited to fapi / demo-fapi / testnet.binancefuture (line 20).
+  - **CLAUDE.md:** "Binance USDⓈ-M futures trading bot (long + short)". Funding, mark price, shorts and leverage do not exist on Spot.
+  - **The 742-row check** reproduced 722 rows exactly from data.binance.vision **USD-M futures** archives. Spot prices differ from the perpetual's (basis), so this match would not occur with Spot candles.
+- **Therefore:** R0 keeps `fapi.binance.com/fapi/v1/klines`, and the server time comes from the same API (`/fapi/v1/time`); the local clock is never the reference.
+  - A Spot measurement would measure a different feed, which no engine reads.
+- `data-api.binance.vision` is a Spot market-data mirror, so it is not applicable either. The VPS already reaches fapi (the engines run there).
+- **Self-check added:** at start the probe reads `/fapi/v1/exchangeInfo` and refuses to run (STOPPED) unless BTCUSDT and ETHUSDT are listed as `PERPETUAL` contracts. That proves it is the USD-M perpetual feed.
+
+## R3.2 Rate-limit safety (shared IP with the engines)
+- **Hard stop, no retry, exit code 3, reason written to `/root/r0/STOPPED`**, on any of:
+  - HTTP 418, 429 or 403;
+  - any `Retry-After` header;
+  - the IP's used weight (`X-MBX-USED-WEIGHT-1M`, engines included) above **50%** of the limit read from exchangeInfo;
+  - 10 consecutive network errors.
+- **Load:**
+  - ≈ 3 requests per second (5 at 4h closes), during the first minute after the close only. Then 3 single reads at +2/+5/+10 min, and nothing for ~49 min.
+  - With weight ≈ 1 per request (klines with limit 2, time), that is ≈ 180–300 weight in the busiest minute.
+  - The weight per request is my knowledge and unverified; the real limit is read from exchangeInfo, and the real use is logged from the header.
+- **Engine traffic** is mostly once per 60 s tick (1000-candle klines, mark price, account reads), so it is not concentrated in the same second.
+  - The 50% stop leaves at least half the limit to the engines even in the worst case.
+  - The engines' own retry logic is unchanged.
+- The analysis reports max / p99 / median header weight, the request count by HTTP status, and the STOPPED reason if any.
+
+## R3.3 Mock tests (local mock of fapi time / klines / exchangeInfo; `step3/r0test/mock.py`)
+| Case | Result |
+|---|---|
+| normal | runs to the end; 4 candles with a provisional→final change detected, versions listed; exchangeInfo limit 2400 and PERPETUAL logged |
+| HTTP 429 | stopped, exit 3, "HTTP 429" |
+| HTTP 418 | stopped, exit 3 |
+| HTTP 403 | stopped, exit 3 |
+| used weight 1300 of 2400 | stopped, exit 3, "used weight 1300 > 50%" |
+| Retry-After header with HTTP 200 | stopped, exit 3 |
+| symbols not PERPETUAL (a Spot-like exchangeInfo) | refused to start, exit 3 |
+| no server at start | exits with "cannot read server time; nothing started" |
+| server dies mid-run | stopped after 10 consecutive network errors, exit 3 |
+| analyze after a stop | prints the STOPPED reason and the request statuses |
+
+- **Script:** `step3/r0/r0_probe.py`, 251 lines, sha256 `49e2b96e011259ad958404bc98d9e064da03dc2614680895ef622a0b345909a8`.
+- Not run on the VPS. Waiting for the owner's decision on R3.1.
