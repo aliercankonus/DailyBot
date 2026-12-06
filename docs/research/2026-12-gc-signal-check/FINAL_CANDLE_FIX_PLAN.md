@@ -425,3 +425,14 @@ Still: FINALITY is NOT PROVEN by R0; the VPS run needs separate approval.
   production base + one symbol → TEST). 442 assertions, 0 failed; 144 unit cases.
 - Limit (unchanged, documented): the label reads the manifest; someone who rewrites the manifest and its seal can
   forge it. The VPS run must therefore be started without `--base`, and the manifest hash recorded independently.
+
+## Revision 13 — owner acceptance criteria for the engine fix (2026-12-06)
+
+Design is not final until the R0 result (2026-12-08). A passing R0 validates the measurement only, not the fix.
+
+1. A forming (open) candle never produces a trading decision, under any condition.
+2. A signal formed on a provisional close is never rewritten afterwards.
+3. After a restart, no second decision for the same closed candle.
+4. Backtest and live handle candles with the same semantics.
+5. Behaviour for late / not-yet-final candles is defined explicitly.
+6. Before deploy: replay test over historical data.
