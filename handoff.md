@@ -37,7 +37,7 @@ CONSTRAINTS (verbatim / binding):
 2. Final-candle fix design against Revision 13 (`docs/research/2026-12-gc-signal-check/FINAL_CANDLE_FIX_PLAN.md`): no decision on a forming candle, no rewrite of a provisional signal, no duplicate decision after restart, same semantics backtest/live, defined late-candle behaviour, replay test before deploy. Code/tests/security review/backtest; deploy only with approval.
 3. Accounting package (branch ac644e0..19c1fc2): old vs new comparison + read-only Binance recon, stop-link check, owner review.
 4. Mini Trade Intelligence, then Post-Crash research, then forward paper (PROGRESS.md "Current Execution Queue" 4-6).
-5. Backup real restore when the owner provides bucket/keys.
+Independent of steps 1–4: external backup/restore can proceed when the owner provides bucket/keys. The real VPS restore still requires a separately approved procedure and explicit owner approval; it does not change the ordered execution sequence.
 
 ## Artifacts
 - PROGRESS.md: "Decisions" (top) and "Current Execution Queue" are current.
