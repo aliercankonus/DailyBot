@@ -8,6 +8,29 @@ Hedef: önce güçlü, güvenilir ve tekrar kullanılabilir bir **Multi-Agent En
 2. **Quantitative Trading Platform (first flagship product):** the first and highest-priority domain application. It combines market/data intelligence, research and strategy validation, portfolio construction, independent risk management, execution, accounting/reconciliation, and continuous monitoring.
 3. **Reusable project factory (later validation):** after the trading application proves the foundation, validate reuse in unrelated domains. These are secondary adopters, not equal-priority products during the initial delivery.
 
+## Product Discovery and Product Owner Analyst (CORE ROLE)
+
+The platform must include a dedicated **Product Owner Analyst (PO Analyst)** capability. This is a strategic discovery and decision-support role, not a substitute for the human Product Owner.
+
+- **Human Product Owner (owner):** sets the ultimate product vision, business priorities, acceptable trade-offs, budget/capital boundaries, and approves consequential product, deployment, and live-trading decisions.
+- **PO Analyst agent:** continuously studies the full roadmap and current phase; researches relevant markets, users, domain practices, technical options, regulations/compliance considerations where relevant, competitor/alternative approaches, operational risks, and dependencies; turns evidence into options and recommendations.
+- **Engineering Manager:** converts owner-approved product outcomes into technical architecture, task plans, implementation assignments, and engineering acceptance gates. It must not silently redefine product goals.
+- **Domain specialists:** validate feasibility and domain correctness (for trading: quant research, data, risk, execution, accounting, security and operations).
+
+The PO Analyst owns a repeatable product-discovery workflow:
+1. Read the current roadmap, prior decisions/ADRs, progress, constraints, and phase exit criteria.
+2. Define the decision or problem, target users/actors, desired outcome, assumptions, and measurable success metrics.
+3. Research alternatives using primary sources and current evidence; distinguish facts, estimates, hypotheses, and unknowns; record source/date/confidence.
+4. Map dependencies, delivery sequence, build-vs-buy options, lifecycle cost, security/privacy/compliance, operational burden, and failure modes.
+5. Produce a decision brief: problem statement, evidence, options, trade-offs, recommendation, risks, open questions, measurable acceptance criteria, and a proposed experiment where uncertainty is material.
+6. Seek independent challenge from relevant specialist/reviewer agents; reconcile disagreements and preserve unresolved uncertainty.
+7. Present the brief to the human Product Owner for decisions reserved to the owner; record the approved outcome in the roadmap/ADR before implementation.
+8. Track outcome metrics and revisit assumptions when evidence changes.
+
+**Decision rights:** the PO Analyst may research, challenge, prioritize recommendations, and propose roadmap changes. It may not independently approve a change in product vision, capital allocation, trading risk appetite, live strategy activation, deployment, or real-money operation. Recommendations are not approvals. The owner remains the final product decision-maker.
+
+**Required deliverables:** phase research dossier; options/decision matrix; assumptions and risk register; product requirements and acceptance criteria; dependency map; success metrics; decision brief; and post-phase outcome review. Research must be phase-specific rather than a one-time generic market survey.
+
 **Multi-agent quality bar:** task decomposition; role-specialized agents; dependency-aware orchestration; parallel execution only for independent work; isolated write scopes; typed handoffs; shared durable task state; project/domain-scoped memory; independent verification; adversarial review for high-risk changes; bounded retries; failure recovery; traceable evidence; cost/latency/quality measurement; and least-privilege permissions. The orchestrator must choose the smallest effective team rather than maximize agent count. Every agent output is a proposal until validated against acceptance criteria and evidence.
 
 **Trading safety principle:** strategy agents may propose signals and trades, but a separately implemented and independently governed Risk Engine has veto authority. Risk controls cover position sizing, exposure, leverage, liquidity, correlation, drawdown, liquidation distance, exchange constraints, execution uncertainty, and kill-switch conditions. No strategy, research agent, or orchestrator may bypass the risk gate. No loss-prevention or profit guarantee is assumed.
