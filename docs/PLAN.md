@@ -1,6 +1,18 @@
 # Plan
 
-Hedef: önce para kazandıran bir stratejiyi kanıtlamak, sonra onu borsa ile senkron çalışan sade bir motorla işletmek. Her faz bir **geç/kal kapısıyla** biter; kriter tutmazsa sonraki faza geçilmez.
+Hedef: önce güçlü, güvenilir ve tekrar kullanılabilir bir **Multi-Agent Engineering Foundation** kurmak; bunun ilk ve öncelikli ürün uygulaması olarak kurumsal seviyede bir **Quantitative Trading Platform** geliştirmek. Trading platformunun amacı sermayeyi korumak, riskleri sürekli ölçüp sınırlamak ve gerçekçi maliyetler sonrası pozitif risk-ayarlı getiri üretme olasılığını bilimsel olarak doğrulamaktır. Maksimum kâr veya kayıpsız işlem garanti edilemez. Her faz bir **geç/kal kapısıyla** biter; kriter tutmazsa sonraki faza geçilmez.
+
+## Product Vision and Priority (2026-12-07)
+
+1. **Multi-Agent Engineering Foundation (shared core):** projects are planned, researched, architected, implemented, tested, reviewed, secured, documented, and operated through a governed multi-agent workflow. Multi-agent orchestration is a foundational capability, not an optional add-on.
+2. **Quantitative Trading Platform (first flagship product):** the first and highest-priority domain application. It combines market/data intelligence, research and strategy validation, portfolio construction, independent risk management, execution, accounting/reconciliation, and continuous monitoring.
+3. **Reusable project factory (later validation):** after the trading application proves the foundation, validate reuse in unrelated domains. These are secondary adopters, not equal-priority products during the initial delivery.
+
+**Multi-agent quality bar:** task decomposition; role-specialized agents; dependency-aware orchestration; parallel execution only for independent work; isolated write scopes; typed handoffs; shared durable task state; project/domain-scoped memory; independent verification; adversarial review for high-risk changes; bounded retries; failure recovery; traceable evidence; cost/latency/quality measurement; and least-privilege permissions. The orchestrator must choose the smallest effective team rather than maximize agent count. Every agent output is a proposal until validated against acceptance criteria and evidence.
+
+**Trading safety principle:** strategy agents may propose signals and trades, but a separately implemented and independently governed Risk Engine has veto authority. Risk controls cover position sizing, exposure, leverage, liquidity, correlation, drawdown, liquidation distance, exchange constraints, execution uncertainty, and kill-switch conditions. No strategy, research agent, or orchestrator may bypass the risk gate. No loss-prevention or profit guarantee is assumed.
+
+**Authority:** the AI Engineering Manager owns technical merge-readiness decisions subject to repository protections and CI. The human owner alone authorizes deployments, real-money execution, capital allocation, and risk-budget changes. Merge approval is never deployment or trading approval.
 
 Kararlar: TypeScript, Binance USDⓈ-M Futures (long + short, isolated margin, one-way mode), Hostinger VPS üzerinde Docker Compose, 4h zaman dilimi ile başlangıç.
 
