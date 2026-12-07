@@ -186,4 +186,4 @@ Wave 1 planning is complete when:
 
 ## 12. Next loop
 
-After this planning record is reviewed, the next documentation-only loop should be **Wave 1 evidence-request packet normalization and owner-disposition preparation**: convert ER-01–ER-12 into concise, owner-addressable request packets, preserve the unresolved ER-04 OD-24/25 mapping, and prepare explicit ACCEPT / REJECT / AMEND / DEFER fields for any owner response. Do not dispatch requests or collect live evidence without separate authorization and Stage 0 closure.
+Wave 1.1 request packets are now prepared in [Wave 1.1 — Owner Evidence Request Packets](WAVE_1_1_OWNER_EVIDENCE_REQUEST_PACKETS.md). ER-01–ER-11 are drafted but NOT DISPATCHED; ER-12 remains DEFERRED pending Stage 0 closure and separate source/test inspection approval. The next documentation-only loop is Wave 1.2 — Evidence Response Ledger & Verification Worksheet. No owner outreach or evidence collection is authorized.
