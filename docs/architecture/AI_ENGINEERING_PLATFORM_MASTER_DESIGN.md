@@ -1,0 +1,260 @@
+# AI Engineering Platform — Master Design
+
+**Status:** Living architecture index and decision register; not implementation authorization  
+**Date:** 2026-12-07  
+**Scope:** Domain-agnostic Multi-Agent Engineering Platform  
+**First adopter:** DailyBot (Exchange domain), only after Stage 0 and the applicable reliability gates are closed and a separate pilot is approved  
+**Implementation state:** NOT IMPLEMENTED / NOT VERIFIED  
+**Technology decision state:** No identity, authorization, policy, context-propagation, or storage technology is approved for implementation  
+**Current work mode:** Documentation and research only
+
+---
+
+## 1. Purpose and authority
+
+This document is the central navigation and decision-tracking record for the AI Engineering Platform architecture. It links the current design and research records, summarizes their compatible conclusions, records unresolved choices, and defines the next Reuse-First work items.
+
+It is deliberately **not**:
+- an implementation specification ready for execution;
+- evidence that any architecture has been deployed, tested, benchmarked, or penetration-tested;
+- authorization to install dependencies, create prototypes, inspect or change the VPS, alter Stage 0/R0, or modify DailyBot runtime or trading code;
+- approval to merge into `main`, open a PR, deploy, or enable real-money execution.
+
+Where this document summarizes another record, the linked record remains the detailed source. If a summary and its detailed record diverge, the discrepancy must be resolved explicitly rather than silently reconciled.
+
+## 2. Product and domain strategy
+
+The platform is intended to be **domain-agnostic**. It should provide reusable engineering, orchestration, context, memory, governance, verification, and observability capabilities without embedding Exchange-specific assumptions into shared services.
+
+DailyBot is a prospective first adopter, not the platform's defining domain. Other possible future domains include E-commerce and Dating. Domain-specific rules, data models, integrations, and risk controls belong in isolated domain modules and must not leak into shared platform policy by default.
+
+### 2.1 Design principles
+
+1. **Human authority remains explicit.** High-impact actions require approval from the authorized human owner.
+2. **Identity is not authorization.** Authentication establishes which workload or principal is connecting; authorization decides what that principal may do to a specific resource, under a specific context.
+3. **Infrastructure enforces policy.** Prompt instructions alone are not a security boundary. Protected resources must enforce access controls independently of agent intent.
+4. **Least privilege and isolation by default.** Project, task, domain, environment, and agent boundaries must be represented and enforced.
+5. **Reuse before build.** Evaluate existing standards and products before proposing custom mechanisms; document why reuse, adaptation, build, defer, or reject is appropriate.
+6. **Evidence before claims.** Separate facts, inferences, hypotheses, unknowns, and implementation status. Do not describe a design review as an operational verification.
+7. **Independent verification.** Security-sensitive and high-impact changes require review independent of the authoring agent.
+8. **No implicit escalation.** Delegation must not increase effective authority; permissions should narrow across agent and service hops.
+9. **Fail closed.** Missing, invalid, stale, ambiguous, or unavailable authorization evidence must not result in access being granted.
+10. **Separate design from execution.** A documented proposal does not authorize implementation.
+
+## 3. Conceptual platform architecture
+
+The following is a logical decomposition, not a claim about deployed services or a finalized process topology.
+
+| Layer | Responsibility | Current status |
+|---|---|---|
+| Human Control | Owner intent, approvals, scope boundaries, delivery decisions | Direction established; workflow details open |
+| Product & Engineering Orchestration | Intake, requirements, prioritization, plans, work coordination | Proposed |
+| Agent Execution | Isolated specialist agents and task execution | Proposed |
+| Shared Platform Services | Orchestration, context, memory/knowledge, workflow, research/learning, quality/verification, governance/permissions, observability/evaluation | Proposed; detailed boundaries evolving |
+| Integration & Execution | Tool Gateway, adapters, external systems, controlled execution | Security design under research |
+| Isolated Domain Modules | Domain-specific models, policies, integrations, and workflows | Proposed |
+
+### 3.1 Candidate agent roles
+
+Roles are capability descriptions, not commitments to one agent per role or one specific vendor/model:
+- Product Owner Analyst
+- AI Engineering Manager
+- Architect
+- Domain Researcher
+- Adversarial Researcher
+- Developer
+- QA / Test Engineer
+- Security / Risk Reviewer
+- Code Reviewer
+- Independent Verifier
+- DevOps / Recovery Specialist
+- Domain specialist (for example, Quant / Risk Specialist in the Exchange module)
+
+### 3.2 Candidate engineering workflow
+
+1. User request and scope capture.
+2. Product analysis and clarification of acceptance criteria.
+3. Reuse-first discovery and evaluation.
+4. Evidence ledger, threat analysis, and adversarial review where appropriate.
+5. Independent verification of material claims and assumptions.
+6. Human approval of scope and execution boundary.
+7. Engineering Manager planning and architecture decomposition.
+8. Implementation by authorized agents, only after the relevant gate is passed.
+9. QA, security review, code review, and independent verification.
+10. Delivery recommendation and explicit human decision.
+11. Separate approval for merge, deployment, or other high-impact operations.
+12. Record durable decisions, evidence, and lessons in the knowledge repository.
+
+This is a target workflow. It is not currently automated or verified end-to-end.
+
+## 4. Security and context model — current consolidated direction
+
+The detailed records below converge on a layered security model. The exact technologies, wire formats, deployment topology, and enforcement implementation remain open.
+
+### 4.1 Distinct security concepts
+
+- **Workload identity:** Which service or agent workload is connecting?
+- **Task / authorization context:** Which project, task, tenant, environment, sponsor, and delegated purpose does the request belong to?
+- **Policy decision:** Is this exact action on this exact resource allowed now?
+- **Policy enforcement point (PEP):** Which component prevents the action if the decision is absent or denied?
+- **Audit attribution:** Can the system reconstruct which workload, actor, sponsor, task, policy version, and approval led to an action?
+
+These concepts must not be collapsed into a single agent name, prompt field, or bearer credential.
+
+### 4.2 Enforcement direction
+
+A Tool Gateway is useful as a central policy-enforcement boundary, but **Gateway-only enforcement is not accepted as a sufficient universal security guarantee**. The design direction is layered enforcement at relevant protected boundaries, potentially including:
+- Tool Gateway;
+- Tool Adapters or execution services;
+- Memory Access Service;
+- protected data stores or their access layer.
+
+Agents should not receive direct access to backing stores, privileged adapter endpoints, or host control interfaces. Network segmentation is useful defense-in-depth but is not a substitute for authorization at the protected resource.
+
+### 4.3 Context propagation direction
+
+The current research favors preserving the distinction between the authenticated immediate caller and the originating actor / sponsor / task context. Delegation semantics are preferred over impersonation where an agent acts on behalf of another principal. Each downstream hop should receive only the authority required for that hop, with audience restriction, expiry, revocation/freshness, and audit continuity.
+
+Forwarding an original task credential unchanged as the default propagation mechanism is not accepted. The exact token format, issuer, claims, proof-of-possession mechanism, and per-hop exchange design remain open.
+
+### 4.4 Memory and project isolation
+
+The governing principle is that an agent may access only information that the authorization infrastructure permits, not merely information that a prompt says it may access. Project and task isolation must cover retrieval, storage, caches, logs, traces, secrets, and evaluation data. Shared PostgreSQL with row-level security is a provisional candidate, not an approved deployment choice; separate databases or clusters remain possible.
+
+## 5. Design and research record index
+
+The following documents are the detailed records currently tracked by this master design.
+
+| Record | Purpose | Current status |
+|---|---|---|
+| [Context & Memory Isolation](CONTEXT_MEMORY_ISOLATION.md) | Context, memory, project boundaries, storage, cache, logs, and retrieval isolation | Accepted governing direction plus proposed technical details; not implemented |
+| [Agent Identity & Authorization Evaluation](../research/AGENT_IDENTITY_AUTHORIZATION_EVALUATION.md) | Reuse-first evaluation of workload identity and authorization candidates | Candidate research; no technology selected |
+| [Agent Identity & Authorization Independent Verification](../research/AGENT_IDENTITY_AUTHORIZATION_INDEPENDENT_VERIFICATION.md) | Adversarial review and independent decision brief | Layered conceptual separation supported; no technology approved |
+| [Workload Authentication Options](../research/WORKLOAD_AUTHENTICATION_OPTIONS_INDEPENDENT_EVALUATION.md) | UDS / SO_PEERCRED and mTLS comparison for a single-VPS / Docker-first candidate environment | Open; no mechanism approved |
+| [Platform Threat Model & Trust Boundary Review](../research/AGENT_PLATFORM_THREAT_MODEL_TRUST_BOUNDARY_REVIEW.md) | Principals, assets, trust boundaries, attack scenarios, and future security tests | Provisional; deployment facts not inspected |
+| [Tool Gateway Reference Monitor Verification](../research/TOOL_GATEWAY_REFERENCE_MONITOR_INDEPENDENT_VERIFICATION.md) | Whether Gateway-only enforcement is sufficient and where PEPs are needed | Gateway-only assumption rejected; layered enforcement is direction for evaluation |
+| [Authorization Context Propagation Evaluation](../research/AUTHORIZATION_CONTEXT_PROPAGATION_REUSE_FIRST_EVALUATION.md) | AuthZEN, OAuth Token Exchange, mTLS, DPoP, and context propagation | Research completed for current scope; protocol/token choice remains open |
+
+The records are dated 2026-12-07 and must be treated as versioned research snapshots, not timeless statements. Revisit standards and product capabilities before implementation.
+
+## 6. Decision register
+
+The labels below describe the current documentary state. **Accepted direction** means an architectural principle or direction is accepted for further design; it does not mean a product, protocol, schema, or implementation has been approved.
+
+### 6.1 Accepted direction
+
+- Build toward a domain-agnostic platform; keep domain-specific logic isolated.
+- DailyBot is only a potential first adopter after Stage 0 and reliability gates.
+- Separate workload authentication, task/authorization context, and policy decision.
+- Enforce authorization at protected resource boundaries; do not rely on prompts.
+- Do not treat Tool Gateway as the only possible enforcement point.
+- Preserve actor / sponsor / delegation attribution in audit trails.
+- Prefer least privilege, narrowing delegation, audience restriction, freshness, and fail-closed behavior.
+- Treat memory and context isolation as an infrastructure authorization concern.
+- Keep design, implementation, verification, and deployment status explicit and separate.
+
+### 6.2 Proposed, not approved for implementation
+
+- A layered set of PEPs across Gateway, adapters, memory access, and protected data.
+- A trusted issuer that derives task context from authoritative task-assignment state.
+- Per-hop down-scoped or exchanged authorization context.
+- A versioned, deterministic policy module with explicit default-deny semantics.
+- Hybrid memory/storage architecture with project-level isolation.
+- A shared policy decision contract that can be enforced by multiple PEPs.
+
+### 6.3 Open decisions
+
+- Workload authentication mechanism: UDS with OS-principal isolation, mTLS with protected per-workload keys, SPIFFE/SPIRE, or another justified option.
+- How to bind an authenticated transport identity to the task credential / originating agent context.
+- Token format, schema, issuer, claim set, audience model, TTL, revocation, and replay controls.
+- Whether OAuth Token Exchange, AuthZEN, another standard, or a smaller internal contract best fits the actual trust boundaries.
+- Whether a policy engine is needed; if so, OPA, Cedar, or a smaller deterministic policy module.
+- Exact PEP placement and how Tool Adapter calls are protected against bypass.
+- Memory store topology: shared database with enforced RLS versus separate databases / clusters.
+- Key management, secret rotation, audit retention, privacy minimization, and host-compromise response.
+- How approvals are bound to exact action, parameters, resource, environment, task, and expiry.
+- Deployment-specific facts: Docker networking, rootless mode / user namespace mappings, UID/GID isolation, socket mounts, and host trust boundaries.
+
+### 6.4 Deferred
+
+- Installation or integration of any identity, authorization, or policy product.
+- Prototype, benchmark, penetration test, or deployment inspection.
+- Final token schema or protocol profile.
+- Production architecture and rollout plan.
+- Agent-platform pilot using DailyBot.
+- Any live execution or real-money capability.
+
+### 6.5 Rejected assumptions (not necessarily rejected technologies)
+
+- A prompt or agent self-description is a security boundary.
+- A valid bearer token by itself proves which workload is presenting it.
+- A signed task token by itself prevents copying or replay.
+- UID/GID alone proves immutable executable or container provenance.
+- Tool Gateway alone guarantees all downstream resource access is authorized.
+- Network isolation alone replaces resource-side authorization.
+- OPA, Cedar, SPIFFE/SPIRE, mTLS, UDS, AuthZEN, or OAuth Token Exchange has already been selected.
+
+## 7. Evidence and verification vocabulary
+
+Use these labels consistently in future records.
+
+### 7.1 Claim type
+
+- **FACT:** Directly supported by inspected source, repository artifact, standard, or observed system evidence.
+- **INFERENCE:** Reasoned conclusion derived from facts; assumptions must be stated.
+- **HYPOTHESIS:** Testable proposition not yet established.
+- **UNKNOWN:** Evidence is insufficient or unavailable.
+
+### 7.2 Evidence status
+
+- **VERIFIED:** The exact claim has been checked against suitable evidence.
+- **PARTIALLY_VERIFIED:** Some elements are supported; material gaps remain.
+- **DISPUTED:** Credible evidence or interpretations conflict.
+- **UNVERIFIED:** Not independently checked.
+- **STALE:** Previously supported, but may no longer reflect current state.
+
+### 7.3 Required discipline
+
+For every material decision, record:
+- the decision question and scope;
+- source documents and exact versions/dates;
+- facts versus inference;
+- alternatives considered and reuse-first rationale;
+- threat and failure modes;
+- unresolved assumptions;
+- acceptance criteria and verification method;
+- owner decision and date;
+- implementation and deployment status separately.
+
+A passing document check is not a runtime test. A unit test is not a penetration test. A threat model is not evidence that the deployment matches the model.
+
+## 8. Stage 0 and operational guardrails
+
+The current DailyBot Stage 0 / R0 work remains a separate priority and is not superseded by this platform design.
+
+Until Stage 0 closure and separate owner approval:
+- no changes to R0, VPS, production environment, DailyBot runtime, or trading code;
+- no installation, prototype, benchmark, or platform pilot;
+- no deployment inspection or operational action;
+- no merge to `main` and no PR without explicit approval;
+- no deploy, restart, restore, strategy activation, risk-capital change, or real-money execution;
+- real-money mode remains OFF.
+
+The platform research may continue as documentation-only work, provided it does not interfere with Stage 0. Any future implementation proposal must identify its scope, prerequisites, rollback, security acceptance tests, and explicit approval gate.
+
+## 9. Next Reuse-First work sequence
+
+The next research loop should proceed in this order:
+
+1. **Build a concrete trust-boundary sequence:** document one end-to-end tool call from human request to agent, Gateway, Adapter, protected resource, and audit event. Identify the authenticated principal and authorization context at every hop.
+2. **Define security invariants before selecting products:** actor/subject distinction, no privilege amplification, per-hop audience, exact action/resource binding, replay/freshness, revocation, fail-closed behavior, audit continuity, and no direct bypass.
+3. **Map standards to those invariants:** identify which requirements are covered by existing standards and which remain deployment-specific. Treat drafts as drafts and verify current status at the time of implementation.
+4. **Evaluate the smallest viable composition:** compare a minimal internal policy contract with AuthZEN; compare direct delegation/context propagation with OAuth Token Exchange or other established mechanisms; avoid introducing components without a demonstrated requirement.
+5. **Create a traceable acceptance-test matrix:** include positive, negative, bypass, replay, stale context, privilege escalation, compromised agent, policy outage, and audit attribution cases.
+6. **Request a separate implementation decision only after Stage 0:** no prototype or installation is implied by completing these research steps.
+
+The immediate deliverable should be a sequence diagram and invariant-to-standard-to-test traceability matrix, not code.
+
+## 10. Change log
+
+- **2026-12-07:** Initial master index created to consolidate the context/memory isolation design and six identity, authorization, workload-authentication, threat-model, reference-monitor, and context-propagation research records. No implementation or technology selection resulted from this consolidation.
