@@ -33,6 +33,7 @@ The platform owns reusable engineering capabilities:
 - **Agent roles and contracts:** manager, planner, implementer, test specialist, code reviewer, security reviewer, and independent finding verifier, selected according to task needs.
 - **Context Engine:** scoped context assembly, progressive retrieval, context budgets, structured handoffs, summarization, and project-specific memory namespaces.
 - **Workflow engine:** task lifecycle, dependencies, acceptance criteria, checkpoints, and resumability.
+- **Research & Learning Engine:** domain-neutral question framing, evidence provenance, pre-registered experiments, independent evaluation, reusable learning records, and governed feedback loops.
 - **Quality system:** test evidence, review findings, verification, CI integration, and merge-readiness decision records.
 - **Governance:** least-privilege tool access, explicit approvals, audit trail, secrets isolation, and default-deny sensitive capabilities.
 - **Model/provider adapters:** interchangeable model/runtime integrations selected by measured quality, cost, reliability, and operational burden.
@@ -667,3 +668,176 @@ Use GitHub Project fields/views where supported:
 Views: roadmap by phase, prioritized product backlog, current iteration/in-progress, blocked items, risk register, and completed/recently verified work.
 
 **Current status:** backlog model documented only. No project board, labels, milestones, issue templates, or future-phase tickets have been created. Configure these after R0 closure, once repository ownership and phase research are approved.
+
+## 18. Shared Research & Learning Engine — domain-neutral platform capability
+
+**Decision:** Research & Learning is a reusable platform capability, not a trading-only subsystem. The shared engine provides the lifecycle, evidence, experiment, evaluation, and learning infrastructure. Each project/domain supplies its own questions, data adapters, metrics, validation rules, and action boundaries. DailyBot's trading-specific Trade Intelligence is a domain module built on this shared capability; it must not be embedded in the platform core.
+
+### 18.1 Responsibility boundary
+
+The shared Research & Learning Engine owns:
+- research-question intake and framing;
+- hypothesis and assumption records;
+- evidence/source registry and provenance;
+- immutable experiment pre-registration and versioning;
+- dataset and artifact lineage;
+- experiment execution orchestration through approved sandbox adapters;
+- evaluation, independent challenge, and reproducibility records;
+- durable positive, negative, and inconclusive learning records;
+- feedback from observed outcomes into new research proposals;
+- links from research outcomes to owner decisions, ADRs, issues, code commits, and later outcome reviews.
+
+A domain module owns:
+- domain vocabulary and problem taxonomy;
+- domain-specific source/data adapters and access policy;
+- domain metrics, baselines, costs, and validation methodology;
+- domain-specific experiment runners and simulators;
+- domain-specific safety constraints and promotion gates.
+
+The platform must not assume trading concepts such as PnL, ATR, funding, or market regimes. Likewise, a future Dating or SaaS module must not inherit Exchange data, memory, metrics, or permissions.
+
+### 18.2 Common research lifecycle
+
+Use one traceable lifecycle across domains:
+
+1. **Observe:** ingest an authorized signal, outcome, defect, user/product metric, operational event, or owner question.
+2. **Frame:** define the decision to inform, scope, affected project/domain, baseline, assumptions, and measurable question.
+3. **Hypothesize:** state the proposed explanation or improvement, mechanism, expected effect, alternative explanations, and disconfirming evidence.
+4. **Pre-register:** freeze the protocol before inspecting the evaluation results.
+5. **Experiment:** run only through an approved, isolated adapter with recorded inputs and configuration.
+6. **Evaluate:** assess correctness, statistical/technical validity, costs, uncertainty, robustness, and independent reproducibility.
+7. **Decide:** issue a recommendation with evidence and residual risks; obtain the approval required by the project's authority model.
+8. **Learn:** store the result, including negative and inconclusive outcomes, scope, provenance, validity conditions, and supersession links.
+9. **Monitor:** compare later outcomes with the hypothesis and define whether a new research cycle is warranted.
+
+A recommendation is not an approval, and a completed experiment does not automatically authorize implementation.
+
+### 18.3 Canonical artifacts and contracts
+
+Every research item should produce the applicable subset of these versioned artifacts:
+
+- **Research brief:** question, decision owner, project/domain, motivation, scope, baseline, assumptions, prior related work, alternatives, and success criteria.
+- **Hypothesis record:** mechanism, expected direction/magnitude, observable implications, competing explanations, and falsification conditions.
+- **Pre-registration:** protocol version; data/source snapshot and time range; inclusion/exclusion rules; transformations; train/validation/test or walk-forward boundaries; metrics; thresholds; sample-size or stopping rules; costs; code/config commit; environment; random seeds where relevant; and planned analysis.
+- **Run record:** exact inputs, dataset/artifact hashes, code and dependency versions, configuration, execution logs, resource/cost use, failures, and output references.
+- **Evaluation report:** results against frozen criteria, uncertainty, robustness, leakage/bias checks, deviations, limitations, independent reviewer disposition, and pass/fail/inconclusive outcome.
+- **Learning record:** what was supported, rejected, or left unresolved; where it applies; evidence references; confidence; known limitations; validity/expiry conditions; and what decision or future experiment it informs.
+
+Artifacts must be linked, not copied without provenance. Large datasets and logs remain in controlled artifact storage; the model receives scoped excerpts and stable references.
+
+### 18.4 Pre-registration, evidence integrity, and anti-overfitting rules
+
+- Freeze hypotheses, variants, data windows, transformations, metrics, thresholds, sample-size/stopping rules, and decision criteria before evaluating the relevant results.
+- Treat every post-registration protocol change as a new version with a reason and audit trail. Do not silently overwrite the original protocol or rescue a weak result by changing thresholds, duration, or exclusions after seeing outcomes.
+- Preserve failed, null, negative, and inconclusive experiments. Search them before proposing a similar hypothesis; explain what is materially different from prior attempts.
+- Track dataset lineage and prevent leakage across training, validation, test, walk-forward, and forward periods. A repeatedly inspected period must not be relabelled as independent evidence.
+- Account for multiple comparisons, repeated hypothesis testing, selection bias, survivorship bias, and sample-size limitations where relevant to the domain.
+- Distinguish observation, correlation, causal claim, and hypothesis. A pattern detector may suggest a cause; it cannot label causality as established without an appropriate design.
+- Keep raw source records immutable. Derived datasets must record transformation code/version and parent artifacts.
+- Report uncertainty and missing evidence explicitly. Do not turn a failed retrieval, partial dataset, or ambiguous outcome into a positive finding.
+
+### 18.5 Logical roles and orchestration
+
+Roles are capability contracts, not a requirement to create a permanent agent for every function:
+- **Research Analyst:** frames questions, retrieves sources, maps prior work, and separates facts from assumptions.
+- **Experiment Designer:** proposes falsifiable hypotheses, baselines, protocols, metrics, and stopping rules.
+- **Domain Specialist:** validates domain semantics, data quality, realistic constraints, and meaningful metrics.
+- **Experiment Runner:** executes the frozen protocol in an isolated, approved environment and records exact artifacts.
+- **Independent Evaluator / Challenger:** checks reproducibility, leakage, bias, alternative explanations, and whether the conclusion follows from evidence.
+- **Learning Curator:** records validated lessons, negative results, scope, confidence, and supersession.
+- **Engineering Manager / Orchestrator:** coordinates dependencies and presents the decision brief; it does not replace the human owner or domain-specific approval authority.
+
+The orchestrator selects the smallest effective team. The implementer or experiment author must not be the sole verifier of a material result.
+
+### 18.6 Learning is governed memory, not autonomous self-modification
+
+"Learning" initially means retaining and retrieving evidence-backed knowledge and improving future research proposals. It does not mean online model training, self-modifying source code, automatic parameter tuning in production, or an agent rewriting its own governing instructions.
+
+- Store knowledge with project/domain namespace, source, timestamp, confidence, validity conditions, and supersession/invalidation links.
+- Keep reusable methodology separate from domain-specific findings.
+- Promote a finding to reusable platform knowledge only when it is genuinely domain-independent and independently reviewed.
+- Preserve negative results so agents do not repeatedly rediscover failed approaches.
+- Surface stale or conflicting knowledge; never silently choose one.
+- Do not store secrets, credentials, or unrestricted production data in general learning memory.
+- A learning record may create a proposed research item; it cannot directly change code, product behavior, strategy, risk, or production configuration.
+
+### 18.7 Isolation, permissions, and evaluation
+
+- Research agents receive read-only access to approved sources and scoped artifacts by default.
+- Experiment runners receive only the isolated datasets, compute, and tools required by the registered protocol.
+- Research outputs cannot grant new permissions or bypass project approval gates.
+- Project/domain namespaces, artifact access, and retention policies must be tested for cross-project leakage.
+- Evaluate the shared engine against a documented baseline using: protocol completeness; provenance coverage; reproducibility; retrieval of prior positive and negative work; detection of protocol deviations; evidence recall; false causal claims; cross-domain isolation; end-to-end quality; latency; and cost.
+- Start with a thin workflow and existing tools. Benchmark maintained skills, memory/context tools, experiment registries, and orchestration components before selecting dependencies or building custom services. Do not assume one service per logical capability.
+
+### 18.8 Delivery order and acceptance
+
+Research & Learning discovery and benchmarking must precede implementation of the platform core:
+1. Inventory current research workflows, artifacts, and failure modes from DailyBot without changing the active trading system.
+2. Define domain-neutral contracts and a minimum reference workflow.
+3. Benchmark existing research, context, memory, artifact-store, and experiment-tracking options on synthetic/sanitized tasks.
+4. Select only components that pass security, licensing, provenance, reproducibility, isolation, and quality checks.
+5. Implement the smallest shared capability set in a separate platform repository after Stage 0 and the owner-ordered reliability gates.
+6. Validate with at least two different task classes; later validate domain reuse with an unrelated project.
+
+**Gate:** a second project can use the same research lifecycle without inheriting DailyBot/Exchange assumptions; experiments are reproducible from recorded artifacts; prior negative results are retrievable; protocol changes are visible; and no agent can promote a finding into a consequential change without the relevant human approval.
+
+## 19. DailyBot Exchange module — Trade Intelligence and controlled improvement
+
+**Decision:** DailyBot's trade diagnosis and strategy-learning workflow is a domain-specific module that consumes the shared Research & Learning Engine. It is not part of the domain-neutral platform core and does not become a dependency of the live trading runtime.
+
+### 19.1 Read-only trade intelligence inputs
+
+Subject to existing access controls and data-quality gates, the module may analyze:
+- trade lifecycle and position records, entry/exit decisions, signal snapshots, and reason codes;
+- strategy/version/configuration and the exact code commit active at decision time;
+- market candles and finality status, funding, ATR, and other features actually available to the strategy;
+- exchange orders, algo-stop links, fills, commissions, slippage, and funding fees;
+- reconciliation status, pending/ambiguous accounting states, and operational incidents;
+- backtest, walk-forward, forward-paper, and prior research artifacts.
+
+It must preserve the difference between what the strategy knew at decision time and information learned afterward. Unverified or non-final data cannot silently become research truth.
+
+### 19.2 Diagnosis and pattern detection
+
+After a position closes, Trade Intelligence may:
+1. reconstruct the decision and execution chain from immutable records;
+2. classify the outcome as a normal strategy loss, signal/selection issue, market-regime mismatch, exit/stop behavior, execution/cost issue, data/finality issue, accounting uncertainty, or unknown;
+3. compare the trade with relevant prior trades and predeclared cohorts;
+4. detect repeated patterns only when sample size and uncertainty are reported;
+5. distinguish correlation from causation and list plausible alternative explanations;
+6. create a proposed research brief when a repeatable, decision-relevant question exists.
+
+A single losing trade is not proof of a strategy defect. Normal losses must not automatically trigger parameter changes. Accounting-ambiguous trades are excluded from performance conclusions until resolved.
+
+### 19.3 Strategy research loop
+
+Trade Intelligence submits candidate hypotheses to the shared registry. Domain-specific experiment adapters may then run:
+- deterministic replay and backtests with realistic fees, funding, slippage, and execution assumptions;
+- predeclared in-sample, validation, walk-forward, and genuinely unseen forward-paper evaluations;
+- regime/cohort analysis and filter diagnostics;
+- robustness, sensitivity, Monte Carlo, stress, and multiple-testing checks;
+- correlation, concentration, and marginal portfolio contribution analysis.
+
+Every candidate must be compared with the current strategy and relevant previously failed experiments. Preserve prior failures and explain the new hypothesis's distinct mechanism before running another variant.
+
+### 19.4 Controlled improvement and authority boundary
+
+The initial permission levels are:
+- **Observe:** read approved records, diagnose, detect patterns, and report.
+- **Research:** create proposed hypotheses, pre-register experiments, and run approved backtest/simulation/paper work in isolated environments.
+- **Change:** modify strategy code, parameters, risk limits, exchange permissions, production configuration, activate strategies, deploy, or enable real-money execution. This is not an autonomous agent capability and requires the separate owner approvals defined in `CLAUDE.md`.
+
+The independent Risk Engine remains outside strategy-agent control and retains veto authority. No research agent, Engineering Manager, orchestrator, or agent consensus may bypass it. The live trading engine must remain operational if the entire AI Engineering Platform is unavailable.
+
+### 19.5 DailyBot acceptance requirements
+
+- Every diagnosis links to the source records, strategy/config version, and data-finality status.
+- Classification confidence, sample size, uncertainty, and alternative explanations are visible.
+- Repeated-pattern claims are reproducible and do not rely on one trade or a post-hoc selected cohort.
+- Every experiment is pre-registered, cost-aware, versioned, and independently evaluated.
+- Negative/inconclusive results are retained and checked before similar research is proposed.
+- Forward-paper minimum sample, expectancy/PF thresholds, drawdown limit, correlation, marginal contribution, and promotion criteria are fixed before the paper period; they cannot be weakened after results are observed.
+- A successful research result grants no strategy, risk, deployment, or real-money authority.
+
+**Status:** architecture decision only. No Trade Intelligence agent, diagnosis job, experiment runner, memory store, or trading-system integration is implemented or authorized by this entry. The current owner-ordered execution sequence remains unchanged: R0 → final-candle correctness → accounting/reconciliation → Post-Crash Recovery research → forward paper for any passing candidate.
