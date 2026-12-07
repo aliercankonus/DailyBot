@@ -1,5 +1,7 @@
 # AI Engineering Platform — Master Design
 
+> **PARKED — NOT REVIEWED (owner, 2026-12-07).** Added during the design freeze; not a decision source. See `docs/architecture/PARKED.md`.
+
 **Status:** Living architecture index and decision register; not implementation authorization  
 **Date:** 2026-12-07  
 **Scope:** Domain-agnostic Multi-Agent Engineering Platform  

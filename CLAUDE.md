@@ -57,6 +57,7 @@ Other files reference these instead of copying their rules.
 - Prefer, in this order: use an existing solution as-is -> adapt a proven solution -> build only when no suitable solution exists or documented gaps justify it. Record search scope, queries, candidates, and why the choice was made.
 - Apply this to every domain, not only software: e.g. YouTube/video production, UI/UX, visual design, motion, marketing, analytics, and business workflows. Search the actual delivery chain, not only agent skills.
 - Before adopting outside code or skills: check license, maintenance, security, permissions, dependencies, and compatibility with our safety rules. Pin a version/commit; never run unreviewed code against keys, funds, production, or the active R0 environment. Popularity and catalog ranking are discovery signals, not quality proof.
+- Proportionality: scale the process to the decision. Small, reversible tasks (bug fix, small refactor, routine check) need only a quick check of the repo, `PROGRESS.md` and installed skills, noted in one line. The full three-layer process, evidence ledger and adversarial search are for material decisions (new dependency, architecture, strategy, security, cost or vendor choice).
 - A recommendation is not authorization to install, execute, pay for, or connect a service. Explicit approval and the project-specific authority rules still apply.
 - Reuse does not bypass approvals: installing into `.claude/` goes via bootstrap; deploy, VPS, strategy, risk and real-money rules above still apply.
 

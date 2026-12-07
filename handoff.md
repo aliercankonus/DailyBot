@@ -10,6 +10,7 @@ CONSTRAINTS (verbatim / binding):
 - "Hayır commüt ve push yasak degil, deploy yasak. Bu sekilde kaydet" — commit/push to the working branch allowed; deploy, main merge, VPS/container change, strategy activation, risk-limit change, real money each need separate explicit approval (CLAUDE.md → Authority is the single source).
 - "R0'ın çalıştırılması finality kanıtı değildir." / "R0 sonucu başarılı olsa bile bu, canlı sisteme deploy onayı değildir."
 - "3 ATR’yi değiştirmemek kadar, yeterli veri oluşana kadar tekrar tekrar optimize etmemek de önemli."
+- 30 design docs added during the freeze are PARKED / NOT REVIEWED (`docs/architecture/PARKED.md`); do not cite them, do not add Wave documents.
 - Platform design FROZEN until Stage 0 closes: no new architecture sections, fixes only. Do not re-record a decision the existing docs already cover.
 - Reuse first (CLAUDE.md): check repo/PROGRESS (incl. failed research), installed skills, public repos before building anything.
 - Secrets: never print/commit Binance keys, Telegram token, POSTGRES_PASSWORD, API_TOKEN, DASHBOARD_PASSWORD, B2/backup keys. Do not read the dailybot project env (`vps_docker_get`) without explicit approval for that action. Only SELECT SQL. Do not touch positions/stops, kill switch, funds, `.env`, `data/`, `.claude/`.
