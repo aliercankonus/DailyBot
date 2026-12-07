@@ -99,3 +99,14 @@ The long-term target is a **standalone, domain-agnostic AI Engineering Platform*
 Detailed target architecture, context/token principles, migration strategy, authority model, delivery gates, and definition of done: `docs/AI_ENGINEERING_PLATFORM.md`.
 
 **Current status:** design recorded only; no platform repository, implementation, plugin installation, SDK selection, production integration, or authority delegation.
+
+
+## Context Efficiency / Caveman Decisions (DESIGN RECORDED; PILOT ISOLATED FROM R0)
+
+- Structural context reduction is the primary strategy: small platform bootstrap and project manifest, task-scoped retrieval, project/domain/task memory namespaces, structured agent handoffs, filtered logs/diffs/test output, and minimum necessary agent count. Never preload the whole repository or forward full transcripts by default.
+- Context compression must preserve exact errors, identifiers, timestamps, financial/security evidence, test failures, assumptions, and uncertainty. No silent truncation; fail closed when critical evidence is missing.
+- Caveman is an optional output-style candidate, not the Context Engine. Test only the official skill-only `/caveman` in an isolated disposable workspace; no global installation or full CLI. Exclude ultracave/megacave, proxy, cloud routing, auto model routing, and Read Less from the first experiment.
+- A/B: normal Claude setup vs same setup plus Caveman; four task types (bug fix, code review, test development, technical research); 8-run instrumentation check followed by a second repeat (16 total). Hold model, effort, prompt, starting commit, permissions, and environment constant.
+- Measure input, cache-creation, cache-read, output, total processed tokens, model/tool calls, time, cost where available, and task-specific quality. Target >=5% median processed-token reduction with no Critical/High review misses or quality regression. Output brevity alone is not success; decide per task type.
+- Read Less/input compression is a separate second experiment, only after the Caveman pilot, with explicit evidence-preservation tests.
+- No optimizer or skill has been installed. The pilot must not touch the active DailyBot/R0 environment. Detailed protocol and Context Engine decisions: `docs/AI_ENGINEERING_PLATFORM.md`.
