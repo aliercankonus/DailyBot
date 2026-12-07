@@ -136,6 +136,7 @@ The following documents are the detailed records currently tracked by this maste
 | [Authorization Context Propagation Evaluation](../research/AUTHORIZATION_CONTEXT_PROPAGATION_REUSE_FIRST_EVALUATION.md) | AuthZEN, OAuth Token Exchange, mTLS, DPoP, and context propagation | Research completed for current scope; protocol/token choice remains open |
 | [End-to-End Tool Call Trust Boundaries & Security Invariants](../research/END_TO_END_TOOL_CALL_TRUST_BOUNDARY_AND_SECURITY_INVARIANTS.md) | Logical request sequence, 18 security invariants, 20 proposed tests, adversarial review, and standards mapping | Design proposal; no tests run and no implementation authorized |
 | [Issuer–Adapter Trust Contract Reuse-First Evaluation](../research/ISSUER_ADAPTER_TRUST_CONTRACT_REUSE_FIRST_EVALUATION.md) | Issuer and Adapter responsibilities, internal contract vs RFC 8693, AuthZEN, mTLS, adversarial questions, proposed acceptance tests | Research completed for current scope; trust anchor and protocol composition remain open |
+| [Adversarial Delegation & Issuer Compromise Review](../research/ADVERSARIAL_DELEGATION_ISSUER_COMPROMISE_REVIEW.md) | Compromised Gateway/Issuer, token exchange replay, sender constraint, scope escalation, revocation races, host compromise, decision brief | Documentary adversarial review; no tests run; revocation/freshness SLA remains open |
 
 The records are dated 2026-12-07 and must be treated as versioned research snapshots, not timeless statements. Revisit standards and product capabilities before implementation.
 
@@ -249,9 +250,9 @@ The platform research may continue as documentation-only work, provided it does 
 The next research loop should proceed in this order:
 
 1. **Sequence and invariant baseline documented:** see [End-to-End Tool Call — Trust-Boundary Sequence & Security Invariants](../research/END_TO_END_TOOL_CALL_TRUST_BOUNDARY_AND_SECURITY_INVARIANTS.md).
-2. **Issuer–Adapter trust contract evaluated:** see [Issuer–Adapter Trust Contract — Reuse-First Evaluation](../research/ISSUER_ADAPTER_TRUST_CONTRACT_REUSE_FIRST_EVALUATION.md). RFC 8693, RFC 8705, AuthZEN, and RFC 9700 address complementary concerns; no composition was selected.
-3. **Next: adversarial delegation review:** model compromised Gateway and Issuer, sender-binding when Gateway exchanges an agent-bound task credential, and task/approval/key revocation and staleness.
-4. **Decision brief:** record residual risks, independent controls, acceptance tests, and deployment facts still unknown.
+2. **Issuer–Adapter trust contract evaluated:** see [Issuer–Adapter Trust Contract — Reuse-First Evaluation](../research/ISSUER_ADAPTER_TRUST_CONTRACT_REUSE_FIRST_EVALUATION.md).
+3. **Adversarial delegation review completed:** see [Adversarial Delegation Review — Gateway, Issuer, Replay, and Revocation](../research/ADVERSARIAL_DELEGATION_ISSUER_COMPROMISE_REVIEW.md). Key findings: RFC 8693 does not consume input tokens by default; sender constraint does not neutralize a compromised bound workload; full Issuer compromise remains a trust-anchor failure.
+4. **Next: revocation and freshness evaluation:** compare RFC 7662 introspection, RFC 7009 revocation, local key/denylist controls, task/approval revocation, cache staleness, and outage behavior. Define risk-based freshness classes before any numeric TTL/SLA.
 5. **Separate implementation decision only after Stage 0:** no prototype or installation is implied by completing research.
 
 ## 10. Change log
@@ -259,3 +260,4 @@ The next research loop should proceed in this order:
 - **2026-12-07:** Initial master index created to consolidate the context/memory isolation design and six identity, authorization, workload-authentication, threat-model, reference-monitor, and context-propagation research records. No implementation or technology selection resulted from this consolidation.
 - **2026-12-07:** Added the end-to-end tool-call trust-boundary sequence, 18 proposed security invariants, 20 proposed acceptance tests, adversarial review, and candidate standards mapping. No tests were executed and no implementation or technology selection resulted.
 - **2026-12-07:** Added the Issuer–Adapter trust-contract evaluation covering a minimal internal contract, RFC 8693, RFC 8705, AuthZEN, and RFC 9700. The critical unresolved questions are authoritative task provenance, Gateway-to-Issuer delegation proof, Adapter sender binding, and revocation/freshness. No technology composition selected.
+- **2026-12-07:** Added an adversarial delegation review covering compromised Gateway/Issuer, repeated token exchange, sender-constrained replay, scope escalation, task/approval/key revocation, PDP outages, audit suppression, and host compromise. Confirmed documentary finding: RFC 8693 does not invalidate subject/actor tokens by default after exchange. No tests were executed; revocation/freshness evaluation is next.
