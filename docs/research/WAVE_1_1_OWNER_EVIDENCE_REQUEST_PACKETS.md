@@ -333,7 +333,7 @@ Use this header when a packet is later authorized for dispatch:
 **Requested from:** Engineering/security owners  
 **Decision mapping:** Readiness evidence only; source register assigns no OD mapping.
 
-<badge>DEFERRED — NOT REQUESTED</badge>
+**DEFERRED — NOT REQUESTED**
 
 **Request question:** After Stage 0 closure and separate source-inspection approval, which existing tests and source-level enforcement points substantiate authorization at each protected boundary?
 
