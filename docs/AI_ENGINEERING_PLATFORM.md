@@ -86,6 +86,20 @@ Compare Claude-native orchestration / Claude Agent SDK with OpenAI Agents SDK fo
 
 Select the simplest proven combination. Avoid duplicating capabilities already provided by existing agents or selected plugins.
 
+### Three-layer reuse-first discovery architecture (bounded design clarification, 2026-12-07)
+
+This subsection records the owner's explicit request to make the existing reuse-first rule operational. It is a scoped clarification within the existing reuse-first section, not a general unfreeze of the platform design. Stage 0 protections and the no-install/no-runtime-change restrictions remain in force.
+
+1. **Discovery Engine:** translate a project goal into domain-specific capability searches; inspect the current repository, prior and failed research, installed/approved capabilities, curated skill catalogs, source repositories, products, libraries, MCP servers, APIs, templates, design systems, official documentation, and established workflows. Deduplicate candidates and record search scope/date. Do not equate stars, ranking, or catalog inclusion with quality.
+2. **Evaluation Engine:** compare candidates against acceptance criteria using functional fit, independent evidence, maintenance, documentation/tests, compatibility, license and attribution, security/dependencies/permissions, total cost, operational burden, and domain isolation. Return one of reuse-as-is, adapt, build-with-justification, defer, or reject. A recommendation is not installation or execution approval.
+3. **Knowledge Repository:** preserve canonical repository/product/documentation URLs, exact skill/component paths, inspected version or commit SHA, license, inspection date, maintenance/security findings, use cases, limitations, score/rationale, decision, rejected alternatives, local adaptations, and revalidation date. Keep upstream material distinct from our own notes and changes.
+
+The workflow is domain-neutral, not code-only. Examples include YouTube/video production (research, script, storyboard, voice, editing, motion, captions, render, publishing), websites/UI/UX (research, information architecture, design systems, components, accessibility, responsive behavior, performance), and motion/3D/creative tooling. Search the full production chain and consider working products/libraries/templates as well as agent skills.
+
+Initial discovery entry points are candidates only and must be inspected at the time of use: [skills.sh](https://skills.sh/) and [vercel-labs/skills](https://github.com/vercel-labs/skills) for skill discovery; [ella-wang-opus/awesome-video-skills](https://github.com/ella-wang-opus/awesome-video-skills) for video-oriented skills; [arenagroove/awesome-creative-dev-tools](https://github.com/arenagroove/awesome-creative-dev-tools) for creative tools; [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills), [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill), [pbakaus/impeccable](https://github.com/pbakaus/impeccable), and [anthropics/skills](https://github.com/anthropics/skills) for frontend/design-oriented discovery. These links are seed sources, not endorsed or approved dependencies; validate repository identity, activity, version, license, and security before adoption.
+
+The canonical operating playbook and domain seed catalog are in `docs/research/REUSE_FIRST_DISCOVERY.md`. This remains documentation/research planning only until Stage 0 closes. No skill/plugin/SDK/MCP installation, global configuration change, platform service, production access, or external side effect is authorized here.
+
 ## 7. DailyBot migration strategy
 
 Migration is post-R0 and incremental. Do not move the trading application wholesale.
