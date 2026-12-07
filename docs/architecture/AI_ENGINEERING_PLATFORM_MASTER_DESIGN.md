@@ -135,6 +135,7 @@ The following documents are the detailed records currently tracked by this maste
 | [Tool Gateway Reference Monitor Verification](../research/TOOL_GATEWAY_REFERENCE_MONITOR_INDEPENDENT_VERIFICATION.md) | Whether Gateway-only enforcement is sufficient and where PEPs are needed | Gateway-only assumption rejected; layered enforcement is direction for evaluation |
 | [Authorization Context Propagation Evaluation](../research/AUTHORIZATION_CONTEXT_PROPAGATION_REUSE_FIRST_EVALUATION.md) | AuthZEN, OAuth Token Exchange, mTLS, DPoP, and context propagation | Research completed for current scope; protocol/token choice remains open |
 | [End-to-End Tool Call Trust Boundaries & Security Invariants](../research/END_TO_END_TOOL_CALL_TRUST_BOUNDARY_AND_SECURITY_INVARIANTS.md) | Logical request sequence, 18 security invariants, 20 proposed tests, adversarial review, and standards mapping | Design proposal; no tests run and no implementation authorized |
+| [Issuer–Adapter Trust Contract Reuse-First Evaluation](../research/ISSUER_ADAPTER_TRUST_CONTRACT_REUSE_FIRST_EVALUATION.md) | Issuer and Adapter responsibilities, internal contract vs RFC 8693, AuthZEN, mTLS, adversarial questions, proposed acceptance tests | Research completed for current scope; trust anchor and protocol composition remain open |
 
 The records are dated 2026-12-07 and must be treated as versioned research snapshots, not timeless statements. Revisit standards and product capabilities before implementation.
 
@@ -247,14 +248,14 @@ The platform research may continue as documentation-only work, provided it does 
 
 The next research loop should proceed in this order:
 
-1. **Sequence and invariant baseline documented:** see [End-to-End Tool Call — Trust-Boundary Sequence & Security Invariants](../research/END_TO_END_TOOL_CALL_TRUST_BOUNDARY_AND_SECURITY_INVARIANTS.md). It contains a logical sequence, 18 proposed invariants, 20 proposed tests, adversarial review, and candidate standards mapping.
-2. **Next: Issuer and Adapter trust contract:** determine what the Adapter must independently authenticate and verify before any side effect, and how trusted task context is bound to the immediate caller.
-3. **Reuse-first standards/framework mapping:** compare existing delegation, service-authentication, and authorization contracts against the invariants; do not select a technology by conceptual fit alone.
-4. **Independent adversarial review:** challenge issuer compromise, Gateway compromise, direct Adapter invocation, stale/revoked context, replay, TOCTOU, and audit integrity.
-5. **Decision brief:** record alternatives, trade-offs, residual risks, acceptance tests, and deployment facts still unknown.
-6. **Separate implementation decision only after Stage 0:** no prototype or installation is implied by completing research.
+1. **Sequence and invariant baseline documented:** see [End-to-End Tool Call — Trust-Boundary Sequence & Security Invariants](../research/END_TO_END_TOOL_CALL_TRUST_BOUNDARY_AND_SECURITY_INVARIANTS.md).
+2. **Issuer–Adapter trust contract evaluated:** see [Issuer–Adapter Trust Contract — Reuse-First Evaluation](../research/ISSUER_ADAPTER_TRUST_CONTRACT_REUSE_FIRST_EVALUATION.md). RFC 8693, RFC 8705, AuthZEN, and RFC 9700 address complementary concerns; no composition was selected.
+3. **Next: adversarial delegation review:** model compromised Gateway and Issuer, sender-binding when Gateway exchanges an agent-bound task credential, and task/approval/key revocation and staleness.
+4. **Decision brief:** record residual risks, independent controls, acceptance tests, and deployment facts still unknown.
+5. **Separate implementation decision only after Stage 0:** no prototype or installation is implied by completing research.
 
 ## 10. Change log
 
 - **2026-12-07:** Initial master index created to consolidate the context/memory isolation design and six identity, authorization, workload-authentication, threat-model, reference-monitor, and context-propagation research records. No implementation or technology selection resulted from this consolidation.
 - **2026-12-07:** Added the end-to-end tool-call trust-boundary sequence, 18 proposed security invariants, 20 proposed acceptance tests, adversarial review, and candidate standards mapping. No tests were executed and no implementation or technology selection resulted.
+- **2026-12-07:** Added the Issuer–Adapter trust-contract evaluation covering a minimal internal contract, RFC 8693, RFC 8705, AuthZEN, and RFC 9700. The critical unresolved questions are authoritative task provenance, Gateway-to-Issuer delegation proof, Adapter sender binding, and revocation/freshness. No technology composition selected.
