@@ -38,6 +38,7 @@
 - `main` merge: needs the owner's separate explicit approval. A merge approval is not a deploy approval.
 - Deploy, VPS/container change, strategy activation, risk-limit change, real-money use: each needs its own explicit owner approval.
 - This model stays until the multi-agent platform has been built and its reliability proven.
+- Infrastructure operations are governed by a separate capability-based execution layer; agents get no unrestricted SSH/root or standing production credentials. Read-only inspection may be piloted only after Stage 0; any production mutation, deployment, restart, restore, firewall/SSH/security change, or trading-impacting action requires the owner's separate explicit approval. See `docs/AI_ENGINEERING_PLATFORM.md` → Controlled Infrastructure Operations.
 
 ## Records (single source of truth)
 | Record | Owns |
