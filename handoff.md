@@ -44,6 +44,30 @@ CONSTRAINTS (verbatim):
 
 - 2026-12-07 09:15 P3 check (trig_01MELgCyDR2twbpyJLQu637t) NOT DONE: report-1 last ran 2026-12-06 20:33 UTC (before the 2026-12-07 00:00 forward start), so the first forward basket is not recorded yet; re-running the report (vps_docker_start dailybot) is refused by this session's permission system. Needs the owner to allow it (or run the report) to record the 12-07 basket.
 
+
+## Evidence: A BTCUSDT SHORT 5ed7b81c (report 2026-12-07 12:31 UTC, image 57591eb = 0496ae9 engine code)
+Label: CHAIN VERIFIED (0496ae9 check). Open point: the stop line shows status NEW / actualOrderId none although the exit fill carries the stop's clientAlgoId (Smxc9mrk0); the old check does not prove the algo-stop -> actualOrderId link (the branch's strict check would). Trade-level wallet match pending the 22:55 UTC reconciliation.
+```
+trade 5ed7b81c BTCUSDT SHORT (EXCHANGE_CLOSE): entry qty 0.0201 [row] | realized 179.21763 - fees 0.83030607 + funding 0.80020033 = net 179.18752426 | pnl-fills-v2
+stop: algoId 1000000318403791 clientAlgoId tA-BTCUSDT-mx79la80-Smxc9mrk0 status NEW actualOrderId none (not triggered)
+fill 2026-12-03T08:00:07.295Z tradeId 564122720 orderId 28706200715 clientId tA-BTCUSDT-mx710n40-E SELL 0.0201 @ 56094.1 realized 0 commission 0.45099656 USDT
+fill 2026-12-07T03:00:47.065Z tradeId 566247398 orderId 28714302572 clientId tA-BTCUSDT-mx79la80-Smxc9mrk0 BUY 0.0201 @ 47177.8 realized 179.21763 commission 0.37930951 USDT
+funding 2026-12-03T16:00:00Z tranId 1809012594948260400 0.10519575
+funding 2026-12-04T00:00:00Z tranId 1810220548963781600 0.06621942
+funding 2026-12-04T08:00:00Z tranId 1811428508389949400 0.10172686
+funding 2026-12-04T16:00:00Z tranId 1812636467774178800 0.10286046
+funding 2026-12-05T00:00:00Z tranId 1813844427284236500 0.09137599
+funding 2026-12-05T08:00:00Z tranId 1815052387004006700 0.08194534
+funding 2026-12-05T16:00:00Z tranId 1816260347310983000 0.08495541
+funding 2026-12-06T00:00:00Z tranId 1817468306737153500 0.08659326
+funding 2026-12-06T08:00:00Z tranId 1818676265743893200 0.0883001
+funding 2026-12-06T16:00:00Z tranId 1819884224792576300 -0.10225051
+funding 2026-12-07T00:00:00Z tranId 1821092185099554000 0.09327825
+chain verified: entry/exit order ids -> fills -> position, quantities, commissions and funding add up to the net
+trade c6df704e ETHUSDT SHORT (TRAIL_STOP_CROSSED): entry qty 0.641 [row] | realized -19.80049 - fees 0.81621606 + funding -0.08656655 = net -20.70327261 | pnl-fills-v2
+```
+- P3 forward start recorded 2026-12-07T12:31:17Z, first basket verified: long ADA/AVAX/BNB, short BTC/LINK/ETH (fix 2026-12-07 00:00 UTC); week of 2026-11-30 +2.38% [historical simulation]; since start -0.79%; fallback marks 0, no missing candles/settlements.
+
 ## Next steps (ordered)
 1. After 2026-12-08 20:05 UTC: `vps_docker_logs` for project `r0-probe`. Report (Turkish): COMPLETED line (manifest_sha256 / raw_sha256), manifest sha == start `dad198de…`, `METHOD: PRODUCTION`, `INTEGRITY: PASS`, kline change delay after close, 30/15 two-read rule results. If logs are truncated (last 300 lines), ask before any new container to read the files. State: FINALITY NOT PROVEN; not a deploy approval. Record result in PROGRESS.md.
 2. Then design the engine final-candle fix against Revision 13 criteria (no decision on a forming candle, no rewriting a provisional signal, no duplicate decision after restart, same semantics in backtest and live, defined late-candle behaviour, replay test before deploy). Code/tests/security review/backtest; deploy only with approval.
