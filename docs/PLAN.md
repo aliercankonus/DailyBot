@@ -35,7 +35,7 @@ The PO Analyst owns a repeatable product-discovery workflow:
 
 **Trading safety principle:** strategy agents may propose signals and trades, but a separately implemented and independently governed Risk Engine has veto authority. Risk controls cover position sizing, exposure, leverage, liquidity, correlation, drawdown, liquidation distance, exchange constraints, execution uncertainty, and kill-switch conditions. No strategy, research agent, or orchestrator may bypass the risk gate. No loss-prevention or profit guarantee is assumed.
 
-**Authority:** see `CLAUDE.md` → Authority (single source). In short: agents may recommend a merge; `main` merge, deploy, VPS change, strategy activation, risk-limit change and real-money use each need the owner's separate explicit approval.
+**Authority:** see `CLAUDE.md` → Authority (single source). Infrastructure execution permissions and approval gates are detailed in `docs/AI_ENGINEERING_PLATFORM.md` → Controlled Infrastructure Operations. In short: agents may recommend a merge; `main` merge, deploy, VPS change, strategy activation, risk-limit change and real-money use each need the owner's separate explicit approval.
 
 **Success measure:** completing the platform is not evidence that a strategy works. Trading success is judged only by forward-test samples, predeclared statistical thresholds and independent risk validation.
 
@@ -70,6 +70,7 @@ The historical phase plan below has been superseded by the current R0-first, mul
 - Build the governed multi-agent control plane: task DAG, specialist role contracts, durable state, structured handoffs, scoped memory/context, independent verification, auditability, bounded retries, and least-privilege permissions.
 - Benchmark existing agents, skills/plugins, and orchestration runtimes before selecting dependencies.
 - Validate on synthetic, non-production engineering tasks; compare against a single-agent/manual baseline.
+- Design and validate **Controlled Infrastructure Operations** as a platform capability: a narrow, auditable execution layer for Hostinger/VPS operations, starting read-only after Stage 0 and the real backup/restore gate. No unrestricted agent SSH/root access or autonomous production mutation.
 
 **Gate:** repeatable task completion, safe isolation, independent review, reproducible evidence, recoverability, and measured quality/cost/latency. No production integration.
 
