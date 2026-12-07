@@ -87,14 +87,28 @@ Binance USDⓈ-M futures bot (long + short) with a proven out-of-sample edge, ru
 - 2026-11-18 23:12 UTC: paper portfolio live on the VPS (image 1b510ff, after /e2e-code-review: REQUEST_CHANGES → fixes in 62cc9c7 and 1b510ff, re-verified). Three engines, each with its own database and a 10,000 USDT paper account: `engine` (A-LV + time stop, 4h, 5 coins, db trader), `engine-st` (Supertrend(10,3) daily, 20 coins, db trader_st), `engine-gls` (G-LS weights, daily rebalance after 00:00 UTC, db trader_gls). APIs on 127.0.0.1:8081 / 8082 / 8083. Kill-switch drawdowns 35% / 25% / 40%. All containers healthy; migrate created trader_st and trader_gls. Before testnet/live: (done in 134ec90/bf8b0be) one Binance (sub-)account per engine enforced via the engine_accounts key-fingerprint registry (testnet/live refuses to start without it), per-engine base URL, partial fills retried. OPEN DECISION for the user: how the 2% per-trade risk rule applies to G-LS legs (today: portfolio volatility target 25%/yr, gross <= 2x equity, 4 ATR catastrophic stop per leg; a per-leg cap would change the tested strategy and needs a new backtest).
 - 2026-11-17: Hostinger VPS (KVM 2, Düsseldorf) Docker project `dailybot`, MODE=paper. db/api/engine healthy, migrate exit 0, engine ticking every 60s (~1.5s per tick). API on 127.0.0.1:8081. Secrets live in the project environment in hPanel.
 
-## Next
-0. Decide: build engine support for weight strategies (daily rebalance orders + exchange-side catastrophic stops) and forward-test G-LS (and G) in paper mode at a 15% vol target. This is the only out-of-sample test left that is not contaminated by research.
-1. Old-bot ideas: done (three rounds, all fail; see Backtest results).
-3. Testnet run: confirm `BINANCE_STOP_API`, full order lifecycle.
-4. Dashboard (React) reading the API.
-5. Not yet done: Docker image build was not tested in the build environment (no Docker daemon); first `docker compose up --build` on the VPS is the check.
+## Current Execution Queue (owner-ordered; updated 2026-12-07)
 
-6. P0 DB backup (2026-12-03): code, tests and docs on the branch (docs/BACKUP.md); not deployed. CI image-check passed on 57b15b2 (image builds with pg 16.16; backup and isolated restore pass inside the image). Exit criterion (a restore test on the VPS) is open: it needs the owner's bucket and keys, then an approved deploy. Branch review accepted by the owner at 24697af (not a deploy approval); P0 open until the real VPS restore test passes.
+This section supersedes the legacy "Next" checklist below. Strategic phases and gates remain in `docs/PLAN.md`.
+
+0. **R0 VPS probe — ACTIVE.** Run `20261206T195454Z-a0b5205a`, started 2026-12-06 19:54 UTC; planned end ~2026-12-08 20:05 UTC. Do not alter the probe, its inputs, VPS/production configuration, or trading code while it runs. At completion, assess measured output, data finality, manifest integrity, and unresolved unknowns. A passing script/test suite alone is not proof of finality.
+1. **Final-candle correctness — NEXT after R0.** No implementation or deployment before the R0 result and owner review.
+2. **Accounting/reconciliation package — after final-candle.** Keep the old-vs-new comparison and read-only Binance reconciliation together. B (wallet reconciliation) and C (source-bound correction safety) have branch implementation and prior testnet evidence, but the PnL engine is NOT approved. The first new BTC close on 2026-12-07 has a pending trade-evidence chain (algoId -> actualOrderId -> fills/tradeIds -> position -> net PnL); the wallet reconciliation including that close is also pending. Do not mark accounting complete until these are resolved and independently reviewed.
+3. **External backup — after accounting.** Backup code, CI image build, and isolated restore tests passed; the real VPS restore test is still OPEN pending the owner's bucket/keys and a separately approved deployment/restore procedure. Do not treat the isolated restore as production restore evidence.
+4. **Trailing-stop update-frequency research — PARKED after the above.** Pre-registered variants: 4h / 1h / 15m updates, each at 3 ATR. Include PF, expectancy (R), max DD, average winner, MFE capture, giveback, trade count, fees/slippage, and stop-update cost. The 1h/15m variants must model exchange stop replacement, API latency, old/new stop overlap and conflict realistically. No parameter change or live update is authorized; 3 ATR and 4h updates remain the current setting.
+5. **GC shadow — separate approval required.** Not part of the current active execution until explicitly approved.
+6. **G-LS — parked.** Wait for current forward results; write and review the design first. No engine work now.
+7. **Forward validation — continue accumulating evidence under the existing approved configuration.** Do not weaken sample-size or statistical gates.
+8. **Multi-Agent Engineering Foundation — design recorded, implementation parked.** Start only after R0 and the owner-ordered reliability work are formally closed.
+9. **Multi-asset expansion — parked beyond the crypto reliability/validation gates.** Future sequence: define provider-neutral market/instrument contracts without disturbing Binance; research Gold first with explicit instrument/provider choice; equities later with broker, calendar, corporate-action, liquidity and short-sale handling. No new market implementation or broker connection is authorized now.
+
+**Completed / verified context (not active TODOs):**
+- Dashboard login removal was deployed 2026-12-06 at 20:33 UTC as image `57591eb`; read-only routes only. This dashboard deployment did not include branch engine/backup changes and did not alter the R0 run.
+- Docker image build and isolated backup/restore checks passed in CI; only the real VPS restore remains open.
+- Round 44 trailing-ATR study is closed: 3 ATR retained; no parameter change or deployment.
+- Stop update-frequency study is scoped and pre-registered, but deliberately parked.
+
+**Authority:** branch commits/pushes are allowed under the standing owner rule. No merge to main, deployment, VPS/container change, strategy activation, exchange-permission change, risk-limit change, or real-money operation without the applicable explicit owner approval.
 
 ## Backtest results
 
