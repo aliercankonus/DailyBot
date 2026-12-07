@@ -94,6 +94,72 @@ Initial discovery source (candidate only; inspect before use):
 
 These are seed sources, not an endorsement, exhaustive catalog, or pre-approved dependency list. Repository names, current ownership, activity, versions, and licenses must be revalidated at the time of use.
 
+## Evidence & Research Quality Protocol
+
+The Discovery, Evaluation, and Knowledge layers must use a shared evidence protocol. Product Owner Analyst is the lead synthesizer, not its own independent verifier.
+
+### Roles
+- **Product Owner Analyst:** frames the decision, decomposes questions, coordinates research, maintains the claim ledger, reconciles findings, and presents recommendations.
+- **Domain Researcher(s):** investigate distinct evidence streams or candidate classes.
+- **Adversarial Researcher:** searches for disconfirming evidence, failed cases, overlooked alternatives, contradictions, hidden costs, and assumptions that would reverse the recommendation.
+- **Independent Verifier:** checks material claims against their sources, including exact support, freshness, scope, version, methodology, units, sample sizes, conflicts of interest, and contradictory evidence. It may mark a claim unsupported or unresolved; it does not approve product decisions.
+
+Use the smallest effective team. Multiple agents reading the same sources or sharing the same mistaken premise are not independent corroboration.
+
+### Claim-level Evidence Ledger
+
+Every material claim must be traceable to an individual record containing:
+- Unique claim ID and exact wording.
+- Claim type: FACT, INFERENCE, HYPOTHESIS, or UNKNOWN.
+- Source URL, publisher/author, exact section/page/line or data location where available, publication/update date, and access date.
+- Source class and why it is appropriate for this claim.
+- Supporting evidence excerpt or concise paraphrase, scope, assumptions, and limitations.
+- Corroborating and contradicting sources.
+- Verification status: VERIFIED, PARTIALLY_VERIFIED, DISPUTED, UNVERIFIED, or STALE.
+- Confidence rationale and unresolved questions.
+
+A bibliography without claim-to-source mapping is insufficient. Clearly distinguish what a source explicitly says from our inference. Do not invent numeric confidence percentages unless calibrated against a known evaluation set.
+
+### Source hierarchy and suitability
+
+Use a domain-specific hierarchy, not one universal ranking:
+- Prefer primary sources for facts controlled by the source owner (official specifications, API documentation, laws, original research, source datasets).
+- For effectiveness, performance, safety, and comparative superiority, seek independent replication, peer-reviewed evidence, reproducible benchmarks, and real-world observations.
+- Treat vendor claims, blogs, social posts, SEO pages, popularity, stars, catalog rankings, and other model outputs as discovery leads unless independently corroborated.
+- Check recency, version, scope, sample size, methodology, selection bias, incentives/conflicts, and applicability to our use case.
+- Official documentation establishes documented behavior, not necessarily actual behavior in our target environment. Use observed records and controlled tests for runtime claims.
+
+### Verification, contradictions, and stopping rule
+
+The verifier must check whether the source supports the exact claim, not merely whether a plausible URL exists. Keep source verification separate from empirical validation: a well-cited claim can still fail in our environment.
+
+Never average away material contradictions. Narrow the claim, qualify it, run an experiment, defer the decision, or explicitly preserve the unresolved disagreement.
+
+Research is decision-ready only when material claims have appropriate support, meaningful alternatives and counterevidence have been examined, critical unknowns are disclosed, and further search is no longer producing decision-relevant evidence. This stopping judgment is not a guarantee of truth.
+
+- **VERIFIED:** source directly supports the exact claim within the stated scope/date/version.
+- **PARTIALLY_VERIFIED:** only part is supported; narrow or qualify the claim.
+- **DISPUTED:** credible evidence conflicts; do not present consensus as settled.
+- **UNVERIFIED:** evidence is missing, inaccessible, indirect, or inadequate.
+- **STALE:** evidence may no longer apply because source/version/context changed.
+
+Critical unresolved claims block a decision-ready recommendation unless the human owner explicitly accepts the residual uncertainty. The PO Analyst cannot waive this gate.
+
+### Knowledge freshness and correction
+
+Preserve prior research snapshots and decision history; do not silently overwrite old conclusions. Re-open a decision when material new evidence appears, a source/version changes, assumptions are invalidated, or the target context changes. Record affected claims, what changed, whether the recommendation changes, and who approved the new decision. Define review dates/triggers for high-impact or fast-changing topics; do not claim continuous monitoring unless implemented.
+
+### Research quality evaluation
+
+Test the workflow on known-answer and historical tasks, including seeded unsupported claims and misleading sources. Track:
+- Claim verification rate and source coverage.
+- Contradiction detection and missed-alternative rate.
+- False-confidence rate.
+- Evidence freshness and reproducibility.
+- Decision quality against later evidence.
+
+Use measured baselines before setting numeric targets. Self-reported confidence is not an accuracy metric.
+
 ## Required research output
 
 Before implementation, produce a concise decision brief:
