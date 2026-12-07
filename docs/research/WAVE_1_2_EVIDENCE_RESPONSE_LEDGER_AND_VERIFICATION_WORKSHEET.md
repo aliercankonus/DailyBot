@@ -231,4 +231,4 @@ Wave 1.2 template preparation is complete when:
 
 ## 13. Next loop
 
-Next documentation-only loop: **Wave 1.3 — Evidence Sufficiency & Decision Gate Matrix**. Map each OD-01–OD-14 decision to the minimum claim-level evidence needed, the acceptable verification status, unresolved dependencies, and the precise condition for remaining OPEN versus becoming decision-ready. This is a decision-readiness map, not an owner decision or implementation approval. Do not dispatch requests or collect evidence.
+Wave 1.3 is prepared in [Wave 1.3 — Evidence Sufficiency & Decision Gate Matrix](WAVE_1_3_EVIDENCE_SUFFICIENCY_AND_DECISION_GATE_MATRIX.md). It maps OD-01–OD-14 to exact source-register ER links, decision owners, claim/evidence sufficiency, dependencies, cross-request corroboration, and readiness states. No evidence was received and no OD is decision-ready on the basis of actual artifacts. Next documentation-only loop: **Wave 1.4 — Owner Decision Brief Packets & Residual-Risk Register**. No requests are dispatched and no owner decisions are inferred.
