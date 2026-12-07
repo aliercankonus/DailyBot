@@ -413,4 +413,4 @@ Wave 1.4 template preparation is complete when:
 
 ## 9. Next loop
 
-Next documentation-only loop: **Wave 1.5 — Decision Dependency Sequencing & Critical-Path Closure Plan**. Use the existing OD dependency graph, ER evidence order, Wave 1.3 sufficiency gates, and Wave 1.4 residual-risk themes to define a source-faithful closure sequence, prerequisite checks, and stop conditions. Do not dispatch requests, collect evidence, or alter the source decision register. No implementation is implied.
+Wave 1.5 is prepared in [Wave 1.5 — Decision Dependency Sequencing & Critical-Path Closure Plan](WAVE_1_5_DECISION_DEPENDENCY_SEQUENCING_AND_CRITICAL_PATH_CLOSURE_PLAN.md). It preserves the canonical OD dependency graph and ER source mappings, reconciles the source closure waves with prerequisite edges, separates parallel evidence work from decision closure, and defines cross-request checkpoints, stop conditions, and bounded deferral rules. Evidence acquisition remains NOT STARTED / NOT AUTHORIZED. Next documentation-only loop: **Wave 1.6 — Evidence Acquisition Authorization & Readiness Checklist**. No requests are dispatched and no evidence is collected.
