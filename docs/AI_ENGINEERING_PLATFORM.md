@@ -1,6 +1,6 @@
 # AI Engineering Platform — Architecture Decision
 
-**Status:** Approved direction / design only / implementation parked until R0 closes  
+**Status:** Approved direction / design only / implementation parked until R0 closes. Design FROZEN until Stage 0 closes (owner, 2026-12-07): no new sections, only fixes of errors and contradictions.  
 **Date:** 2026-12-07  
 **First adopter:** DailyBot (Exchange domain)  
 **Future adopters:** independent applications such as dating, e-commerce, and other SaaS products
@@ -808,7 +808,7 @@ After a position closes, Trade Intelligence may:
 5. distinguish correlation from causation and list plausible alternative explanations;
 6. create a proposed research brief when a repeatable, decision-relevant question exists.
 
-A single losing trade is not proof of a strategy defect. Normal losses must not automatically trigger parameter changes. Accounting-ambiguous trades are excluded from performance conclusions until resolved.
+A single losing trade is not proof of a strategy defect. Normal losses must not automatically trigger parameter changes. Accounting-ambiguous trades are excluded from performance conclusions until resolved. Every report shows total closed trades, included, excluded (count and %), count per exclusion reason, the change in exclusion rate versus the previous report, and whether trades whose accounting was later resolved were re-evaluated, so results cannot be improved by selective exclusion.
 
 ### 19.3 Strategy research loop
 

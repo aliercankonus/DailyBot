@@ -66,6 +66,7 @@ The historical phase plan below has been superseded by the current R0-first, mul
 
 
 ### Stage 1 — Multi-Agent Engineering Foundation (DESIGN RECORDED; implementation after Stage 0)
+- Design freeze (owner, 2026-12-07): until Stage 0 closes, no new platform architecture sections; only fixes of errors and contradictions. A small platform-independent Trade Intelligence (closed-trade review template + failed-research registry) starts after the accounting package and proves the research discipline on real data first.
 - Create a separate platform repository only after the Stage 0 gate.
 - Build the governed multi-agent control plane: task DAG, specialist role contracts, durable state, structured handoffs, scoped memory/context, independent verification, auditability, bounded retries, and least-privilege permissions.
 - Benchmark existing agents, skills/plugins, and orchestration runtimes before selecting dependencies.
