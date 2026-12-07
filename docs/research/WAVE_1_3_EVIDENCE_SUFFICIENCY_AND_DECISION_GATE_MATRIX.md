@@ -174,4 +174,4 @@ Wave 1.3 framework preparation is complete when:
 
 ## 10. Next loop
 
-Next documentation-only loop: **Wave 1.4 — Owner Decision Brief Packets & Residual-Risk Register**. Convert the matrix into concise, decision-specific briefs with options, verified facts (only when evidence exists), explicit unknowns, consequences, residual risks, and owner disposition fields. Until actual evidence arrives, the briefs must remain empty-evidence templates; no requests are dispatched and no owner decisions are inferred.
+Wave 1.4 is prepared in [Wave 1.4 — Owner Decision Brief Packets & Residual-Risk Register](WAVE_1_4_OWNER_DECISION_BRIEF_PACKETS_AND_RESIDUAL_RISK_REGISTER.md). It contains 14 bounded decision briefs, 13 open residual-risk themes, P0 principle ratification references, and blank owner disposition records. The briefs remain evidence-empty; no decision is ready on actual artifacts and no owner disposition is recorded. Next documentation-only loop: **Wave 1.5 — Decision Dependency Sequencing & Critical-Path Closure Plan**. No requests are dispatched and no evidence is collected.
