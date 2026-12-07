@@ -124,7 +124,7 @@ Defined only in `CLAUDE.md` → Authority (single source). Summary: the AI Engin
 
 ### Capability tiers
 
-1. **Read-only inspection:** service/health status, resource usage, deployment inventory, bounded logs, redacted configuration metadata, and backup status — only where the provider adapter supports them. Initial pilot is read-only and starts only after Stage 0 and its required reliability gates are closed.
+1. **Read-only inspection:** service/health status, resource usage, deployment inventory, bounded logs, redacted configuration metadata, and backup status — only where the provider adapter supports them. Initial automated pilot is read-only and starts only after Stage 0 is complete and the real backup/restore gate has passed. Owner-approved in-session report and log reads performed today are not part of this pilot and may continue. Masking/redaction applies at read time, including logs.
 2. **Non-production preparation:** build artifacts, validate deployment manifests/configuration, run tests and smoke checks in isolated environments, and prepare deployment/rollback plans. No production mutation.
 3. **Owner-approved production operations:** deploy, restart, restore, modify production configuration, or change network/access/security settings only after a separate explicit owner approval for that exact action and target. Restore additionally requires a verified backup and an approved recovery procedure.
 4. **Prohibited autonomous capabilities:** real-money orders, strategy activation, risk-limit/capital changes, exchange permission changes, unrestricted shell/root access, and unreviewed destructive operations. These remain outside agent authority.
@@ -140,9 +140,17 @@ Defined only in `CLAUDE.md` → Authority (single source). Summary: the AI Engin
 - Preserve an audit record of requester, approver, project/provider/target, exact operation/arguments, artifact digest, timestamps, output/evidence references, and final verification.
 - Independent security review and failure-injection tests are required before enabling any mutating production capability.
 
+### DailyBot Hostinger adapter — first version
+
+- **Operation set (derived from operations actually used, nothing more):** list projects, project/container status, bounded logs, backup status, deploy by image tag, restart. Any other operation is reported as unsupported; none is added speculatively.
+- **Secret-safe deploy:** env values stay on the VPS in a protected env file or in a provider-side secret mechanism. The compose file only references that source. The adapter changes only the image tag and never reads, receives or sends secret values; they never enter model context, logs, handoffs or audit summaries.
+- **No unsafe fallback:** if the Hostinger API cannot perform the deploy safely in this way, the adapter rejects the operation. It must not fall back to sending a full compose that contains secrets.
+- **Read-time masking:** logs and status output are redacted when read, before they reach the model or any record.
+- **Current gap (recorded, not yet fixed):** today's manual deploy method re-sends the full compose with env values via `vps_docker_create`, so secrets pass through the session. The adapter exists to remove this; until then each such deploy stays a separate owner-approved action.
+
 ### Provider-adapter rollout
 
-1. After Stage 0, define the infrastructure profile contract and provider capability interface; do not begin with a universal shell executor.
+1. After Stage 0 is complete and the real backup/restore gate has passed, define the infrastructure profile contract and provider capability interface; do not begin with a universal shell executor.
 2. Implement the first narrow adapter for DailyBot's existing Hostinger VPS, beginning with read-only inspection. Do not alter R0, DailyBot, services, or configuration during the initial pilot.
 3. Validate identity, least privilege, secret redaction, audit completeness, operation allowlists, project/environment isolation, and failure handling using synthetic tests.
 4. Exercise build/deploy/rollback workflows only in an isolated non-production target supported by the adapter.
