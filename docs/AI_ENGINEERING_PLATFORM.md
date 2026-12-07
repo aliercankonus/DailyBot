@@ -349,3 +349,137 @@ This is a target decomposition to validate, not a commitment to four separate se
 - R0 and owner-ordered reliability work remain the gating priority. This research backlog does not authorize implementation, installation, production integration, deployment, or trading changes.
 
 **Current status:** candidates catalogued; experiments not yet executed; no new dependencies installed or selected.
+
+
+## 14. Multi-Agent System — first-class platform architecture
+
+**Decision:** multi-agent engineering is a core platform capability and a primary architectural concern from the beginning. It is not defined as "spawn many agents" and is not measured by agent count. The target is a coordinated, auditable team of specialist agents that produces demonstrably better engineering outcomes than a single-agent or manual baseline at an acceptable total cost and latency.
+
+### 14.1 Core control plane
+
+The platform must provide a durable orchestration/control plane with:
+- **Engineering Manager / Orchestrator:** owns task decomposition, dependency graph, agent assignment, sequencing, checkpoints, escalation, evidence consolidation, and technical merge-readiness recommendation/decision.
+- **Planner / Architect:** turns approved goals into bounded work packages, architecture decisions, interfaces, risks, and acceptance criteria.
+- **Domain specialist:** supplies project-specific expertise through an isolated domain module; for the flagship Exchange application this includes quantitative research, market data, trading strategy, portfolio, risk, execution, and accounting expertise.
+- **Implementer:** owns a bounded implementation scope and produces a diff plus reproducible evidence.
+- **Test & Validation specialist:** designs and runs deterministic tests, integration tests, replay, simulation, and regression checks.
+- **Independent Reviewer:** reviews implementation without relying solely on the implementer's narrative; inspects source and tests.
+- **Security / Risk reviewer:** assesses permissions, data flows, attack surface, financial/control risks, and fail-safe behavior.
+- **Finding Verifier:** independently reproduces material findings and classifies them as confirmed, rejected, or unresolved.
+- **Research agent:** gathers source-backed evidence and distinguishes verified facts, hypotheses, and unknowns.
+
+Roles are logical contracts, not necessarily separate persistent agents or separate models. The orchestrator may combine roles for low-risk work and must separate implementation from verification when independence materially reduces risk.
+
+### 14.2 Orchestration lifecycle
+
+Every non-trivial task follows a traceable lifecycle:
+1. Intake: normalize goal, owner authorization, scope, constraints, and expected artifact.
+2. Decomposition: create a dependency-aware task DAG with explicit acceptance criteria and risk classification.
+3. Assignment: choose the minimum effective specialist set; provide each agent only its task-scoped context and permissions.
+4. Execution: parallelize only independent tasks; serialize shared-state or dependent work; isolate write scopes/worktrees.
+5. Integration: reconcile interfaces and changes; detect conflicting assumptions, duplicate work, and incompatible outputs.
+6. Verification: run tests and independent review; reproduce Critical/High findings; do not treat agent consensus as proof.
+7. Decision: Engineering Manager records evidence-based disposition, residual risk, and merge readiness.
+8. Handoff/continuity: persist structured state so work can resume after context reset or session interruption.
+9. Learning: record task outcome, defects escaped/caught, rework, latency, cost, and workflow improvements without leaking domain data across projects.
+
+### 14.3 Coordination and correctness rules
+
+- Every task has one accountable owner agent (normally Engineering Manager) and explicit write ownership.
+- Agents must not concurrently edit the same file or shared mutable resource unless using a controlled integration strategy.
+- Agent-to-agent communication uses versioned structured handoff contracts, not unbounded transcript forwarding.
+- The orchestrator tracks task status, dependencies, blockers, retries, deadlines, and evidence references in durable state.
+- Agents must declare assumptions, uncertainty, source provenance, and unresolved questions.
+- Conflicting findings are not averaged away: preserve both, request targeted verification, and escalate if unresolved.
+- Independent review must inspect code/data/evidence directly; it must not merely endorse another agent's summary.
+- Retry loops are bounded and idempotent where possible. Repeated failure triggers escalation, not infinite autonomous attempts.
+- High-risk domains (financial calculations, trading risk/execution, security, migrations, data integrity) require independent verification and fail-closed behavior.
+- Agent count, model selection, and parallelism are optimized against end-to-end quality, cost, latency, and rework—not output speed alone.
+
+### 14.4 Agent capability and permission model
+
+Use capability-based, least-privilege access:
+- Research agents: read-only sources and scoped project documents.
+- Planning agents: task/ADR/workflow write access, no production actions.
+- Implementers: isolated branch/worktree and bounded repository write access.
+- Test agents: safe test environments and synthetic fixtures; no production credentials.
+- Review/verifier agents: read-only access to the relevant diff, source, and evidence.
+- Deployment and real-money trading capabilities: unavailable to all agents by default and require explicit owner-controlled authorization outside ordinary engineering workflow.
+
+No agent may autonomously change exchange permissions, production configuration, risk limits, capital allocation, strategy activation, or live execution state. An agent's successful test, review, merge, or previous authorization does not imply permission for a subsequent sensitive action.
+
+### 14.5 Multi-agent evaluation scorecard
+
+Benchmark representative tasks against a single-agent/manual baseline and record by task class:
+- correctness and task completion rate;
+- seeded-defect detection and Critical/High finding recall;
+- false-positive rate and finding reproducibility;
+- test quality, regression escapes, and rework;
+- handoff completeness and successful resume after interruption;
+- duplicated work and coordination overhead;
+- total input/cache/output tokens and actual cost where available;
+- wall-clock latency and tool/model call counts;
+- security boundary violations and unintended side effects.
+
+Adopt an orchestration pattern only when it improves task quality/reliability or materially reduces time/cost without unacceptable regressions. Do not optimize token count at the expense of correctness. A multi-agent design that costs more but materially improves safety on high-risk work may be justified; the trade-off must be explicit and measured.
+
+### 14.6 Initial implementation strategy
+
+- Start with a small, well-defined set of logical roles and a durable task/handoff contract.
+- Reuse and benchmark existing DailyBot agents, maintained skills/plugins, and established orchestration frameworks before building custom infrastructure.
+- Select runtime/SDK only after an isolated proof of concept covering state, handoffs, tool isolation, retries, traceability, evaluation, and operational burden.
+- Build missing orchestration/control-plane capabilities incrementally; avoid a large autonomous swarm or premature microservice decomposition.
+- Keep the platform development agents separate from the trading runtime. The trading bot must remain operational if the engineering platform is unavailable.
+- The active R0 and owner-ordered reliability work remain ahead of implementation. This section records architecture direction only; it does not authorize installs, code changes, VPS/production access, deployment, or trading.
+
+## 15. Flagship application — Quantitative Trading Platform
+
+The first product built on the platform is a research-driven, risk-first quantitative trading system. The objective is not to promise maximum profit or zero losses. It is to preserve capital, quantify uncertainty, constrain exposure, and seek durable positive risk-adjusted returns after realistic costs.
+
+### 15.1 Trading platform domains
+
+- **Market & Data Intelligence:** exchange adapters, canonical market data, data-quality/finality checks, event and funding/open-interest inputs, lineage, and replayable datasets.
+- **Research Factory:** hypothesis registry, feature engineering, strategy experiments, realistic backtests, walk-forward/OOS validation, robustness, Monte Carlo, stress tests, and reproducibility.
+- **Strategy Portfolio:** independently evaluated strategy candidates, regime classification, allocation, correlation/diversification analysis, and degradation monitoring.
+- **Independent Risk Engine:** pre-trade and continuous post-trade risk controls; position sizing; total open risk; notional/leverage; concentration/correlation; liquidity/slippage; liquidation distance; drawdown; exchange filters; operational health; and kill switches. It has veto authority over every strategy.
+- **Execution Engine:** order lifecycle, idempotency, slippage/latency controls, protective orders, reconciliation, and safe failure handling.
+- **Portfolio & Accounting:** authoritative position/balance state, realized/unrealized P&L, fees, funding, exposure, reconciliation, and audit trail.
+- **Monitoring & Model/Strategy Governance:** live-vs-expected behavior, drift/degradation, alerts, incident response, versioning, approval gates, and rollback.
+
+### 15.2 Research-to-production promotion gates
+
+A strategy progresses through explicit evidence stages:
+1. registered hypothesis and rationale;
+2. data quality, lineage, and leakage checks;
+3. reproducible backtest with fees, funding, spread, slippage, latency, and realistic fill/stop assumptions;
+4. out-of-sample and walk-forward evaluation;
+5. parameter sensitivity, regime robustness, Monte Carlo, tail-risk and stress testing;
+6. multiple-testing/selection-bias and overfitting assessment;
+7. paper/testnet forward validation with adequate sample size;
+8. portfolio-level correlation, capacity, and aggregate risk assessment;
+9. controlled live eligibility review against predeclared criteria;
+10. post-promotion monitoring and automatic demotion/disable conditions.
+
+Passing a backtest alone never authorizes live trading. A strategy may be rejected even with a high historical Profit Factor if its sample, robustness, tail risk, costs, or forward evidence are inadequate.
+
+### 15.3 Trading scorecard
+
+Track at minimum: expectancy in R and currency; Profit Factor; Sharpe/Sortino where statistically meaningful; maximum drawdown and recovery; tail loss/Expected Shortfall; win/loss distribution; MFE capture and giveback; fees/funding/slippage; turnover/capacity; OOS and forward sample size; parameter/regime robustness; strategy correlation; portfolio concentration; and forecast-vs-realized execution/risk.
+
+Keep this scorecard separate from the Engineering Platform scorecard. Engineering productivity or agent benchmark performance is not evidence of trading edge.
+
+### 15.4 Multi-agent roles in trading research (not execution authority)
+
+Trading-domain agents may include data-quality auditor, quantitative researcher, strategy designer, backtest/replay engineer, statistical validation reviewer, portfolio analyst, risk analyst, execution analyst, and independent red-team reviewer. They may propose experiments, detect inconsistencies, and produce evidence.
+
+They do not place live orders, activate strategies, change risk limits, allocate capital, or override the independent Risk Engine. Live execution remains a separately permissioned runtime controlled by explicit owner authorization. The development multi-agent system must never be a hidden dependency for real-time trading decisions or order execution.
+
+### 15.5 Delivery sequence and non-negotiable gates
+
+- **Current gate:** complete R0 measurement/finality assessment and the owner-ordered reliability work (final-candle, accounting/reconciliation, backup/restore, and required forward validation) before platform implementation.
+- **Next:** create the separate Engineering Platform repository and validate its multi-agent control plane in a synthetic, non-production pilot.
+- **Flagship build:** deliver the Quantitative Trading Platform as the first full domain application; migrate/reuse DailyBot engineering workflows only after parity and rollback are demonstrated.
+- **Later reuse proof:** onboard one unrelated domain to validate the platform's domain isolation and generality. This is a validation step after the trading flagship, not a competing first product.
+- **Live-money gate:** requires all separately defined statistical, operational, risk, security, and owner-approval criteria. This roadmap itself grants no live-money authority.
+
+**Status:** architecture direction recorded; no implementation, runtime selection, SDK/plugin installation, production integration, deployment, or real-money authorization.
