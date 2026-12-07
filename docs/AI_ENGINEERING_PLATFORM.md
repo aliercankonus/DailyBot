@@ -263,3 +263,89 @@ Prioritize structural context savings before stylistic output savings:
 8. separately validated input compression.
 
 **Current status:** decisions recorded; no Caveman skill, CLI, proxy, plugin, SDK, or model router installed or enabled. The isolated pilot is planned and must not modify the active DailyBot/R0 environment.
+
+
+## 13. Research backlog — context, memory, skills, and caching (2026-12-07)
+
+**Status:** research candidates and hypotheses only. Star counts and popularity are discovery signals, not evidence of suitability. No candidate below is an approved dependency or installed component. Re-check current maintenance, release activity, license, security posture, compatibility, and exact repository metrics before the POC.
+
+### 13.1 Candidate projects to evaluate
+
+| Candidate | Intended evaluation | Initial disposition |
+|---|---|---|
+| [Context Mode](https://github.com/mksglu/context-mode) | Externalize verbose tool output; local searchable storage; return concise evidence references | Highest-priority context POC |
+| [Claude-Mem](https://github.com/thedotmack/claude-mem) | Cross-session observations, retrieval, memory lifecycle and provenance | High-priority memory POC; security/data-flow review first |
+| [Agent Skills for Context Engineering](https://github.com/muratcankoylan/Agent-Skills-for-Context-Engineering) | Context compression, optimization, memory, evaluation and multi-agent patterns | Architecture/reference material; test selected methods |
+| [Continuous-Claude-v3](https://github.com/parcadei/Continuous-Claude-v3) | Continuity ledger, handoff and isolated agent context | Handoff/continuity reference |
+| [Matt Pocock Skills](https://github.com/mattpocock/skills) | Spec-first work, task graphs, delegation, TDD, review and handoff | Engineering workflow benchmark |
+| [Superpowers](https://github.com/obra/superpowers) | Brainstorming, planning, subagent-driven development and TDD discipline | Engineering workflow benchmark |
+| [Addy Osmani Agent Skills](https://github.com/addyosmani/agent-skills) | End-to-end SDLC, source-driven work, verification, security and ADR workflows | SDLC/workflow benchmark |
+| Anthropic official Claude Code plugins | Feature Development, Code Review, PR Review Toolkit, Security Guidance and setup recommendations | Reuse candidates; inspect overlap with existing DailyBot agents |
+
+Popularity observations from the research snapshot are approximate and time-sensitive: Matt Pocock Skills (~340K), Superpowers (~334K), Addy Osmani Agent Skills (~123K), Claude-Mem (~122K), Context Engineering collection (~18.5K), and Continuous-Claude-v3 (~3.9K). These are not verified live counts and must be refreshed before selection. Do not rank tools solely by stars.
+
+### 13.2 Keep four context mechanisms distinct
+
+1. **Prompt caching:** reuses stable prompt prefixes to reduce repeated processing/cost/latency where the provider supports it. It does not shrink the active context window.
+2. **Context compression:** summarizes or compacts conversation/task state. It must preserve decision-critical facts and evidence.
+3. **Persistent memory:** stores durable, provenance-bearing project knowledge for retrieval across sessions. It needs namespacing, invalidation, supersession, retention, and privacy controls.
+4. **Tool-output externalization:** stores large logs, test output, diffs, and structured data outside the model's active context and exposes searchable excerpts/references.
+
+These are complementary capabilities, not interchangeable product labels. Prompt-cache economics and subscription quota usage must be reported separately. API token metrics must not be presented as a direct proxy for Claude Code or ChatGPT subscription limits.
+
+### 13.3 Proposed Context Engine decomposition
+
+- **Live Context Manager:** assembles the smallest sufficient context for the current task/agent.
+- **Context Store:** stores verbose tool output and artifacts with stable IDs, provenance, access controls, and search.
+- **Persistent Project Memory:** stores durable decisions, facts, lessons, and supersession relationships in isolated project/domain namespaces.
+- **Context Optimizer:** chooses retrieval, compression, cache-friendly prompt layout, and model/context strategy based on task risk and measured results.
+
+This is a target decomposition to validate, not a commitment to four separate services or databases. Prefer a simple implementation until measurements justify additional components.
+
+### 13.4 Research and experiment sequence
+
+**E1 — Tool-output externalization (Context Mode candidate)**
+- Compare baseline tool output against externalized/searchable output on large test logs, lint output, JSON, GitHub issue/PR lists, and debugging logs.
+- Measure input tokens, output retained, retrieval accuracy, critical-evidence recall, repeated reads, latency, and task success.
+- Verify local storage, sandboxing, data retention, telemetry, and license. Treat vendor-published compression percentages as hypotheses, not our results.
+
+**E2 — Long-session compression**
+- Compare native Claude Code compaction, anchored iterative summaries, and structured ledger + handoff.
+- After each compaction, test recall of exact changed files, commit references, decisions/rationale, failing tests/error strings, unresolved risks, and next actions.
+- Preserve exact identifiers, timestamps, numeric/financial values, security evidence, errors, and uncertainty. Any loss of critical evidence is a hard failure.
+
+**E3 — Persistent memory**
+- Compare no memory, Claude-Mem, and a project-scoped memory prototype/reference design using SQLite FTS5 and optional semantic retrieval.
+- Test cross-session recall, provenance, stale-memory invalidation, superseded decisions, conflicting facts, project/domain isolation, secret filtering, and deletion/retention behavior.
+- Inspect all network/API/telemetry flows before any use with private repository content. Use synthetic data for initial tests.
+
+**E4 — Engineering workflow skills**
+- Compare current DailyBot agents/workflows with selected workflows from Matt Pocock Skills, Superpowers, and Addy Osmani Agent Skills.
+- Use identical tasks for spec/plan, bug fix, test authoring, code review, security review, and technical research.
+- Score correctness, seeded-defect recall, false positives, test quality, rework, duplicate agent effort, handoff completeness, total token use, and elapsed time.
+- Reuse individual proven patterns; do not install overlapping full systems wholesale.
+
+**E5 — Prompt caching**
+- Where a supported API/runtime exposes reliable counters, compare uncached requests with stable-prefix caching and applicable TTLs.
+- Record cache writes, cache reads, uncached input, output, latency, and actual API cost separately.
+- Keep provider-specific prompt caching separate from context compression and subscription quota claims.
+
+### 13.5 Common experiment controls and acceptance
+
+- Use an isolated, non-production workspace and synthetic or sanitized fixtures. Do not run these experiments in the active R0/VPS environment.
+- Hold model/version, reasoning effort, task prompt, starting commit, tool permissions, and environment constant within each A/B comparison.
+- Use a first instrumentation/sanity run, then repeat representative tasks. Record versions, configuration, raw measurements, and scoring rationale.
+- Score task-specific quality, not just output brevity: deterministic tests and regression checks for code; seeded defect recall and false-positive rate for review; source traceability and uncertainty for research; exact-fact recall for compression/memory.
+- Initial target: at least 5% median end-to-end processed-token reduction for a candidate to justify adoption, with no Critical/High finding missed and no regression in correctness, security, test validity, source fidelity, or evidence preservation. Treat this as a screening threshold, not an automatic approval.
+- A candidate may be adopted for selected task classes and rejected for others. If it increases total agent-chain tokens, rework, or risk, reject it even if individual outputs are shorter.
+- Record measured outcomes and decisions in ADRs. Keep vendor benchmarks clearly labeled as vendor-reported.
+
+### 13.6 Security and adoption constraints
+
+- No global skill/plugin/CLI installation during research.
+- No proxy, managed gateway, external cloud routing, or third-party transcript forwarding without a separate data-flow and security review and explicit owner approval.
+- No production secrets, credentials, personal data, or live trading data in memory or experiment fixtures.
+- Confirm license terms and maintenance status before adoption; popularity does not replace due diligence.
+- R0 and owner-ordered reliability work remain the gating priority. This research backlog does not authorize implementation, installation, production integration, deployment, or trading changes.
+
+**Current status:** candidates catalogued; experiments not yet executed; no new dependencies installed or selected.
