@@ -161,3 +161,20 @@ This is a research gate, not an implementation authorization. Candidate tools ar
 **Experiment gates:** isolated non-production workspace; synthetic/sanitized data; controlled A/B conditions; measure end-to-end processed tokens, cache read/write, latency, tool/model calls, correctness, test quality, seeded-defect recall, false positives, evidence recall, and security. Initial screening target is >=5% median end-to-end processed-token reduction with no Critical/High miss or quality/security regression. Vendor benchmarks and GitHub stars are discovery signals only.
 
 **Safety/order:** no global installs, plugins, SDKs, proxies, or production integrations for this research. R0 and owner-ordered DailyBot reliability work remain ahead. Full candidate list, experiment protocols, security constraints, and four-part Context Engine hypothesis are recorded in `docs/AI_ENGINEERING_PLATFORM.md`, section 13.
+
+
+## Product Backlog System of Record
+
+**Decision:** Product Owner Analyst outputs become structured backlog items in GitHub Issues, organized and viewed through GitHub Projects. The roadmap remains the strategic phase-level source; ADRs remain the source for accepted architectural/product decisions; Issues are the actionable work-item source of truth.
+
+- Use one cross-repository GitHub Project for the overall product portfolio once the platform repository and project structure are established.
+- Keep each actionable issue in the repository that owns the implementation: platform-foundation work in the platform repository; Exchange/trading work in the trading application repository. Do not mix domain implementation tickets into the platform repository.
+- Represent hierarchy with Initiative/Epic issues linked to Feature and Story/Task issues. Use GitHub issue relationships/links and explicit parent references in issue templates; avoid duplicating the full content of child tickets.
+- Organize work with phase milestones and consistent labels for type, domain, priority, risk, and status. Project fields should include phase, priority, status, size/effort estimate, owner/agent role, risk class, and target milestone where supported.
+- Every implementation-ready issue must include problem/outcome, user or system value, scope and non-goals, evidence/source links, assumptions, dependencies, acceptance criteria, test/verification expectations, risk/security notes, and the approving decision/ADR reference.
+- PO Analyst may draft issues and maintain research links; Engineering Manager may split approved work into technical tasks. Work does not become authorized for implementation until the human Product Owner approves the relevant scope/priority and the phase gate is open.
+- Keep research dossiers and decision briefs versioned in the relevant repository under docs/product/ or docs/decisions/; the Issue links to these documents rather than embedding large research reports.
+- GitHub Projects is a planning/visibility layer, not a second source of truth. Do not maintain a separate spreadsheet or duplicate backlog in Markdown.
+- The active R0 and reliability work remain in their current execution process. Do not create or bulk-import future platform/trading tickets before R0 closes and the phase research is approved.
+
+**Current status:** storage model decided; no GitHub Project board, labels, milestones, issue templates, or future-phase tickets have been created as part of this decision.
