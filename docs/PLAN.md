@@ -35,7 +35,9 @@ The PO Analyst owns a repeatable product-discovery workflow:
 
 **Trading safety principle:** strategy agents may propose signals and trades, but a separately implemented and independently governed Risk Engine has veto authority. Risk controls cover position sizing, exposure, leverage, liquidity, correlation, drawdown, liquidation distance, exchange constraints, execution uncertainty, and kill-switch conditions. No strategy, research agent, or orchestrator may bypass the risk gate. No loss-prevention or profit guarantee is assumed.
 
-**Authority:** the AI Engineering Manager owns technical merge-readiness decisions subject to repository protections and CI. The human owner alone authorizes deployments, real-money execution, capital allocation, and risk-budget changes. Merge approval is never deployment or trading approval.
+**Authority:** see `CLAUDE.md` → Authority (single source). In short: agents may recommend a merge; `main` merge, deploy, VPS change, strategy activation, risk-limit change and real-money use each need the owner's separate explicit approval.
+
+**Success measure:** completing the platform is not evidence that a strategy works. Trading success is judged only by forward-test samples, predeclared statistical thresholds and independent risk validation.
 
 Kararlar: TypeScript, Binance USDⓈ-M Futures (long + short, isolated margin, one-way mode), Hostinger VPS üzerinde Docker Compose, 4h zaman dilimi ile başlangıç.
 
@@ -56,7 +58,8 @@ The historical phase plan below has been superseded by the current R0-first, mul
 **Stage 0 status snapshot (2026-12-07):**
 - R0 is ACTIVE: VPS run `20261206T195454Z-a0b5205a`, started 2026-12-06 19:54 UTC; planned end ~2026-12-08 20:05 UTC. Finality and manifest integrity remain unproven until the measured result is reviewed.
 - Final-candle correctness is NEXT; not yet closed.
-- Accounting is NOT complete: wallet reconciliation/correction safeguards have branch work and prior testnet evidence, but the PnL engine is not approved. The 2026-12-07 BTC close still has a pending exchange trade-evidence chain and wallet reconciliation.
+- Accounting is NOT complete: wallet reconciliation/correction safeguards have branch work and prior testnet evidence, but the PnL engine is not approved. 2026-12-07 BTC close (5ed7b81c, net +179.19): trade-evidence chain VERIFIED by the deployed (0496ae9-code) check in the report of 2026-12-07 12:31 UTC; open point: the stop row still shows NEW / no actualOrderId although the exit fill carries the stop's clientAlgoId (the old check cannot prove that link). Wallet reconciliation covering this close: PENDING (scheduled run ~22:55 UTC, no result yet).
+- Each Stage 0 gate is tracked with its own evidence in `PROGRESS.md`; one passing gate does not close another.
 - Backup code and isolated restore tests passed; the real VPS restore remains open pending owner-provided bucket/keys and explicit approval.
 - The dashboard login-removal change was separately deployed on 2026-12-06; it did not include branch engine/backup changes and did not alter R0.
 - The 3-ATR / 4h stop setting remains unchanged. The 4h/1h/15m stop-update-frequency study is pre-registered but parked until after R0, final-candle, and accounting work.
@@ -71,7 +74,9 @@ The historical phase plan below has been superseded by the current R0-first, mul
 **Gate:** repeatable task completion, safe isolation, independent review, reproducible evidence, recoverability, and measured quality/cost/latency. No production integration.
 
 ### Stage 2 — Quantitative Trading Platform (FIRST FLAGSHIP APPLICATION)
-- Build the Exchange domain module on the platform foundation.
+- PRESERVE AND EXTEND, NOT REWRITE: DailyBot's working, tested components are kept, migrated and extended by default — the `Exchange` interface and current integrations, `protectOrClose()`, the gate mechanism (`src/risk/gates.ts`, hard cap 8) and backtest/live parity. A rewrite needs a measurable technical reason and separate owner approval.
+- The independent Risk Engine must not become an uncontrolled ninth gate: its relation to the existing gates and the exact technical position of its veto are to be defined (ADR) before implementation.
+- Build the Exchange domain module on the platform foundation by migrating the existing DailyBot exchange layer.
 - Establish market-data quality/finality, replayable research datasets, and reproducible research workflows.
 - Implement the strategy research factory and independent Risk Engine before any live-trading consideration.
 - Integrate portfolio construction, execution, accounting/reconciliation, monitoring, and strategy lifecycle governance.
@@ -105,14 +110,12 @@ This phase is deliberately outside the current execution scope. Start only after
 - **Minimal custom layer:** build only DailyBot-specific Engineering Manager workflow, repository integration, state/approval handling, and missing adapters that ready-made components do not provide.
 
 ### Proposed responsibilities
-1. Engineering Manager: break down approved engineering goals, plan and delegate tasks, coordinate specialists, track dependencies and acceptance criteria, consolidate evidence, and make the final technical merge-readiness decision.
+1. Engineering Manager: break down approved engineering goals, plan and delegate tasks, coordinate specialists, track dependencies and acceptance criteria, consolidate evidence, and make a merge-readiness recommendation (the `main` merge itself needs owner approval, see `CLAUDE.md` → Authority).
 2. Specialist agents, selected from existing and verified ready-made components: planning, implementation, test authoring/execution, code review, security review, and independent finding verification. Avoid redundant roles and duplicate reviews.
 3. All work must be auditable: task brief, branch/diff, test evidence, review findings, verifier disposition, and Engineering Manager merge decision.
 
 ### Authority and approval model (OWNER DECISION)
-- **Merge:** the AI Engineering Manager owns the final engineering decision on whether a change is ready to merge, subject to repository protections and mandatory CI/status checks. If later configured with merge permission, it may execute that approved merge. A merge decision is not a deployment decision.
-- **Deploy:** reserved exclusively to the human owner. Every deployment requires the owner's explicit approval for that deployment. The Engineering Manager and all other agents/workflows must not deploy or alter VPS/production runtime or configuration.
-- **Real-money trading:** reserved exclusively to the human owner. Only the owner may explicitly authorize enabling or operating real-money execution and any associated capital/risk decisions. No agent may place real-money orders, enable real-money mode, or infer authorization from a merge, CI result, previous approval, or roadmap entry.
+- Authority is defined only in `CLAUDE.md` → Authority. The Engineering Manager reviews and recommends merges; it does not merge to `main`, deploy, change VPS/production, or touch real-money execution without the owner's explicit approval for that action.
 - **Default-deny controls:** no production/deploy credentials or real-money trading credentials available to coding agents; separate capabilities and approvals; no autonomous changes to risk limits, strategy parameters, exchange permissions, or capital allocation; fail closed on ambiguous or conflicting evidence.
 
 ### Sequence and acceptance gates
@@ -121,7 +124,7 @@ This phase is deliberately outside the current execution scope. Start only after
 3. Run a small non-production pilot on an isolated branch/repository using synthetic or otherwise safe test tasks.
 4. Compare the ready-made plugins/skills and orchestration candidates against a written scorecard; adopt only maintained, compatible components with acceptable permissions.
 5. Demonstrate reliable task handoff, bounded tool permissions, reproducible tests, independent review, finding verification, durable audit records, and safe failure/retry behavior.
-6. Demonstrate that merge readiness can be decided by the Engineering Manager while deploy and real-money actions remain technically inaccessible without explicit owner approval.
+6. Demonstrate that the Engineering Manager's merge recommendations are reliable while merge, deploy and real-money actions remain technically inaccessible without explicit owner approval (any change to that model is a separate owner decision).
 7. Only then consider wider rollout. No production deployment or real-money operation is authorized by this plan.
 
 **Current status:** planned/parked; no plugin installed, no orchestration SDK selected, no multi-agent implementation started, and no deployment or real-money authority delegated.
@@ -152,6 +155,7 @@ Detailed target architecture, context/token principles, migration strategy, auth
 - Caveman is an optional output-style candidate, not the Context Engine. Test only the official skill-only `/caveman` in an isolated disposable workspace; no global installation or full CLI. Exclude ultracave/megacave, proxy, cloud routing, auto model routing, and Read Less from the first experiment.
 - A/B: normal Claude setup vs same setup plus Caveman; four task types (bug fix, code review, test development, technical research); 8-run instrumentation check followed by a second repeat (16 total). Hold model, effort, prompt, starting commit, permissions, and environment constant.
 - Measure input, cache-creation, cache-read, output, total processed tokens, model/tool calls, time, cost where available, and task-specific quality. Target >=5% median processed-token reduction with no Critical/High review misses or quality regression. Output brevity alone is not success; decide per task type.
+- The 8-pair (16-run) pilot is a SCREENING step only: it cannot statistically confirm a >=5% saving. No permanent adoption without a larger, repeated sample.
 - Read Less/input compression is a separate second experiment, only after the Caveman pilot, with explicit evidence-preservation tests.
 - No optimizer or skill has been installed. The pilot must not touch the active DailyBot/R0 environment. Detailed protocol and Context Engine decisions: `docs/AI_ENGINEERING_PLATFORM.md`.
 

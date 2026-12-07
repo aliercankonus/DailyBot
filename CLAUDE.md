@@ -32,6 +32,24 @@
 - `.claude/` (installed from agent-patterns; update via bootstrap, not by hand).
 - Risk limits in `src/config.ts` (max 2% risk/trade, max 5x leverage) are deliberate; do not raise them.
 
+## Authority (owner, 2026-12-07; single source — other files link here)
+- Branch work, commit and push to the working branch: allowed.
+- AI Engineering Manager / agents: technical review and merge RECOMMENDATION only.
+- `main` merge: needs the owner's separate explicit approval. A merge approval is not a deploy approval.
+- Deploy, VPS/container change, strategy activation, risk-limit change, real-money use: each needs its own explicit owner approval.
+- This model stays until the multi-agent platform has been built and its reliability proven.
+
+## Records (single source of truth)
+| Record | Owns |
+|---|---|
+| `CLAUDE.md` | authority, working rules, safety limits |
+| `docs/PLAN.md` | strategic direction, stages, priorities |
+| `PROGRESS.md` | current state, evidence, next work |
+| `handoff.md` | operational hand-over between sessions |
+| ADRs | rationale of accepted architecture/technical decisions |
+| GitHub Issues | individual trackable work items |
+Other files reference these instead of copying their rules.
+
 ## Agent workflow
 - Large or parallel tasks: use `/delegate`. Read-heavy work goes to subagents, which return summaries, not file dumps.
 - Before merging: run `/e2e-code-review`. Changes under `src/exchange/`, `src/engine/` or `src/risk/` always get the security reviewer.

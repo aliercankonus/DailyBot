@@ -101,12 +101,7 @@ The platform must not become a runtime dependency of the live trading bot merely
 
 ## 8. Authority model
 
-- The AI Engineering Manager makes the final technical merge-readiness decision, subject to repository protections and mandatory CI.
-- Merge permission, if ever enabled, is separate from deployment permission.
-- Only the human owner may explicitly authorize each deployment.
-- Only the human owner may authorize real-money trading, capital allocation, risk-limit changes, exchange permission changes, or real-money orders.
-- Agents and CI receive no production or real-money credentials by default.
-- No merge, test pass, previous approval, or roadmap entry implies deployment or real-money authorization.
+Defined only in `CLAUDE.md` → Authority (single source). Summary: the AI Engineering Manager reviews and recommends merges; `main` merge, deploy, VPS change, strategy activation, risk-limit change and real-money use each need the owner's separate explicit approval. Agents and CI receive no production or real-money credentials by default.
 
 ## 9. Delivery gates
 
@@ -243,6 +238,8 @@ Adopt Caveman only for task types where measured results justify it:
 - no Critical/High finding missed;
 - no regression in code correctness, test validity, security, source quality, or preservation of uncertainty;
 - no silent loss of evidence or material increase in failure/rework.
+
+The 8-pair pilot is a screening step only; it cannot statistically confirm a >=5% saving. No permanent adoption without a larger, repeated sample.
 
 A shorter output alone is not success. If Caveman is neutral or net-negative, do not force adoption. It may be accepted for one task class and rejected for another. Vendor benchmarks are hypotheses, not DailyBot evidence.
 
@@ -478,6 +475,8 @@ They do not place live orders, activate strategies, change risk limits, allocate
 
 - **Current gate:** complete R0 measurement/finality assessment and the owner-ordered reliability work (final-candle, accounting/reconciliation, backup/restore, and required forward validation) before platform implementation.
 - **Next:** create the separate Engineering Platform repository and validate its multi-agent control plane in a synthetic, non-production pilot.
+- **Preserve and extend:** DailyBot's working, tested components (Exchange interface, `protectOrClose()`, gates with the 8 cap, backtest/live parity) are migrated and extended, not rewritten; a rewrite needs a measurable reason and owner approval. The Risk Engine's veto position relative to the existing gates is defined in an ADR first.
+- **Success measure:** platform completion is not trading evidence; forward samples, predeclared statistical thresholds and independent risk validation decide.
 - **Flagship build:** deliver the Quantitative Trading Platform as the first full domain application; migrate/reuse DailyBot engineering workflows only after parity and rollback are demonstrated.
 - **Later reuse proof:** onboard one unrelated domain to validate the platform's domain isolation and generality. This is a validation step after the trading flagship, not a competing first product.
 - **Live-money gate:** requires all separately defined statistical, operational, risk, security, and owner-approval criteria. This roadmap itself grants no live-money authority.
@@ -532,7 +531,7 @@ The PO Analyst may research, question assumptions, recommend priorities, and pro
 - activate strategies, change risk limits, or grant permissions;
 - convert its own recommendation into an approved requirement without owner authorization.
 
-The human Product Owner remains the final product decision-maker. Engineering Manager owns technical merge-readiness; deployment and real-money controls remain separately owner-authorized. A PO recommendation, agent consensus, successful experiment, or completed phase does not imply approval for a sensitive action.
+The human Product Owner remains the final product decision-maker. Engineering Manager recommends merges; `main` merge, deployment and real-money controls remain separately owner-authorized (`CLAUDE.md` → Authority). A PO recommendation, agent consensus, successful experiment, or completed phase does not imply approval for a sensitive action.
 
 ### 16.5 Evaluation
 

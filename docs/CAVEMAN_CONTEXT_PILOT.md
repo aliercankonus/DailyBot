@@ -79,6 +79,8 @@ Adopt Caveman only for task classes where:
 - code correctness, test validity, research source quality, and uncertainty preservation do not regress;
 - there is no material increase in rework or failure rate.
 
+The 8-pair pilot is a screening step only: it cannot statistically confirm a >=5% saving. No permanent adoption without a larger, repeated sample.
+
 A shorter answer alone is not success. Lower output tokens with higher input/cache/tool/rework cost is not a win. Caveman may be accepted for some task types and rejected for others. Neutral or inconclusive results mean no default rollout.
 
 ## 6. Experiment B — structural Context Engine
