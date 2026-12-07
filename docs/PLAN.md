@@ -110,3 +110,19 @@ Detailed target architecture, context/token principles, migration strategy, auth
 - Measure input, cache-creation, cache-read, output, total processed tokens, model/tool calls, time, cost where available, and task-specific quality. Target >=5% median processed-token reduction with no Critical/High review misses or quality regression. Output brevity alone is not success; decide per task type.
 - Read Less/input compression is a separate second experiment, only after the Caveman pilot, with explicit evidence-preservation tests.
 - No optimizer or skill has been installed. The pilot must not touch the active DailyBot/R0 environment. Detailed protocol and Context Engine decisions: `docs/AI_ENGINEERING_PLATFORM.md`.
+
+
+### Research & Experimentation Backlog (2026-12-07; BEFORE PLATFORM IMPLEMENTATION)
+
+This is a research gate, not an implementation authorization. Candidate tools are not selected dependencies.
+
+- **Context/tool-output:** evaluate Context Mode for large test logs, lint output, JSON, GitHub lists, and debugging artifacts.
+- **Long-session continuity:** compare native compaction, anchored iterative summaries, and structured ledger/handoff.
+- **Persistent memory:** compare no memory, Claude-Mem, and project-scoped memory with provenance, invalidation, retention, and domain isolation.
+- **Engineering workflows:** benchmark selected patterns from Matt Pocock Skills, Superpowers, and Addy Osmani Agent Skills against the existing DailyBot agent system.
+- **Prompt caching:** measure provider-supported stable-prefix caching separately from context compression and subscription usage.
+- **Context Engine hypothesis:** evaluate four logical capabilities—Live Context Manager, Context Store, Persistent Project Memory, and Context Optimizer. Do not assume they require four separate services.
+
+**Experiment gates:** isolated non-production workspace; synthetic/sanitized data; controlled A/B conditions; measure end-to-end processed tokens, cache read/write, latency, tool/model calls, correctness, test quality, seeded-defect recall, false positives, evidence recall, and security. Initial screening target is >=5% median end-to-end processed-token reduction with no Critical/High miss or quality/security regression. Vendor benchmarks and GitHub stars are discovery signals only.
+
+**Safety/order:** no global installs, plugins, SDKs, proxies, or production integrations for this research. R0 and owner-ordered DailyBot reliability work remain ahead. Full candidate list, experiment protocols, security constraints, and four-part Context Engine hypothesis are recorded in `docs/AI_ENGINEERING_PLATFORM.md`, section 13.
