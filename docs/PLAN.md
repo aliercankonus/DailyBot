@@ -53,6 +53,15 @@ The historical phase plan below has been superseded by the current R0-first, mul
 
 **Gate:** evidence-backed owner review of R0 and each reliability item. Passing code tests alone does not prove production data finality or operational readiness.
 
+**Stage 0 status snapshot (2026-12-07):**
+- R0 is ACTIVE: VPS run `20261206T195454Z-a0b5205a`, started 2026-12-06 19:54 UTC; planned end ~2026-12-08 20:05 UTC. Finality and manifest integrity remain unproven until the measured result is reviewed.
+- Final-candle correctness is NEXT; not yet closed.
+- Accounting is NOT complete: wallet reconciliation/correction safeguards have branch work and prior testnet evidence, but the PnL engine is not approved. The 2026-12-07 BTC close still has a pending exchange trade-evidence chain and wallet reconciliation.
+- Backup code and isolated restore tests passed; the real VPS restore remains open pending owner-provided bucket/keys and explicit approval.
+- The dashboard login-removal change was separately deployed on 2026-12-06; it did not include branch engine/backup changes and did not alter R0.
+- The 3-ATR / 4h stop setting remains unchanged. The 4h/1h/15m stop-update-frequency study is pre-registered but parked until after R0, final-candle, and accounting work.
+
+
 ### Stage 1 — Multi-Agent Engineering Foundation (DESIGN RECORDED; implementation after Stage 0)
 - Create a separate platform repository only after the Stage 0 gate.
 - Build the governed multi-agent control plane: task DAG, specialist role contracts, durable state, structured handoffs, scoped memory/context, independent verification, auditability, bounded retries, and least-privilege permissions.
