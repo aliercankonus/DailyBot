@@ -81,3 +81,21 @@ This phase is deliberately outside the current execution scope. Start only after
 7. Only then consider wider rollout. No production deployment or real-money operation is authorized by this plan.
 
 **Current status:** planned/parked; no plugin installed, no orchestration SDK selected, no multi-agent implementation started, and no deployment or real-money authority delegated.
+
+
+## Future Platform: Reusable AI Engineering Platform (DESIGN RECORDED — IMPLEMENTATION AFTER R0)
+
+The long-term target is a **standalone, domain-agnostic AI Engineering Platform**, not a DailyBot-only agent system. DailyBot will be its first adopter and Exchange domain module; future unrelated products (for example Dating or e-commerce) will use the same platform core with isolated domain modules and context.
+
+- Shared platform capabilities: agent orchestration, reusable agent contracts, workflow/task state, Context Engine, project-scoped memory, structured handoffs, token/cost measurement, quality gates, audit, permissions, model/provider adapters, and observability.
+- Domain modules own their business rules, domain knowledge, application code, tests, integrations, secrets, and domain-specific capabilities. Exchange context must not leak into unrelated projects.
+- Context optimization is a quality-preserving engineering capability: progressive retrieval, scoped context, structured handoffs, context budgets, careful log/diff compression, and measured model routing. Token reduction never overrides correctness, security, or review quality.
+- Reuse-first: evaluate existing DailyBot agents/conventions, maintained ready-made plugins/skills, and established orchestration runtimes. Select components only after a small benchmark; build only missing integration. No runtime, SDK, plugin, or optimizer is selected or installed yet.
+- **R0 protection:** until R0 and the owner-ordered reliability work are closed, this remains design/documentation only. Do not change DailyBot production, VPS, containers, trading engine, exchange integration, database, strategies, risk, or deployment for this initiative. Do not create the separate platform repository before the post-R0 gate.
+- **Migration:** after R0, create the separate platform repository; inventory and classify DailyBot assets; extract only generic engineering workflows; keep trading/exchange/business code in the Exchange module; integrate through adapters; prove parity and rollback. The live trading bot must not become runtime-dependent on the development platform.
+- **Validation:** use a second unrelated domain (e.g. Dating) to prove reuse and context isolation before broader adoption.
+- **Authority remains unchanged:** Engineering Manager decides technical merge readiness; only the owner authorizes every deploy and real-money operation/capital/risk decision. Merge is not deploy approval.
+
+Detailed target architecture, context/token principles, migration strategy, authority model, delivery gates, and definition of done: `docs/AI_ENGINEERING_PLATFORM.md`.
+
+**Current status:** design recorded only; no platform repository, implementation, plugin installation, SDK selection, production integration, or authority delegation.
