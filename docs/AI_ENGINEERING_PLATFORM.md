@@ -132,3 +132,134 @@ The platform must not become a runtime dependency of the live trading bot merely
 - DailyBot can continue using its existing workflow if platform integration is rolled back.
 
 **Current implementation status:** none. No platform repository, runtime, SDK, plugin, or new agent has been created or installed by this decision.
+
+
+## 11. Context Engine — initial implementation decisions
+
+These are the initial platform design decisions. Tune numerical budgets only after collecting real workload measurements.
+
+### 11.1 Context assembly order
+
+Every task starts with the smallest useful context and expands only when evidence requires it:
+
+1. **Platform bootstrap:** global engineering rules, security boundaries, agent/tool contract, and the task's context budget.
+2. **Project manifest:** project identity, stack, module/domain, current branch/commit, key entry points, test commands, and links to canonical project instructions.
+3. **Task brief:** objective, explicit scope, acceptance criteria, constraints, relevant prior decisions, and expected output.
+4. **Targeted retrieval:** only the files, symbols, tests, docs, and history relevant to the task. Prefer symbol/section/range retrieval over reading entire large files.
+5. **Evidence expansion:** fetch additional context only when the current evidence is insufficient; record why it was needed.
+6. **Structured handoff:** pass a compact, typed result to the next agent instead of forwarding the entire conversation.
+
+Do not preload the whole repository, all project history, or every agent definition into every task.
+
+### 11.2 Context namespaces and memory
+
+Use separate namespaces for:
+- platform-wide rules and reusable engineering knowledge;
+- each project;
+- each domain module within a project;
+- each task/run and its temporary evidence.
+
+Project/domain memory is opt-in to a task through retrieval, not automatically appended wholesale. Dating tasks must not receive Exchange/Binance/trading knowledge by default. Secrets, credentials, personal data, and production data are not eligible for general agent memory.
+
+Store durable decisions with status, date, owner/source, rationale, scope, and supersession links. Keep transient logs, raw tool output, and task scratch data out of durable memory unless explicitly justified. Every memory item needs provenance and an invalidation/update path; stale or conflicting memory must be surfaced, not silently preferred.
+
+### 11.3 Structured handoff contract
+
+Agent-to-agent handoffs should contain only:
+- task ID and project/domain namespace;
+- objective and assigned role;
+- scope and constraints;
+- relevant files/symbols and exact commit/diff reference;
+- work performed;
+- test/review commands and observed results;
+- evidence references;
+- unresolved questions, risks, and assumptions;
+- recommended next action.
+
+Do not copy the full transcript by default. Preserve exact error messages, failing assertions, security evidence, financial calculations, and other details needed to reproduce or verify a finding.
+
+### 11.4 Retrieval and output rules
+
+- Search before broad file reads; use exact file/line/symbol reads when known.
+- Prefer concise summaries with links/references to source evidence.
+- For logs, filter by time window, component, correlation/task ID, and severity before summarizing.
+- For diffs, inspect changed files first; expand to surrounding code and callers only as needed.
+- Never summarize away numeric values, timestamps, identifiers, stack frames, or evidence that affects correctness.
+- Keep final responses short when appropriate, but do not suppress caveats, test failures, uncertainty, or required explanations.
+- Use progressive disclosure: summary first, details and raw evidence available on demand.
+
+### 11.5 Agent count and model selection
+
+- Do not spawn a multi-agent team by default. The Engineering Manager chooses the minimum number of agents required.
+- Use one agent for bounded independent tasks; add specialist reviewers for high-risk changes or when review independence materially improves quality.
+- Parallelize only genuinely independent work. Parallel agents must have disjoint write scopes or isolated worktrees.
+- Measure whether subagents reduce total end-to-end context/cost; they can increase token use through duplicated context and coordination.
+- Select model capability by task risk. Cheap/small models may summarize, classify, or perform bounded mechanical work; high-impact implementation, financial logic, security, and final review require an appropriately capable model and independent evidence.
+- Never let model routing bypass required human approval or quality gates.
+
+### 11.6 Context budgets and escalation
+
+Start with per-task budgets as configurable policy, not arbitrary fixed token numbers. Establish baseline distributions by task type (bug fix, review, test development, research). Then set budgets using observed median and upper-percentile consumption.
+
+When a budget is approached, the agent must:
+1. stop loading unrelated context;
+2. summarize completed work and evidence in the handoff contract;
+3. retrieve only the next required information;
+4. request a larger budget or human decision if correctness requires it.
+
+Do not truncate context silently. Security, accounting, trading, and data-integrity work must fail closed rather than omit required evidence to meet a token target.
+
+## 12. Caveman and context-optimization decisions
+
+### 12.1 Caveman scope
+
+- Treat the current official Caveman `/caveman` skill as an optional output-style optimization candidate. Do not assume a separate official "Caveman Lite" mode exists.
+- Start with the skill-only approach in an isolated, disposable workspace. No global installation and no full CLI.
+- The initial pilot excludes `/ultracave`, `/megacave`, proxy, managed gateway/cloud routing, auto model routing, and Read Less. These introduce additional variables and/or data-handling considerations.
+- Keep code, commands, errors, diffs, financial figures, identifiers, and evidence verbatim. Concision must not change code or technical meaning.
+- Review telemetry and data-handling settings before installing/running any component. Do not send private repository content to an external optimizer or gateway without an explicit security review and owner approval.
+
+### 12.2 Controlled A/B pilot
+
+Compare:
+- **A (control):** current Claude Code setup and existing DailyBot instructions.
+- **B (treatment):** identical setup plus the official `/caveman` skill.
+
+Use four representative task types: simple bug fix, code review, test development, and technical research. Run each task in both modes, initially once (8 runs) to validate instrumentation, then repeat once (16 runs total). Use the same model, effort, task prompt, starting commit, tool permissions, commands, and isolated workspace conditions. Alternate run order to reduce order effects.
+
+Record for each run:
+- input tokens;
+- cache-creation input tokens;
+- cache-read input tokens;
+- output tokens;
+- processed-token volume (sum of the four categories, reported as a workload metric—not subscription quota or direct monetary cost);
+- model calls, tool calls, wall-clock time, and actual cost where available;
+- test outcome, review findings/false positives, research source quality, and a 0–5 quality score.
+
+### 12.3 Acceptance and rejection
+
+Adopt Caveman only for task types where measured results justify it:
+- target at least 5% median reduction in processed-token volume across the pilot;
+- no Critical/High finding missed;
+- no regression in code correctness, test validity, security, source quality, or preservation of uncertainty;
+- no silent loss of evidence or material increase in failure/rework.
+
+A shorter output alone is not success. If Caveman is neutral or net-negative, do not force adoption. It may be accepted for one task class and rejected for another. Vendor benchmarks are hypotheses, not DailyBot evidence.
+
+### 12.4 Separate input-compression experiment
+
+Only after the skill-only A/B pilot is complete, consider a separate Read Less/input-compression experiment. Do not combine it with Caveman in the first experiment. Use fixed, representative logs, diffs, test output, and documentation; compare original versus compressed context for token reduction and preservation of critical facts, errors, identifiers, and reproducibility. Reject any compression that hides evidence or changes technical conclusions.
+
+### 12.5 Broader optimization order
+
+Prioritize structural context savings before stylistic output savings:
+1. task-scoped retrieval and small project manifests;
+2. structured handoffs instead of transcript forwarding;
+3. project/domain memory namespaces with provenance and invalidation;
+4. log/diff/test-output filtering with evidence preservation;
+5. minimum necessary agent count and measured parallelism;
+6. model routing based on risk and quality;
+7. optional output-style skill such as Caveman;
+8. separately validated input compression.
+
+**Current status:** decisions recorded; no Caveman skill, CLI, proxy, plugin, SDK, or model router installed or enabled. The isolated pilot is planned and must not modify the active DailyBot/R0 environment.
