@@ -238,4 +238,4 @@ Wave 1.5 planning is complete when:
 
 ## 13. Next loop
 
-Next documentation-only loop: **Wave 1.6 — Evidence Acquisition Authorization & Readiness Checklist**. Prepare a pre-flight checklist that distinguishes (a) what must be approved before ER-01–ER-11 can be dispatched, (b) what may be supplied through safe documentary channels without system access, (c) what requires separate access approval, and (d) what remains prohibited until Stage 0 closure. The checklist must not itself authorize dispatch or collection. ER-12 remains separately gated. No implementation is implied.
+Wave 1.6 is prepared in [Wave 1.6 — Evidence Acquisition Authorization & Readiness Checklist](WAVE_1_6_EVIDENCE_ACQUISITION_AUTHORIZATION_AND_READINESS_CHECKLIST.md). It defines ER-01–ER-11 dispatch prerequisites, documentary versus access-dependent channels, Stage 0 prohibitions, a separate ER-12 authorization gate, and intake/stop rules. It is not an authorization: no dispatch, outreach, evidence collection, or system access is approved. Next documentation-only loop: **Wave 1.7 — Evidence Handling, Provenance & Chain-of-Custody Control Specification**.
