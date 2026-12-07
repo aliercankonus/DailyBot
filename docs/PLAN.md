@@ -16,52 +16,52 @@ Hedef: önce güçlü, güvenilir ve tekrar kullanılabilir bir **Multi-Agent En
 
 Kararlar: TypeScript, Binance USDⓈ-M Futures (long + short, isolated margin, one-way mode), Hostinger VPS üzerinde Docker Compose, 4h zaman dilimi ile başlangıç.
 
-## Faz 0: Eski sistemi güvenceye al
-- [ ] Binance hesabında eski bottan kalan açık emirleri ve pozisyonları elle kontrol et; asılı SL/TP emirlerini iptal et.
-- [ ] Eski Supabase projesinde `risk_parameters.is_trading_enabled=false` yap, cron'ları kapat.
-- [ ] Eski API anahtarlarını Binance'te sil; yeni bot için ayrı anahtar oluştur (yalnızca Futures izni, çekim kapalı, VPS IP'sine kısıtlı).
+## Current Execution Roadmap — gated sequence
 
-**Kapı:** hesapta bilinmeyen emir veya pozisyon yok.
+The historical phase plan below has been superseded by the current R0-first, multi-agent foundation and quantitative-trading product strategy. Do not interpret older references to a small-capital live launch as current authorization.
 
-## Faz 1: Stratejiyi kanıtla
-- [x] Gelecek verisi sızdırmayan backtest (sonraki mumun açılışında giriş, high/low ile stop, komisyon + kayma + funding).
-- [x] Aday strateji A: trend kırılımı (Donchian 20 + EMA 50/200 filtresi + ATR stop ve trailing stop).
-- [x] VPS'te 2021'den itibaren 4h ve 1h veri indirildi (`research` servisi).
-- [x] Aday A backtest edildi: kabul kriterlerini GEÇEMEDİ (bkz. `PROGRESS.md`).
-- [x] Aday B (1h pullback, 4h trend filtresi) ve C (1h ortalamaya dönüş) eklendi; her biri 6 parametre.
-- [ ] B ve C backtest sonuçları `PROGRESS.md`'ye yazılır: `npm run backtest -- --strategy pullback|meanrev --split 2025-01-01 --robustness`.
+### Stage 0 — DailyBot reliability and R0 closure (ACTIVE; highest priority)
+- Complete the R0 VPS probe and formally assess data finality, manifest integrity, and remaining unknowns.
+- Resolve the final-candle correctness issue.
+- Complete authoritative accounting/position reconciliation.
+- Complete and verify an external backup/restore procedure.
+- Complete required forward-validation and operational evidence.
+- Preserve the existing production/VPS configuration during this stage; no unrelated platform work may interfere.
 
-**Kapı (yalnızca out-of-sample):** ≥ 100 trade, Profit Factor ≥ 1,3, beklenen getiri ≥ 0,3R, maksimum düşüş ≤ %20, ±%20 parametre değişiminde sonuç çökmüyor. Hiçbir aday geçmezse **dur**; motoru canlıya almak para kaybettirir.
+**Gate:** evidence-backed owner review of R0 and each reliability item. Passing code tests alone does not prove production data finality or operational readiness.
 
-## Faz 2: Motor (kod hazır, doğrulama bekliyor)
-- [x] Aynı strateji kodu backtest ve canlıda.
-- [x] En fazla 8 gate (`src/risk/gates.ts`).
-- [x] Stop mesafesinden pozisyon boyutu; likidasyon fiyatı stop'un ötesinde kalacak şekilde kaldıraç.
-- [x] Deterministik client id (çift giriş yok), giriş sonrası anında reduce-only stop, stop konamazsa piyasadan kapat.
-- [x] Her dakika mutabakat: borsada kapanan pozisyon kaydedilir, eksik stop yeniden konur, bilinmeyen pozisyonda kill switch.
-- [x] Günlük zarar limiti, maksimum düşüşte otomatik kill switch, Telegram bildirimleri.
-- [x] Paper modu (gerçek piyasa verisi, simüle hesap), Postgres, read-only API.
-- [ ] Dashboard (React; API'yi okur). Eski projedeki uygun bileşenler taşınacak.
+### Stage 1 — Multi-Agent Engineering Foundation (DESIGN RECORDED; implementation after Stage 0)
+- Create a separate platform repository only after the Stage 0 gate.
+- Build the governed multi-agent control plane: task DAG, specialist role contracts, durable state, structured handoffs, scoped memory/context, independent verification, auditability, bounded retries, and least-privilege permissions.
+- Benchmark existing agents, skills/plugins, and orchestration runtimes before selecting dependencies.
+- Validate on synthetic, non-production engineering tasks; compare against a single-agent/manual baseline.
 
-**Kapı:** testler geçiyor, testnet'te uçtan uca emir akışı doğrulandı (aşağıda).
+**Gate:** repeatable task completion, safe isolation, independent review, reproducible evidence, recoverability, and measured quality/cost/latency. No production integration.
 
-## Faz 3: Testnet ve paper (4–8 hafta)
-- [ ] Testnet'te doğrula: `BINANCE_STOP_API=algo` mı `legacy` mi çalışıyor; giriş, stop, trailing stop, stop tetiklenmesi, mutabakat.
-- [ ] Ardından `MODE=paper` ile canlı veride çalıştır.
-- [ ] Her hafta aynı dönemin backtest'ini çalıştırıp canlı sinyallerle karşılaştır.
+### Stage 2 — Quantitative Trading Platform (FIRST FLAGSHIP APPLICATION)
+- Build the Exchange domain module on the platform foundation.
+- Establish market-data quality/finality, replayable research datasets, and reproducible research workflows.
+- Implement the strategy research factory and independent Risk Engine before any live-trading consideration.
+- Integrate portfolio construction, execution, accounting/reconciliation, monitoring, and strategy lifecycle governance.
+- Keep the trading runtime independent of the development-time multi-agent platform.
 
-**Kapı:** sinyaller backtest ile ≥ %90 örtüşüyor, veritabanı ile borsa arasında sıfır uyumsuzluk, en az 30 trade.
+**Gate:** each subsystem has deterministic tests, independent review, operational controls, and auditable evidence. Backtest success alone is insufficient.
 
-## Faz 4: Küçük sermayeyle canlı
-- [ ] Kaybetmeyi göze alabileceğin tutar (ör. 200–500 USDT), `RISK_PER_TRADE=0.005`, `MAX_LEVERAGE=3`.
-- [ ] İlk 2 hafta her gün Binance işlem geçmişi ile dashboard karşılaştırılır.
-- [ ] Sermaye ancak 50+ canlı trade sonrası metrikler backtest bandındaysa artırılır.
+### Stage 3 — Strategy Research and Portfolio Validation
+- Promote strategies only through predeclared data, leakage, realistic-cost, OOS/walk-forward, robustness, Monte Carlo, stress, sample-size, and forward-validation gates.
+- Evaluate strategy correlation, concentration, aggregate open risk, notional exposure, tail risk, capacity, and degradation.
+- Reject candidates that fail any mandatory criterion; do not weaken thresholds to force a launch.
 
-## Kurallar
-- Yeni gate yalnızca bir gate silinirse eklenir (en fazla 8).
-- Strateji veya parametre değişikliği backtest'siz yapılmaz.
-- Canlı sonuç kötü diye panikle parametre değiştirilmez; önce örneklem büyüklüğüne bakılır.
+**Gate:** strategy × instrument and portfolio-level criteria pass with sufficient forward evidence and no unresolved critical operational or risk findings.
 
+### Stage 4 — Controlled Live Eligibility (NOT AUTHORIZED)
+- A formal readiness package must cover statistical edge, production data integrity, execution quality, reconciliation, backup/restore, security, monitoring, incident response, and portfolio risk.
+- Only the human owner may authorize real-money mode, capital, risk budget, exchange permissions, and each deployment.
+- No roadmap milestone, merge, CI pass, paper result, or agent recommendation constitutes authorization.
+
+### Stage 5 — Reusable Project Factory (AFTER THE TRADING FLAGSHIP)
+- Validate the platform with an unrelated domain module to prove context, memory, permissions, and business-rule isolation.
+- Generalize only capabilities proven across real projects; avoid premature abstraction.
 
 ## Future Phase: AI Engineering Manager / Multi-Agent Workflow (PARKED — AFTER R0)
 This phase is deliberately outside the current execution scope. Start only after R0 is formally closed and the owner-ordered reliability work has been addressed.
