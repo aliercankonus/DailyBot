@@ -134,6 +134,7 @@ The following documents are the detailed records currently tracked by this maste
 | [Platform Threat Model & Trust Boundary Review](../research/AGENT_PLATFORM_THREAT_MODEL_TRUST_BOUNDARY_REVIEW.md) | Principals, assets, trust boundaries, attack scenarios, and future security tests | Provisional; deployment facts not inspected |
 | [Tool Gateway Reference Monitor Verification](../research/TOOL_GATEWAY_REFERENCE_MONITOR_INDEPENDENT_VERIFICATION.md) | Whether Gateway-only enforcement is sufficient and where PEPs are needed | Gateway-only assumption rejected; layered enforcement is direction for evaluation |
 | [Authorization Context Propagation Evaluation](../research/AUTHORIZATION_CONTEXT_PROPAGATION_REUSE_FIRST_EVALUATION.md) | AuthZEN, OAuth Token Exchange, mTLS, DPoP, and context propagation | Research completed for current scope; protocol/token choice remains open |
+| [End-to-End Tool Call Trust Boundaries & Security Invariants](../research/END_TO_END_TOOL_CALL_TRUST_BOUNDARY_AND_SECURITY_INVARIANTS.md) | Logical request sequence, 18 security invariants, 20 proposed tests, adversarial review, and standards mapping | Design proposal; no tests run and no implementation authorized |
 
 The records are dated 2026-12-07 and must be treated as versioned research snapshots, not timeless statements. Revisit standards and product capabilities before implementation.
 
@@ -246,15 +247,14 @@ The platform research may continue as documentation-only work, provided it does 
 
 The next research loop should proceed in this order:
 
-1. **Build a concrete trust-boundary sequence:** document one end-to-end tool call from human request to agent, Gateway, Adapter, protected resource, and audit event. Identify the authenticated principal and authorization context at every hop.
-2. **Define security invariants before selecting products:** actor/subject distinction, no privilege amplification, per-hop audience, exact action/resource binding, replay/freshness, revocation, fail-closed behavior, audit continuity, and no direct bypass.
-3. **Map standards to those invariants:** identify which requirements are covered by existing standards and which remain deployment-specific. Treat drafts as drafts and verify current status at the time of implementation.
-4. **Evaluate the smallest viable composition:** compare a minimal internal policy contract with AuthZEN; compare direct delegation/context propagation with OAuth Token Exchange or other established mechanisms; avoid introducing components without a demonstrated requirement.
-5. **Create a traceable acceptance-test matrix:** include positive, negative, bypass, replay, stale context, privilege escalation, compromised agent, policy outage, and audit attribution cases.
-6. **Request a separate implementation decision only after Stage 0:** no prototype or installation is implied by completing these research steps.
-
-The immediate deliverable should be a sequence diagram and invariant-to-standard-to-test traceability matrix, not code.
+1. **Sequence and invariant baseline documented:** see [End-to-End Tool Call — Trust-Boundary Sequence & Security Invariants](../research/END_TO_END_TOOL_CALL_TRUST_BOUNDARY_AND_SECURITY_INVARIANTS.md). It contains a logical sequence, 18 proposed invariants, 20 proposed tests, adversarial review, and candidate standards mapping.
+2. **Next: Issuer and Adapter trust contract:** determine what the Adapter must independently authenticate and verify before any side effect, and how trusted task context is bound to the immediate caller.
+3. **Reuse-first standards/framework mapping:** compare existing delegation, service-authentication, and authorization contracts against the invariants; do not select a technology by conceptual fit alone.
+4. **Independent adversarial review:** challenge issuer compromise, Gateway compromise, direct Adapter invocation, stale/revoked context, replay, TOCTOU, and audit integrity.
+5. **Decision brief:** record alternatives, trade-offs, residual risks, acceptance tests, and deployment facts still unknown.
+6. **Separate implementation decision only after Stage 0:** no prototype or installation is implied by completing research.
 
 ## 10. Change log
 
 - **2026-12-07:** Initial master index created to consolidate the context/memory isolation design and six identity, authorization, workload-authentication, threat-model, reference-monitor, and context-propagation research records. No implementation or technology selection resulted from this consolidation.
+- **2026-12-07:** Added the end-to-end tool-call trust-boundary sequence, 18 proposed security invariants, 20 proposed acceptance tests, adversarial review, and candidate standards mapping. No tests were executed and no implementation or technology selection resulted.
