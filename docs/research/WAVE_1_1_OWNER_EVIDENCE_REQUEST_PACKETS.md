@@ -431,4 +431,4 @@ No owner decision is accepted by creating or reviewing these request packets.
 
 ## 8. Next loop
 
-Next documentation-only loop: **Wave 1.2 — Evidence Response Ledger & Verification Worksheet**. Prepare an empty, traceable ledger that can record future owner responses, artifact provenance, claim-level verification, conflicts, and OD decision impact without collecting evidence now. Keep ER-12 gated. No request dispatch, owner outreach, or live evidence collection is authorized by that next-step description.
+Wave 1.2 ledger and verification worksheet are prepared in [Wave 1.2 — Evidence Response Ledger & Verification Worksheet](WAVE_1_2_EVIDENCE_RESPONSE_LEDGER_AND_VERIFICATION_WORKSHEET.md). It is intentionally empty: no owner response, evidence artifact, claim verification, or conflict is recorded. Next documentation-only loop: Wave 1.3 — Evidence Sufficiency & Decision Gate Matrix. No request dispatch, owner outreach, or live evidence collection is authorized.
