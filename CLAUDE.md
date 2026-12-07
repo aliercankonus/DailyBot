@@ -51,6 +51,12 @@
 | GitHub Issues | individual trackable work items |
 Other files reference these instead of copying their rules.
 
+## Reuse first (owner rule, 2026-12-07)
+- Before building anything new (code, tool, skill, agent, workflow, research method), first check whether it already exists: in this repo and `PROGRESS.md` (including failed research), in installed skills/plugins, and in public skills, repos and libraries.
+- Prefer, in this order: use an existing skill/tool/repo as is -> adapt it to our needs -> build from scratch only when nothing suitable exists. Record what was searched and why the choice was made.
+- Before adopting outside code or skills: check license, maintenance, security and that it fits our safety rules. Pin a version; never run unreviewed code against keys, funds or production.
+- Reuse does not bypass approvals: installing into `.claude/` goes via bootstrap; deploy, VPS, strategy, risk and real-money rules above still apply.
+
 ## Agent workflow
 - Large or parallel tasks: use `/delegate`. Read-heavy work goes to subagents, which return summaries, not file dumps.
 - Before merging: run `/e2e-code-review`. Changes under `src/exchange/`, `src/engine/` or `src/risk/` always get the security reviewer.
