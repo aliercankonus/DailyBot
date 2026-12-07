@@ -96,6 +96,61 @@ This subsection records the owner's explicit request to make the existing reuse-
 
 The workflow is domain-neutral, not code-only. Examples include YouTube/video production (research, script, storyboard, voice, editing, motion, captions, render, publishing), websites/UI/UX (research, information architecture, design systems, components, accessibility, responsive behavior, performance), and motion/3D/creative tooling. Search the full production chain and consider working products/libraries/templates as well as agent skills.
 
+### Evidence & Research Quality Framework
+
+The three discovery layers are governed by a shared evidence-quality framework. This is a cross-cutting quality system, not a fourth discovery layer and not a claim that research can be made infallible.
+
+**Research roles**
+- **Product Owner Analyst (lead synthesizer):** frames the decision, decomposes questions, sets acceptance criteria, coordinates discovery, maintains the claim ledger, reconciles findings, and presents recommendations. It is not its own independent verifier.
+- **Domain Researcher(s):** investigate separate evidence streams or candidate classes (e.g. primary specifications, independent studies, actual user/operational evidence, market alternatives).
+- **Adversarial Researcher:** explicitly seeks disconfirming evidence, failed cases, overlooked alternatives, contradictory sources, hidden costs, and assumptions that would invalidate the preferred option.
+- **Independent Verifier:** receives material claims and evidence references, then checks source existence, exact support, freshness, scope, versions, methodology, units, sample sizes, conflicts of interest, and contradictions. It can mark claims unsupported or unresolved; it does not approve product decisions.
+- Use the smallest effective team. Multiple agents reading the same sources or sharing the same mistaken premise do not constitute independent corroboration. For high-impact claims, use genuinely distinct sources, methods, or data where practical.
+
+**Claim-level Evidence Ledger**
+Each material claim must have a durable record with:
+- Unique claim ID and exact claim wording.
+- Claim type: FACT, INFERENCE, HYPOTHESIS, or UNKNOWN.
+- Source URL, publisher/author, exact section/page/line or data location where available, publication/update date, and access date.
+- Source class and why it is appropriate for this claim.
+- Supporting evidence excerpt or concise paraphrase, scope, assumptions, and limitations.
+- Corroborating and contradicting sources.
+- Verification status: VERIFIED, PARTIALLY_VERIFIED, DISPUTED, UNVERIFIED, or STALE.
+- Confidence rationale and unresolved questions; do not emit numeric confidence unless calibrated against a known evaluation set.
+
+A bibliography without claim-to-source mapping is insufficient. Every material factual claim in a decision brief must be traceable to evidence. Preserve provenance and distinguish what the source says from our inference.
+
+**Source evaluation**
+- Use a domain-specific hierarchy, not a universal ranking. Prefer primary sources for facts controlled by the source owner (official specifications, API docs, laws, original research, source datasets).
+- For performance, effectiveness, safety, and comparative superiority claims, seek independent replication, peer-reviewed evidence, reproducible benchmarks, and real-world observations. Vendor documentation proves documented features, not that a product is best or performs as advertised.
+- Treat blogs, social posts, SEO pages, popularity, stars, catalog rankings, and other model outputs as discovery leads unless independently corroborated.
+- Check recency, version, scope, sample size, methodology, selection bias, incentives/conflicts, and whether the evidence applies to our use case.
+- Official documentation does not by itself prove actual production/exchange behavior; use observed records and controlled tests when the claim concerns runtime behavior.
+
+**Adversarial and independent verification**
+- Material decisions require an explicit counter-evidence search: why might the recommendation be wrong, what alternatives were missed, what failed in practice, and which assumptions would reverse the conclusion?
+- The verifier checks the claim itself against the cited source, not merely whether a plausible URL exists. It checks contradictory evidence and flags overstatement, stale sources, unsupported extrapolation, and missing limitations.
+- Keep source verification separate from empirical validation. A correctly cited claim may still be false in the target environment; use experiments, measurements, or operational records where appropriate.
+- Never resolve a material contradiction by averaging opinions. Record the disagreement, narrow the claim, lower its status, run a test, or defer the decision.
+
+**Decision gate and stopping rule**
+Research may be marked decision-ready only when material claims have appropriate support, meaningful alternatives and counterevidence have been examined, critical unknowns are disclosed, and further search is no longer yielding decision-relevant evidence. This is a documented stopping judgment, not a guarantee of truth.
+- VERIFIED: the source directly supports the exact claim within the stated scope and date/version.
+- PARTIALLY_VERIFIED: some but not all of the claim is supported; narrow or qualify it.
+- DISPUTED: credible evidence conflicts; preserve both sides and do not present consensus as settled.
+- UNVERIFIED: evidence is missing, inaccessible, indirect, or inadequate.
+- STALE: evidence may no longer apply because the source, version, product, law, market, or context changed.
+Critical unresolved claims block a decision-ready recommendation or require explicit owner acceptance of the residual uncertainty. The PO Analyst cannot waive this gate.
+
+**Knowledge freshness and correction**
+- Store research snapshots and decision history rather than silently overwriting old conclusions.
+- Re-open a decision when material new evidence appears, a cited source/version changes, assumptions are invalidated, or the target context changes.
+- Record what changed, which claims are affected, whether the recommendation changes, and who approved the new decision.
+- For high-impact or fast-changing topics, define a review/expiry date and revalidation trigger. Do not imply continuous monitoring unless a real monitoring workflow exists.
+
+**Quality measurement**
+Evaluate the research workflow on known-answer and historical tasks, not self-reported confidence alone. Track claim verification rate, source coverage, contradiction detection, missed-alternative rate, false-confidence rate, freshness, reproducibility, and decision quality against later evidence. Include seeded unsupported claims and misleading sources in test sets. Establish baselines before setting numeric targets.
+
 Initial discovery entry points are candidates only and must be inspected at the time of use: [skills.sh](https://skills.sh/) and [vercel-labs/skills](https://github.com/vercel-labs/skills) for skill discovery; [ella-wang-opus/awesome-video-skills](https://github.com/ella-wang-opus/awesome-video-skills) for video-oriented skills; [arenagroove/awesome-creative-dev-tools](https://github.com/arenagroove/awesome-creative-dev-tools) for creative tools; [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills), [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill), [pbakaus/impeccable](https://github.com/pbakaus/impeccable), and [anthropics/skills](https://github.com/anthropics/skills) for frontend/design-oriented discovery. These links are seed sources, not endorsed or approved dependencies; validate repository identity, activity, version, license, and security before adoption.
 
 The canonical operating playbook and domain seed catalog are in `docs/research/REUSE_FIRST_DISCOVERY.md`. This remains documentation/research planning only until Stage 0 closes. No skill/plugin/SDK/MCP installation, global configuration change, platform service, production access, or external side effect is authorized here.
