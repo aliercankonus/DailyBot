@@ -615,7 +615,7 @@ A decision being DEFERRED is acceptable only if the dependent test/implementatio
 
 **Do now (documentation/governance only):**
 - Prepare Wave 0 design-ratification record.
-- Request ER-01 through ER-11 from their accountable owner roles when authorized and available.
+- Request ER-01 through ER-12 from their accountable owner roles only when separately authorized and available; ER-12 source/test inspection remains deferred until Stage 0 closure and explicit scope approval.
 - Maintain OD-01 through OD-14 as OPEN until attributable decisions/evidence exist.
 
 **Do not do now:**
@@ -626,12 +626,7 @@ A decision being DEFERRED is acceptable only if the dependent test/implementatio
 
 ## 11. Next loop
 
-Next, prepare a **Wave 0 Design Principles Ratification Record**:
-- state the exact proposed principles and their normative wording;
-- distinguish principles already supported by research from choices that remain open;
-- include acceptance/rejection/amendment fields for explicit owner approval;
-- identify which later decisions depend on each principle;
-- update the Master Design decision register without marking anything accepted until owner approval is actually supplied.
+Wave 0 ratification packet has been prepared in [Wave 0 Authorization Design Principles Ratification Record](WAVE_0_AUTHORIZATION_DESIGN_PRINCIPLES_RATIFICATION_RECORD.md); all P0-01–P0-04 dispositions remain OPEN / NOT APPROVED. Next, follow [Wave 1 — Authoritative-Fact Evidence Acquisition Plan](WAVE_1_AUTHORITATIVE_FACT_EVIDENCE_ACQUISITION_PLAN.md). The source register contains ER-01–ER-12; no ER-13 is defined. ER-04's OD-24/25 references remain unresolved and must not be treated as valid mappings. No evidence request is dispatched and no live evidence is collected under the current Stage 0 boundary.
 
 No implementation, installation, prototype, benchmark, live security test, deployment inspection, or runtime changes. Stage 0 and operational guardrails remain unchanged.
 
