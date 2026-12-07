@@ -539,3 +539,75 @@ The human Product Owner remains the final product decision-maker. Engineering Ma
 Evaluate the PO Analyst on research traceability, freshness and relevance of sources, accuracy of fact/hypothesis separation, completeness of alternatives, early identification of dependencies/risks, usefulness of acceptance criteria, forecast-versus-outcome calibration, and reduction in avoidable rework. Do not reward confident recommendations unsupported by evidence.
 
 **Status:** role and workflow approved as architecture direction; no agent implementation or new permissions are implied. It remains subject to the R0 and reliability sequencing gates.
+
+
+## 17. Product Backlog, work-item hierarchy, and traceability
+
+**Decision:** use GitHub Issues as the canonical work-item records and GitHub Projects as the cross-repository portfolio/backlog view. Avoid a parallel spreadsheet or a Markdown-only ticket system.
+
+### 17.1 Information architecture
+
+- **Roadmap (docs/PLAN.md):** strategic direction, phase order, gates, and product-level priorities.
+- **Product discovery briefs (docs/product/):** research dossiers, user/system problems, options, evidence registers, and requirements.
+- **ADRs / decision records (docs/decisions/):** accepted decisions, rejected alternatives, rationale, owner, date, and supersession.
+- **GitHub Issues:** actionable Initiatives/Epics, Features, User Stories, Engineering Tasks, Bugs, Research Spikes, and Risks.
+- **GitHub Projects:** portfolio views, phase/milestone planning, status, priority, dependencies, ownership, and progress reporting. It is a view/workflow layer, not a competing canonical database.
+
+### 17.2 Repository ownership and cross-project view
+
+- Each issue lives in the repository that owns the deliverable.
+- Platform-core tickets belong in the future standalone Engineering Platform repository.
+- Trading/Exchange tickets belong in the trading application repository.
+- A single portfolio-level GitHub Project may aggregate issues across these repositories, with project/domain fields preventing context and ownership confusion.
+- Do not create future platform/trading tickets in the active DailyBot repository merely for convenience. Existing R0/reliability work remains in its current repository and process.
+
+### 17.3 Work-item hierarchy and issue contract
+
+Use linked parent/child work items:
+- Initiative / Epic: outcome and scope across a phase or capability.
+- Feature: a coherent user/system capability.
+- Story / Task: independently verifiable increment.
+- Bug / Research Spike / Risk: focused defect, uncertainty-reduction, or risk treatment.
+
+Every implementation-ready issue should contain:
+- problem statement and desired outcome/value;
+- scope and explicit non-goals;
+- user/system actor and use case where applicable;
+- evidence and discovery-brief links;
+- assumptions and unresolved questions;
+- dependencies and blocking relationships;
+- acceptance criteria written as observable outcomes;
+- test, validation, and independent-review expectations;
+- security, privacy, operational, and financial-risk notes as applicable;
+- phase/milestone, priority, risk class, and accountable owner/agent role;
+- approving Product Owner decision and ADR reference.
+
+Research spikes must state the question, method, evidence required, timebox, and decision that the research will inform. A recommendation is not an approved implementation ticket.
+
+### 17.4 Workflow and controls
+
+Suggested lifecycle: Idea → Discovery → Proposed → Owner Approved → Ready → In Progress → Review → Verified → Done, with Blocked and Rejected/Deferred dispositions.
+
+- PO Analyst may create discovery briefs and draft proposed issues; it cannot move work into Owner Approved without the human Product Owner's explicit decision.
+- Engineering Manager may decompose approved outcomes into technical tasks and assign bounded specialist work.
+- Implementation agents may only start issues that are owner-approved, in an open phase, and meet the definition of Ready.
+- Issue closure requires acceptance evidence, tests, independent review where risk warrants it, and links to the resulting PR/commit.
+- A completed issue does not automatically pass a phase gate; phase exit requires its own evidence-based review.
+
+### 17.5 Project fields and reporting
+
+Use GitHub Project fields/views where supported:
+- Project / domain
+- Phase / milestone
+- Work-item type
+- Status
+- Priority
+- Risk class
+- Size / effort
+- Accountable owner / agent role
+- Target date only when justified
+- Blocked-by / dependency links
+
+Views: roadmap by phase, prioritized product backlog, current iteration/in-progress, blocked items, risk register, and completed/recently verified work.
+
+**Current status:** backlog model documented only. No project board, labels, milestones, issue templates, or future-phase tickets have been created. Configure these after R0 closure, once repository ownership and phase research are approved.
