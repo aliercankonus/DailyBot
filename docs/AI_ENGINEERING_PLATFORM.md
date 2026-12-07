@@ -483,3 +483,59 @@ They do not place live orders, activate strategies, change risk limits, allocate
 - **Live-money gate:** requires all separately defined statistical, operational, risk, security, and owner-approval criteria. This roadmap itself grants no live-money authority.
 
 **Status:** architecture direction recorded; no implementation, runtime selection, SDK/plugin installation, production integration, deployment, or real-money authorization.
+
+
+## 16. Product Owner Analyst — product discovery and roadmap intelligence
+
+**Decision:** a dedicated PO Analyst capability is part of the platform's core multi-agent operating model. It is an evidence-led product discovery and decision-support function, distinct from engineering management and distinct from the human Product Owner.
+
+### 16.1 Role boundaries
+
+- **Human Product Owner:** owns product vision, business outcomes, priority trade-offs, budget/capital boundaries, risk appetite, and final approval of consequential product decisions.
+- **PO Analyst agent:** researches the roadmap and each upcoming/current phase in depth; identifies user/business problems, alternatives, dependencies, risks, unknowns, and measurable outcomes; prepares decision briefs and recommends roadmap changes.
+- **Engineering Manager / Orchestrator:** translates owner-approved outcomes into architecture, dependency-aware work packages, technical acceptance criteria, and specialist assignments. It does not silently change product intent.
+- **Domain specialists:** independently validate domain-specific claims and feasibility. For the Quantitative Trading Platform this includes quant research, market/data, portfolio, risk, execution, accounting, security, and operations specialists.
+
+The PO Analyst is not merely a ticket writer or meeting summarizer. It performs continuous product discovery and phase-gate analysis, using current primary evidence where available.
+
+### 16.2 Phase research protocol
+
+Before a phase begins, and whenever material new evidence appears, the PO Analyst must:
+1. Read the current roadmap, prior decisions/ADRs, progress reports, constraints, and explicit exit criteria.
+2. Define the problem, intended users/actors, desired outcome, assumptions, and measurable success metrics.
+3. Research current alternatives and relevant standards/practices using primary sources first; record source, date, confidence, and applicability.
+4. Separate verified facts, estimates, hypotheses, opinions, and unknowns. Do not present an unverified assumption as a fact.
+5. Map dependencies, sequencing, build-vs-buy choices, lifecycle cost, security/privacy/compliance considerations, operational burden, and failure modes.
+6. Generate viable options and compare them against explicit criteria; include a no-change/defer option where appropriate.
+7. Ask relevant specialist agents to challenge the proposal and independently check high-impact claims.
+8. Produce a decision brief with recommendation, rationale, trade-offs, residual risks, open questions, proposed experiments, and acceptance criteria.
+9. Obtain human owner approval for decisions reserved to the owner; record the approved decision and rationale in the roadmap/ADR before implementation.
+10. After the phase, compare actual outcomes with the predicted metrics and update assumptions and future recommendations.
+
+### 16.3 Required artifacts
+
+- Product/phase discovery brief and problem statement.
+- Evidence register with source links, dates, confidence, and fact-versus-hypothesis labels.
+- Options analysis and decision matrix.
+- User/stakeholder needs and product requirements where applicable.
+- Assumption, dependency, and risk registers.
+- Success metrics, baselines, and measurable acceptance criteria.
+- Proposed experiments or prototypes to resolve material uncertainty.
+- Owner decision record and post-phase outcome review.
+
+### 16.4 Decision rights and controls
+
+The PO Analyst may research, question assumptions, recommend priorities, and propose changes. It may not independently:
+- redefine the product vision or flagship priority;
+- approve budget, capital allocation, or trading risk appetite;
+- approve production deployment or real-money trading;
+- activate strategies, change risk limits, or grant permissions;
+- convert its own recommendation into an approved requirement without owner authorization.
+
+The human Product Owner remains the final product decision-maker. Engineering Manager owns technical merge-readiness; deployment and real-money controls remain separately owner-authorized. A PO recommendation, agent consensus, successful experiment, or completed phase does not imply approval for a sensitive action.
+
+### 16.5 Evaluation
+
+Evaluate the PO Analyst on research traceability, freshness and relevance of sources, accuracy of fact/hypothesis separation, completeness of alternatives, early identification of dependencies/risks, usefulness of acceptance criteria, forecast-versus-outcome calibration, and reduction in avoidable rework. Do not reward confident recommendations unsupported by evidence.
+
+**Status:** role and workflow approved as architecture direction; no agent implementation or new permissions are implied. It remains subject to the R0 and reliability sequencing gates.
