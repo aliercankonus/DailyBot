@@ -551,7 +551,7 @@ This register defines what should be requested; it does not assert that the evid
 | ER-01 | Current workload identity issuance/registration flow, task assignment binding, revocation source | Identity/orchestrator owner | Diagram + authoritative config/API contract + reviewer interview | OD-01, OD-02 |
 | ER-02 | Gateway, Issuer, Adapter trust topology and service authentication configuration | Platform/security engineering | Versioned architecture/config review; secrets redacted | OD-02, OD-13 |
 | ER-03 | Key custody, signing permissions, rotation/revocation and recovery procedure | Security/key owner | Policy/config review and recovery design walkthrough; no key export | OD-13 |
-| ER-04 | Task, assignment, approval, policy, workload and resource state owner map with revision semantics | Service owners | Ownership matrix + API/schema contracts | OD-01, OD-07, OD-24/25 dependencies |
+| ER-04 | Task, assignment, approval, policy, workload and resource state owner map with revision semantics | Service owners | Ownership matrix + API/schema contracts | OD-01, OD-07; OD-24/25 are unresolved invalid cross-references against the OD-01–OD-14 register (see Wave 1 D-02) |
 | ER-05 | Representative domain action/resource/parameter examples, including high-precision values and tenant ownership | Domain owners | Schema review and golden test-vector proposal | OD-05, OD-06, OD-08 |
 | ER-06 | Provider capability matrix: conditional write, idempotency, cancellation, outcome lookup, retry semantics | Integration/provider owners | Official API docs and contract/version references | OD-09, OD-10 |
 | ER-07 | Business impact/reversibility matrix and human approval policy | Domain/business owners | Owner-reviewed action/risk matrix | OD-06, OD-08, OD-09 |
