@@ -103,6 +103,45 @@ The platform must not become a runtime dependency of the live trading bot merely
 
 Defined only in `CLAUDE.md` → Authority (single source). Summary: the AI Engineering Manager reviews and recommends merges; `main` merge, deploy, VPS change, strategy activation, risk-limit change and real-money use each need the owner's separate explicit approval. Agents and CI receive no production or real-money credentials by default.
 
+## Controlled Infrastructure Operations
+
+**Decision:** the platform should be able to inspect, prepare, validate, and — only with explicit owner authorization — perform infrastructure operations on the Hostinger VPS. This is a governed platform capability, not unrestricted autonomous server access.
+
+### Operating model
+
+- **Control plane:** Engineering Manager plans the task, assigns DevOps/Security/QA/Recovery specialists as needed, and assembles the proposed change, evidence, risk, and rollback plan.
+- **Execution layer:** a separately secured, narrowly scoped VPS execution service/runner accepts only authenticated, typed, allow-listed operations. It validates arguments and target environment, records an immutable audit event, and returns command output and resulting state.
+- **Host:** the Hostinger VPS remains the target environment; the execution layer must not become a runtime dependency of DailyBot or the live trading engine.
+- **Human approval:** the owner approves each sensitive production action. Approval is bound to the exact target, commit/image, operation, parameters, and planned time/window; it cannot be reused as blanket permission for later actions.
+
+### Capability tiers
+
+1. **Read-only inspection:** service/health status, CPU/RAM/disk, Docker inventory, bounded logs, configuration metadata with secrets redacted, and backup status. Initial VPS pilot is read-only and starts only after Stage 0 and its required reliability gates are closed.
+2. **Non-production preparation:** build images, validate Compose/configuration, run tests and smoke checks in isolated environments, and prepare deployment/rollback plans. No production mutation.
+3. **Owner-approved production operations:** deploy, restart, restore, modify production configuration, or change firewall/SSH/security settings only after a separate explicit owner approval for that exact action. Restore additionally requires a verified backup and an approved recovery procedure.
+4. **Prohibited autonomous capabilities:** real-money orders, strategy activation, risk-limit/capital changes, exchange permission changes, unrestricted shell/root access, and unreviewed destructive operations. These remain outside agent authority.
+
+### Security and reliability requirements
+
+- No standing root shell or unrestricted SSH credential is exposed to agents. Prefer a dedicated low-privilege service identity, narrowly scoped command/API allowlists, short-lived credentials, and host-side validation.
+- Separate read-only and mutating capabilities; default-deny unknown commands, paths, flags, targets, and environment names.
+- Never pass secrets into model context, logs, handoffs, or audit summaries. Redact environment values and sensitive command output.
+- Require idempotency where possible, precondition checks, timeouts, bounded retries, rate limits, and explicit handling of partial/unknown outcomes.
+- Before a mutation, capture the relevant state and verify backup/rollback readiness. Afterward, run health checks and compare expected versus observed state.
+- A failed or ambiguous operation stops and escalates; do not claim success based only on command submission.
+- Preserve an audit record of requester, approver, exact operation/arguments, target, commit/image digest, timestamps, output/evidence references, and final verification.
+- Independent security review and failure-injection tests are required before enabling any mutating production capability.
+
+### Hostinger pilot sequence
+
+1. After Stage 0, begin with read-only inspection of the existing VPS; do not alter R0, DailyBot, services, or configuration.
+2. Validate identity, least privilege, secret redaction, audit completeness, command allowlists, and failure handling using synthetic tests.
+3. Exercise build/deploy/rollback workflows only in an isolated non-production target.
+4. Review the real backup/restore gate and obtain separate owner approval before any production restore or deployment trial.
+5. Expand capabilities one operation class at a time, with an explicit owner decision and independent security review for each expansion.
+
+**Status:** architecture decision only. No runner, SSH integration, credential, service, firewall rule, VPS agent, or deployment automation is authorized or implemented by this entry. This capability does not change the owner authority defined in `CLAUDE.md` → Authority.
+
 ## 9. Delivery gates
 
 **Gate 0 — Current:** R0 and the owner-ordered DailyBot reliability work. This initiative is design-only.
