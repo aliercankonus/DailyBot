@@ -4,7 +4,9 @@
 // The same Strategy object is used by the backtester, and both give it the last
 // STRATEGY_WINDOW closed candles.
 import type { Candle, OpenPositionView, Side, Signal } from "../core/types.js";
-import type { PositionRow, Repo } from "../db/repo.js";
+import type { CandleConfirmationRow, PositionRow, Repo } from "../db/repo.js";
+import { createHash } from "node:crypto";
+import { CONFIRM_METHOD, confirmStep, type ConfirmState } from "./candleConfirm.js";
 import { closingSide, openingSide, type AccountBalance, type Exchange, type ExchangePosition, type Fill, type OrderRecord, type StopOrder, type StopRecord } from "../exchange/types.js";
 import { evaluateGates } from "../risk/gates.js";
 import { sizePosition } from "../risk/sizing.js";
@@ -826,12 +828,18 @@ export class Engine {
 
   async onCandle(symbol: string, balance: AccountBalance): Promise<void> {
     const { cfg, strategy, exchange: ex, repo } = this.d;
-    let candles = await ex.getClosedCandles(symbol, cfg.interval, STRATEGY_WINDOW);
+    const read = await ex.getClosedCandlesObserved(symbol, cfg.interval, STRATEGY_WINDOW);
+    let candles = read.candles;
     const last = candles.at(-1);
     if (!last) return;
     const lastKey = `lastProcessed:${symbol}`;
     const lastProcessed = (await repo.getState<number>(lastKey)) ?? 0;
     if (last.openTime <= lastProcessed) return;
+    // Final-candle rule (src/engine/candleConfirm.ts): no candle-driven decision (entry, strategy exit, trail,
+    // break-even, IN_POSITION record) before the candle is confirmed. lastProcessed is NOT advanced while it
+    // waits, so a provisional read can never be marked processed. Protection (reconcile, stops, obligations,
+    // reductions) ran before this and never waits for it.
+    if (!(await this.confirmCandle(symbol, last, read.observedFrom, read.observedTo))) return;
 
     if (strategy.needsFunding) {
       // Same attachment rule as the backtest: the last rate settled at or before each close.
@@ -935,6 +943,60 @@ export class Engine {
       return;
     }
     await repo.setState(lastKey, last.openTime);
+  }
+
+  /**
+   * One read of the newest closed candle through the confirmation rule; true when it is confirmed. The
+   * state is stored in bot_state (survives a restart, so a confirmed-but-not-yet-decided candle is not
+   * re-confirmed and a pending run continues). A failed state read/write throws: no decision this tick.
+   */
+  private async confirmCandle(symbol: string, last: Candle, from: number, to: number): Promise<boolean> {
+    const { cfg, repo } = this.d;
+    const key = `candleConfirm:${symbol}:${cfg.interval}`;
+    const prev = await repo.getState<ConfirmState>(key);
+    const r = confirmStep(prev, symbol, cfg.interval, last, from, to);
+    if (r.kind === "INVALID") {
+      await this.event("warn", "CANDLE_READ_INVALID", symbol, `candle ${new Date(last.openTime).toISOString()} not confirmable: ${r.reason}`);
+      return false;
+    }
+    if (r.kind === "IGNORED_OLDER") {
+      await this.event("warn", "CANDLE_READ_OLDER", symbol, `read returned candle ${new Date(last.openTime).toISOString()}, older than the tracked ${new Date(prev!.openTime).toISOString()}; ignored`);
+      return false;
+    }
+    let state = r.state;
+    if (r.kind === "STARTED" && r.superseded && r.superseded.confirmedAt === null) {
+      await this.audit(r.superseded, "SUPERSEDED");
+      await this.event("warn", "CANDLE_UNCONFIRMED", symbol, `candle ${new Date(r.superseded.openTime).toISOString()} superseded before confirmation (${r.superseded.reads} reads, ${r.superseded.changes} changes): no decision on it`);
+    }
+    if (r.kind === "REVISED") {
+      const msg = `candle ${new Date(last.openTime).toISOString()} changed at +${((from - state.boundary) / 1000).toFixed(1)}s (change ${state.changes})`;
+      await this.event(r.afterConfirm ? "error" : "info", r.afterConfirm ? "CANDLE_REVISED_AFTER_CONFIRM" : "CANDLE_REVISED", symbol, msg, { previous: r.previous, current: state.fingerprint });
+      if (r.afterConfirm) await this.audit(state, "REVISED_AFTER_CONFIRM");
+    }
+    const confirmed = r.kind === "CONFIRMED";
+    if (!confirmed && !state.unconfirmedLogged && from - state.boundary > cfg.maxCandleDelayMs) {
+      state = { ...state, unconfirmedLogged: true };
+      await this.audit(state, "UNCONFIRMED");
+      await this.event("warn", "CANDLE_UNCONFIRMED", symbol, `candle ${new Date(last.openTime).toISOString()} not confirmed ${Math.round(cfg.maxCandleDelayMs / 60_000)} min after its close (${state.reads} reads, ${state.changes} changes): no decision until it is; the exchange stop keeps protecting`);
+    }
+    await repo.setState(key, state);
+    if (confirmed && r.newly) await this.audit(state, "CONFIRMED");
+    return confirmed;
+  }
+
+  /** Diagnostics: never blocks the tick; a failure is recorded as an event. */
+  private async audit(s: ConfirmState, status: CandleConfirmationRow["status"]): Promise<void> {
+    const hash = (p: number[]) => createHash("sha256").update(p.map(String).join("|")).digest("hex");
+    try {
+      await this.d.repo.recordCandleConfirmation({
+        engine: this.d.strategy.name, symbol: s.symbol, interval: s.interval, candleOpenTime: s.openTime, status, method: CONFIRM_METHOD,
+        firstObservedAt: s.firstFrom, confirmedAt: s.confirmedAt, confirmDelayMs: s.confirmedAt === null ? null : s.confirmedAt - s.boundary,
+        firstPayload: s.firstPayload, firstPayloadHash: hash(s.firstPayload), lastPayload: s.payload, lastPayloadHash: hash(s.payload),
+        reads: s.reads, changes: s.changes, updatedAt: this.now(),
+      });
+    } catch (e) {
+      await this.event("warn", "CANDLE_AUDIT_FAILED", s.symbol, `confirmation record of ${new Date(s.openTime).toISOString()} (${status}) not written: ${errMsg(e)}`);
+    }
   }
 
   // ---------- orders ----------

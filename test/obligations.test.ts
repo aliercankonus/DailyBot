@@ -5,7 +5,7 @@ import { MemoryRepo } from "../src/db/repo.js";
 import { Engine, type EngineConfig, type Obligation } from "../src/engine/engine.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
 import type { Strategy } from "../src/strategy/types.js";
-import { candlesFromCloses, FakeExchange, H4, uptrend } from "./helpers.js";
+import { candlesFromCloses, FakeExchange, H4, uptrend, primed } from "./helpers.js";
 
 const cfg: EngineConfig = {
   symbols: ["BTCUSDT"], interval: "4h", intervalMs: H4, riskPerTrade: 0.01, maxLeverage: 3,
@@ -30,7 +30,7 @@ beforeEach(() => {
   repo = new MemoryRepo();
   exitOn = null;
   let n = 0;
-  engine = new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {} });
+  engine = primed(new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {} }));
 });
 
 describe("partly filled strategy exit (P1 #1)", () => {
@@ -137,7 +137,7 @@ describe("review 78a19c7", () => {
     expect(riskOf()).toBeGreaterThan(planned * 1.25);
     // Restart: a fresh engine on the same database and exchange.
     let n = 100;
-    const restarted = new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {} });
+    const restarted = primed(new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {} }));
     ex.now += 60_000;
     const r = await restarted.tick();
     expect(riskOf()).toBeLessThanOrEqual(planned * 1.25 + 1e-9);

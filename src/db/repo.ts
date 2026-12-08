@@ -43,6 +43,34 @@ export interface SignalRow {
   createdAt: number;
 }
 
+/**
+ * Audit record of the final-candle confirmation (src/engine/candleConfirm.ts), one per symbol, interval
+ * and candle. Diagnostics: a failed write never delays stop management; it is reported as an event.
+ */
+export interface CandleConfirmationRow {
+  engine: string;
+  symbol: string;
+  interval: string;
+  candleOpenTime: number;
+  /** CONFIRMED; UNCONFIRMED = not confirmed within the stale limit (may still become CONFIRMED later);
+   *  SUPERSEDED = a newer candle closed before this one was confirmed; REVISED_AFTER_CONFIRM = changed after confirmation. */
+  status: "CONFIRMED" | "UNCONFIRMED" | "SUPERSEDED" | "REVISED_AFTER_CONFIRM";
+  method: string;
+  /** Server time (lower bound) of the first read after the close. */
+  firstObservedAt: number;
+  /** Server time (lower bound) of the confirming read, or null. */
+  confirmedAt: number | null;
+  /** confirmedAt minus the close (ms), or null. */
+  confirmDelayMs: number | null;
+  firstPayload: number[];
+  firstPayloadHash: string;
+  lastPayload: number[];
+  lastPayloadHash: string;
+  reads: number;
+  changes: number;
+  updatedAt: number;
+}
+
 export interface EventRow {
   level: "info" | "warn" | "error";
   kind: string;
@@ -62,6 +90,8 @@ export interface Repo {
   /** Most recently closed positions first. */
   listClosed(limit: number): Promise<PositionRow[]>;
   recordSignal(s: SignalRow): Promise<void>;
+  /** Insert or replace the confirmation record of (symbol, interval, candleOpenTime). */
+  recordCandleConfirmation(c: CandleConfirmationRow): Promise<void>;
   recordEvent(e: EventRow): Promise<void>;
   recordEquity(time: number, equity: number): Promise<void>;
   /** The oldest equity snapshot (the wallet reconciliation's starting balance), or null. */
@@ -141,6 +171,12 @@ export class MemoryRepo implements Repo {
     // Same rule as the partial unique index in schema.sql: one IN_POSITION row per symbol and candle.
     if (s.gate === "IN_POSITION" && this.signals.some((x) => x.gate === "IN_POSITION" && x.symbol === s.symbol && x.candleOpenTime === s.candleOpenTime)) return;
     this.signals.push({ ...s });
+  }
+  candleConfirmations: CandleConfirmationRow[] = [];
+  async recordCandleConfirmation(c: CandleConfirmationRow) {
+    const i = this.candleConfirmations.findIndex((x) => x.symbol === c.symbol && x.interval === c.interval && x.candleOpenTime === c.candleOpenTime);
+    if (i >= 0) this.candleConfirmations[i] = structuredClone(c);
+    else this.candleConfirmations.push(structuredClone(c));
   }
   async recordEvent(e: EventRow) {
     this.events.push(structuredClone(e));

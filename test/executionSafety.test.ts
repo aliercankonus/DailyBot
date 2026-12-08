@@ -6,7 +6,7 @@ import { clientId, clientPrefixFor, Engine, longestClientId, type EngineConfig, 
 import type { Notifier } from "../src/notify/notifier.js";
 import type { StopOrder } from "../src/exchange/types.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
-import { candlesFromCloses, FakeExchange, H4, uptrend } from "./helpers.js";
+import { candlesFromCloses, FakeExchange, H4, uptrend, primed } from "./helpers.js";
 
 const cfg: EngineConfig = {
   symbols: ["BTCUSDT"], interval: "4h", intervalMs: H4, riskPerTrade: 0.01, maxLeverage: 3,
@@ -24,10 +24,10 @@ let ex: FakeExchange;
 let repo: MemoryRepo;
 let sent: string[];
 let n = 0;
-const mk = (c: EngineConfig = cfg) => new Engine({
+const mk = (c: EngineConfig = cfg) => primed(new Engine({
   exchange: ex, repo, strategy, cfg: c, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {},
   notifier: { send: async (_l, t) => void sent.push(t) } satisfies Notifier,
-});
+}));
 let engine: Engine;
 
 function at(i: number) {
@@ -442,10 +442,10 @@ describe("engines sharing an account do not touch each other's orders", () => {
     expect(clientPrefixFor(undefined)).toBe("te-");
     for (const p of ["tA-", "tGC-", "tTS-"]) expect(longestClientId("BTCUSDT", p)).toBeLessThanOrEqual(36);
     expect(longestClientId("1000000MOGUSDT", "tGC-")).toBeGreaterThan(36); // refused at startup
-    engine = new Engine({
+    engine = primed(new Engine({
       exchange: ex, repo, strategy, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {}, clientPrefix: "tA-",
       notifier: { send: async () => {} },
-    });
+    }));
     // Another engine's stop on the same (flat) symbol must survive our flat-state cleanup.
     ex.stops.push({ id: "OTHER", clientId: clientId("BTCUSDT", 1, "S0", "tGC-"), symbol: "BTCUSDT", side: "SELL", stopPrice: 50, quantity: 1 });
     at(signalIdx - 1);
@@ -461,10 +461,10 @@ describe("engines sharing an account do not touch each other's orders", () => {
 
   it("after the prefix change, a stale legacy te- stop on a flat symbol is removed (it would close the next position)", async () => {
     expect(() => clientPrefixFor("e")).toThrow(/legacy/);
-    engine = new Engine({
+    engine = primed(new Engine({
       exchange: ex, repo, strategy, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {}, clientPrefix: "tA-",
       notifier: { send: async () => {} },
-    });
+    }));
     ex.stops.push({ id: "LEGACY", clientId: clientId("BTCUSDT", 1, "S0"), symbol: "BTCUSDT", side: "SELL", stopPrice: 50, quantity: 1 });
     at(signalIdx - 1);
     await engine.tick();
@@ -475,10 +475,10 @@ describe("engines sharing an account do not touch each other's orders", () => {
     at(signalIdx);
     await engine.tick(); // untagged engine opens the position with a te- stop
     const legacy = ex.stops[0]!;
-    engine = new Engine({
+    engine = primed(new Engine({
       exchange: ex, repo, strategy, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {}, clientPrefix: "tA-",
       notifier: { send: async () => {} },
-    });
+    }));
     ex.now += 60_000;
     await engine.tick();
     expect(ex.stops).toHaveLength(1);

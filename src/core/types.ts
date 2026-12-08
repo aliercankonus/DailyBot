@@ -9,6 +9,12 @@ export interface Candle {
   volume: number;
   /** Taker (aggressive) buy volume in base units, from the kline. Absent in old CSVs. */
   takerBuyVolume?: number;
+  /** Quote-asset volume (kline field 7). Live reads only: part of the final-candle fingerprint. */
+  quoteVolume?: number;
+  /** Number of trades (kline field 8). Live reads only: part of the final-candle fingerprint. */
+  trades?: number;
+  /** Taker buy quote-asset volume (kline field 10). Live reads only: part of the final-candle fingerprint. */
+  takerBuyQuoteVolume?: number;
   /** Open interest (base units) at the candle's close. Research data only; the live engine does not fetch it. */
   openInterest?: number;
   /**

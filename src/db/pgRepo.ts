@@ -1,5 +1,5 @@
 import type pg from "pg";
-import type { EventRow, PositionRow, Repo, SignalRow } from "./repo.js";
+import type { CandleConfirmationRow, EventRow, PositionRow, Repo, SignalRow } from "./repo.js";
 import { CORRECTION_VALID_SQL, POSITION_HASH_SQL, RECORD_HASH_SQL, type PnlCorrection } from "./corrections.js";
 
 const COLS: Record<keyof PositionRow, string> = {
@@ -55,6 +55,19 @@ export class PgRepo implements Repo {
       // that already wrote it is a no-op, not an error.
       "INSERT INTO signals (symbol,candle_open_time,side,accepted,gate,detail,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
       [s.symbol, s.candleOpenTime, s.side, s.accepted, s.gate, s.detail, s.createdAt],
+    );
+  }
+  async recordCandleConfirmation(c: CandleConfirmationRow) {
+    await this.pool.query(
+      `INSERT INTO candle_confirmations (engine,symbol,interval,candle_open_time,status,method,first_observed_at,confirmed_at,confirm_delay_ms,
+         first_payload,first_payload_hash,last_payload,last_payload_hash,reads,changes,updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+       ON CONFLICT (symbol,interval,candle_open_time) DO UPDATE SET engine=EXCLUDED.engine,status=EXCLUDED.status,method=EXCLUDED.method,
+         first_observed_at=EXCLUDED.first_observed_at,confirmed_at=EXCLUDED.confirmed_at,confirm_delay_ms=EXCLUDED.confirm_delay_ms,
+         first_payload=EXCLUDED.first_payload,first_payload_hash=EXCLUDED.first_payload_hash,last_payload=EXCLUDED.last_payload,
+         last_payload_hash=EXCLUDED.last_payload_hash,reads=EXCLUDED.reads,changes=EXCLUDED.changes,updated_at=EXCLUDED.updated_at`,
+      [c.engine, c.symbol, c.interval, c.candleOpenTime, c.status, c.method, c.firstObservedAt, c.confirmedAt, c.confirmDelayMs,
+        JSON.stringify(c.firstPayload), c.firstPayloadHash, JSON.stringify(c.lastPayload), c.lastPayloadHash, c.reads, c.changes, c.updatedAt],
     );
   }
   async recordEvent(e: EventRow) {

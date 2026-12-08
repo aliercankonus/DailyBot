@@ -9,7 +9,7 @@
 import { createHmac } from "node:crypto";
 import type { Candle } from "../core/types.js";
 import { ceilToStep, floorToStep, fmt } from "../risk/precision.js";
-import type { FundingFee, AccountBalance, Exchange, ExchangePosition, Fill, OrderRecord, StopOrder, StopRecord, SymbolFilters, TradeFill, FundingPoint, IncomeRow } from "./types.js";
+import type { FundingFee, AccountBalance, Exchange, ExchangePosition, Fill, OrderRecord, StopOrder, StopRecord, SymbolFilters, TradeFill, FundingPoint, IncomeRow, ObservedCandles } from "./types.js";
 
 export type StopOrderApi = "algo" | "legacy";
 
@@ -200,6 +200,21 @@ export class BinanceFutures implements Exchange {
     const now = await this.getServerTime();
     const rows = await this.request<any[][]>("GET", "/fapi/v1/klines", { symbol, interval, limit: limit + 1 });
     return rows.map(parseKline).filter((c) => c.closeTime < now).slice(-limit);
+  }
+
+  /**
+   * Closed candles plus the server-time interval in which they were read (final-candle confirmation,
+   * src/engine/candleConfirm.ts). `observedFrom` is the server time read BEFORE the klines (also the
+   * closed/forming boundary, as in getClosedCandles); `observedTo` adds the locally measured duration of
+   * both requests, so the read happened inside [observedFrom, observedTo] in server time.
+   */
+  async getClosedCandlesObserved(symbol: string, interval: string, limit: number): Promise<ObservedCandles> {
+    if (limit > MAX_KLINES) throw new Error(`getClosedCandles: limit ${limit} > ${MAX_KLINES}`);
+    const t0 = performance.now();
+    const now = await this.getServerTime();
+    const rows = await this.request<any[][]>("GET", "/fapi/v1/klines", { symbol, interval, limit: limit + 1 });
+    const elapsed = Math.ceil(performance.now() - t0) + 1;
+    return { candles: rows.map(parseKline).filter((c) => c.closeTime < now).slice(-limit), observedFrom: now, observedTo: now + elapsed };
   }
 
   async getMarkPrice(symbol: string): Promise<number> {
@@ -737,6 +752,9 @@ export function parseKline(r: any[]): Candle {
     openTime: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]),
     close: Number(r[4]), volume: Number(r[5]), closeTime: Number(r[6]),
     ...(r[9] !== undefined ? { takerBuyVolume: Number(r[9]) } : {}),
+    ...(r[7] !== undefined ? { quoteVolume: Number(r[7]) } : {}),
+    ...(r[8] !== undefined ? { trades: Number(r[8]) } : {}),
+    ...(r[10] !== undefined ? { takerBuyQuoteVolume: Number(r[10]) } : {}),
   };
 }
 

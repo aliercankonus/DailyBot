@@ -7,7 +7,7 @@ import { repairFromFills } from "../src/report/repairTrades.js";
 import type { OrderRecord, TradeFill } from "../src/exchange/types.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
 import type { Strategy } from "../src/strategy/types.js";
-import { candlesFromCloses, FakeExchange, H4, uptrend } from "./helpers.js";
+import { candlesFromCloses, FakeExchange, H4, uptrend, primed } from "./helpers.js";
 
 const T = 1_700_000_000_000;
 const f = (o: Partial<TradeFill>): TradeFill => ({ time: T, price: 100, qty: 10, side: "BUY", realizedPnl: 0, commission: 1, ...o });
@@ -168,7 +168,7 @@ describe("engine books the PnL of all exit fills", () => {
     repo = new MemoryRepo();
     exitOn = null;
     let n = 0;
-    engine = new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {} });
+    engine = primed(new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {} }));
   });
 
   it("a partly filled exit finished on the next tick: the first part's PnL is not lost", async () => {
@@ -226,7 +226,7 @@ describe("engine books the PnL of all exit fills", () => {
     await engine.tick();
     const booked = repo.positions[0]!.realizedPnl!;
     let n = 0;
-    const fresh = new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `q${++n}`, sleep: async () => {} });
+    const fresh = primed(new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `q${++n}`, sleep: async () => {} }));
     repo.positions[0]!.realizedPnl = booked + 5; // a wrong booked number
     ex.now += 60_000;
     await fresh.tick();
@@ -252,7 +252,7 @@ describe("engine books the PnL of all exit fills", () => {
     const closedN = repo.positions.filter((p) => p.status === "CLOSED").length;
     expect(closedN).toBeGreaterThanOrEqual(1);
     let n = 0, reads = 0;
-    const fresh = new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `q${++n}`, sleep: async () => {} });
+    const fresh = primed(new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `q${++n}`, sleep: async () => {} }));
     const orig = ex.getFills.bind(ex);
     let auditing = false;
     ex.getFills = async (s: string, since: number) => { if (auditing) { reads++; throw new Error("429"); } return orig(s, since); };
@@ -286,7 +286,7 @@ describe("owner 2026-12-02: audited PnL corrections", () => {
     const strategy: Strategy = { ...base, shouldExit: (_p, c) => c.at(-1)!.openTime === exitOn };
     const at = (i: number) => { ex.now = candles[i]!.closeTime + 60_000; ex.mark.BTCUSDT = candles[i]!.close; };
     const mk = (approved: { positionId: string; expectedNet: number; approvedBy: string }[]) =>
-      new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => "P1", sleep: async () => {}, approvedCorrections: approved });
+      primed(new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => "P1", sleep: async () => {}, approvedCorrections: approved }));
     const e = mk([]);
     at(signalIdx);
     await e.tick();
@@ -430,7 +430,7 @@ describe("owner 2026-12-02 A: one missing link of the exchange chain keeps the P
     ex.candles.BTCUSDT = candles;
     ex.commissionRate = 0.0005;
     const repo = new MemoryRepo();
-    const e = new Engine({ exchange: ex, repo, strategy: base, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => "P1", sleep: async () => {} });
+    const e = primed(new Engine({ exchange: ex, repo, strategy: base, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => "P1", sleep: async () => {} }));
     ex.now = candles[signalIdx]!.closeTime + 60_000; ex.mark.BTCUSDT = candles[signalIdx]!.close;
     await e.tick();
     ex.now += 60_000;

@@ -1,4 +1,8 @@
 import type { Candle } from "../src/core/types.js";
+import type { Engine } from "../src/engine/engine.js";
+import type { Repo } from "../src/db/repo.js";
+import { STRATEGY_WINDOW } from "../src/strategy/types.js";
+import { confirmStep, type ConfirmState } from "../src/engine/candleConfirm.js";
 import type { AccountBalance, Exchange, ExchangePosition, Fill, StopOrder, SymbolFilters, TradeFill } from "../src/exchange/types.js";
 
 export const H4 = 4 * 3600_000;
@@ -29,6 +33,17 @@ export function uptrend(flat = 220, up = 60, base = 100): number[] {
 }
 
 export const FILTERS: SymbolFilters = { symbol: "BTCUSDT", tickSize: 0.1, stepSize: 0.001, minQty: 0.001, maxQty: 1000, marketStepSize: 0.001, marketMaxQty: 1000, minNotional: 5 };
+
+/** Fills the kline fields old fixtures lack (quote volume, trades, taker volumes), derived from the candle. */
+export function withKlineFields(c: Candle): Candle {
+  return {
+    ...c,
+    quoteVolume: c.quoteVolume ?? c.volume * c.close,
+    trades: c.trades ?? 100,
+    takerBuyVolume: c.takerBuyVolume ?? c.volume / 2,
+    takerBuyQuoteVolume: c.takerBuyQuoteVolume ?? (c.volume / 2) * c.close,
+  };
+}
 
 /** Scriptable in-memory exchange for engine tests. */
 export class FakeExchange implements Exchange {
@@ -67,6 +82,11 @@ export class FakeExchange implements Exchange {
   async getClosedCandles(symbol: string, _i: string, limit: number) {
     this.lastCandleLimit = limit;
     return (this.candles[symbol] ?? []).filter((c) => c.closeTime < this.now).slice(-limit);
+  }
+  /** Server time of the read: `now` (a fake read is instantaneous). Missing kline fields are derived deterministically. */
+  async getClosedCandlesObserved(symbol: string, i: string, limit: number) {
+    const candles = (await this.getClosedCandles(symbol, i, limit)).map(withKlineFields);
+    return { candles, observedFrom: this.now, observedTo: this.now };
   }
   async getFilters(symbol: string) { return { ...FILTERS, symbol }; }
   async getBalance() {
@@ -146,4 +166,36 @@ export class FakeExchange implements Exchange {
     delete this.positions[symbol];
     this.stops = this.stops.filter((s) => s.symbol !== symbol);
   }
+}
+
+/**
+ * Tests written before the final-candle rule (2026-12-08) expect a decision on the first tick after a close.
+ * The rule needs two reads (src/engine/candleConfirm.ts). This wrapper simulates the EARLIER read of a prior
+ * tick: before each tick, for the newest closed candle of each symbol that the engine has not read yet, it
+ * stores the state the engine itself would have stored after reading that candle 1 s after its close (same
+ * confirmStep, same fingerprint). The deciding tick then runs the real rule (settle >= 30 s, gap >= 15 s,
+ * identical fingerprint). It never marks anything confirmed and never overwrites a candle already read, so
+ * revisions and waits inside a test are not hidden. New confirmation tests (test/candleConfirm*.test.ts)
+ * do NOT use it.
+ */
+export function primed<E extends Engine>(engine: E): E {
+  const d = (engine as unknown as { d: { exchange: Exchange; repo: Repo; cfg: { symbols: string[]; interval: string } } }).d;
+  const tick = engine.tick.bind(engine);
+  engine.tick = async () => {
+    for (const s of d.cfg.symbols) {
+      try {
+        const { candles } = await d.exchange.getClosedCandlesObserved(s, d.cfg.interval, STRATEGY_WINDOW);
+        const last = candles.at(-1);
+        if (!last) continue;
+        const key = `candleConfirm:${s}:${d.cfg.interval}`;
+        const prev = await d.repo.getState<ConfirmState>(key);
+        if (prev && prev.openTime >= last.openTime) continue;
+        const t = last.closeTime + 1 + 1000;
+        const r = confirmStep(prev, s, d.cfg.interval, last, t, t);
+        if (r.kind === "STARTED") await d.repo.setState(key, r.state);
+      } catch { /* a failing read is the test's own scenario: the engine sees it on the tick */ }
+    }
+    return tick();
+  };
+  return engine;
 }

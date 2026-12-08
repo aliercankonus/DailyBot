@@ -15,6 +15,7 @@ function md(mark: { v: number }): MarketData {
   return {
     getServerTime: async () => Date.now(),
     getClosedCandles: async () => [],
+    getClosedCandlesObserved: async () => ({ candles: [], observedFrom: 0, observedTo: 0 }),
     getFilters: async (s) => ({ ...FILTERS, symbol: s }),
     getMarkPrice: async () => mark.v,
     getKlinesSince: async (_s, _i, start) => [bar(T0), bar(T0 + 60_000), bar(T0 + 120_000)].filter((b) => b.openTime >= start),

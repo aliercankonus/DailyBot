@@ -5,7 +5,7 @@ import { Engine, type EngineConfig } from "../src/engine/engine.js";
 import { getStrategy } from "../src/strategy/registry.js";
 import { createTrendBreakout, DEFAULT_TREND_BREAKOUT, fundingCrowded } from "../src/strategy/trendBreakout.js";
 import type { Strategy } from "../src/strategy/types.js";
-import { candlesFromCloses, FakeExchange } from "./helpers.js";
+import { candlesFromCloses, FakeExchange, primed } from "./helpers.js";
 
 const H1 = 3_600_000;
 const H4 = 4 * H1;
@@ -86,7 +86,7 @@ describe("engine when the funding history cannot be fetched", () => {
       dailyLossLimit: 0.03, maxDrawdown: 0.15, maxCandleDelayMs: 15 * 60_000, roundTripCostPct: 0.002,
     };
     const repo = new MemoryRepo();
-    await new Engine({ exchange: ex, repo, strategy: strat, notifier: { send: async () => {} }, cfg, now: () => ex.now }).tick();
+    await primed(new Engine({ exchange: ex, repo, strategy: strat, notifier: { send: async () => {} }, cfg, now: () => ex.now })).tick();
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.at(-1)!.fundingRate).toBeUndefined();
     const kinds = repo.events.map((e) => e.kind);

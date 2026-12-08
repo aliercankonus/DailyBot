@@ -6,7 +6,7 @@ import { BinanceFutures } from "../src/exchange/binanceFutures.js";
 import type { IncomeRow } from "../src/exchange/types.js";
 import { incomeCoverage, reconcileAssets, reconcileWallet, reconLines, type ReconContext } from "../src/report/walletRecon.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
-import { candlesFromCloses, FakeExchange, H4, uptrend } from "./helpers.js";
+import { candlesFromCloses, FakeExchange, H4, uptrend, primed } from "./helpers.js";
 
 const r = (type: string, amount: number, time = 10, asset = "USDT", tradeId = ""): IncomeRow => ({ time, type, asset, amount, symbol: "BTCUSDT", tranId: `${type}${time}${amount}`, tradeId });
 const full = (o: Partial<ReconContext> = {}): ReconContext => ({ bookedNet: 0, notComparable: null, coverage: { matched: 1, fills: 1, missing: [], mismatched: [], unattributed: [] }, truncated: false, ...o });
@@ -223,7 +223,7 @@ describe("engine wallet reconciliation", () => {
     const repo = new MemoryRepo();
     repo.equity.push({ time: ex.now - 5 * 86_400_000, equity: 5000 });
     const strategy = { ...createTrendBreakout(), evaluate: () => null };
-    const e = new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => "P1", sleep: async () => {} });
+    const e = primed(new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => "P1", sleep: async () => {} }));
     return { ex, repo, e, asked };
   }
   const recon = (repo: MemoryRepo) => repo.events.filter((x) => x.kind === "WALLET_RECON");
@@ -245,7 +245,7 @@ describe("engine wallet reconciliation", () => {
     await e.tick();
     expect(recon(repo)).toHaveLength(2);
     // A restarted engine keeps the daily rhythm (last attempt in bot_state): no burst of reads on restart.
-    const again = new Engine({ exchange: ex, repo, strategy: { ...createTrendBreakout(), evaluate: () => null }, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => "P2", sleep: async () => {} });
+    const again = primed(new Engine({ exchange: ex, repo, strategy: { ...createTrendBreakout(), evaluate: () => null }, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => "P2", sleep: async () => {} }));
     ex.now += 60_000;
     await again.tick();
     expect(asked).toHaveLength(2);

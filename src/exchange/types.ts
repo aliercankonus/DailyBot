@@ -126,6 +126,16 @@ export interface StopRecord {
 }
 
 /**
+ * Closed candles with the server-time interval [observedFrom, observedTo] in which they were read.
+ * The engine confirms a candle as final only from two such reads (src/engine/candleConfirm.ts).
+ */
+export interface ObservedCandles {
+  candles: Candle[];
+  observedFrom: number;
+  observedTo: number;
+}
+
+/**
  * Everything the engine needs from an exchange. Binance futures and the paper
  * simulator both implement it, so the engine code is identical in every mode.
  * One-way position mode and isolated margin are assumed.
@@ -134,6 +144,8 @@ export interface Exchange {
   readonly name: string;
   getServerTime(): Promise<number>;
   getClosedCandles(symbol: string, interval: string, limit: number): Promise<Candle[]>;
+  /** Closed candles plus the server-time interval of the read (final-candle confirmation). */
+  getClosedCandlesObserved(symbol: string, interval: string, limit: number): Promise<ObservedCandles>;
   getFilters(symbol: string): Promise<SymbolFilters>;
   getBalance(): Promise<AccountBalance>;
   getPosition(symbol: string): Promise<ExchangePosition | null>;

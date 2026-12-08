@@ -14,7 +14,7 @@ describe.skipIf(!url)("PgRepo (postgres)", () => {
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url });
-    await pool.query("DROP TABLE IF EXISTS positions, signals, events, equity, bot_state, pnl_corrections");
+    await pool.query("DROP TABLE IF EXISTS positions, signals, events, equity, bot_state, pnl_corrections, candle_confirmations");
     const sql = await readFile(new URL("../src/db/schema.sql", import.meta.url), "utf8");
     await pool.query(sql);
     await pool.query(sql); // idempotent
@@ -34,6 +34,22 @@ describe.skipIf(!url)("PgRepo (postgres)", () => {
     const p = await repo.getOpenPosition("BTCUSDT");
     expect(p).toEqual(row("a"));
     expect(typeof p!.entryTime).toBe("number");
+  });
+
+  it("candle confirmations: one row per candle, upserted (final-candle audit)", async () => {
+    const base = {
+      engine: "t", symbol: "BTCUSDT", interval: "1h", candleOpenTime: 1_796_000_000_000, status: "UNCONFIRMED" as const, method: "REST_STABILITY_30_15",
+      firstObservedAt: 1_796_003_600_400, confirmedAt: null, confirmDelayMs: null, firstPayload: [1, 2, 3, 4, 5, 6, 7, 8, 9], firstPayloadHash: "a",
+      lastPayload: [1, 2, 3, 4, 5, 6, 7, 8, 9], lastPayloadHash: "a", reads: 3, changes: 1, updatedAt: 1,
+    };
+    await repo.recordCandleConfirmation(base);
+    await repo.recordCandleConfirmation({ ...base, status: "CONFIRMED", confirmedAt: 1_796_003_660_000, confirmDelayMs: 60_000, lastPayload: [1, 2, 3, 4, 5.5, 6, 7, 8, 9], lastPayloadHash: "b", reads: 4, updatedAt: 2 });
+    const r = await pool.query("SELECT * FROM candle_confirmations");
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0].status).toBe("CONFIRMED");
+    expect(Number(r.rows[0].confirm_delay_ms)).toBe(60_000);
+    expect(r.rows[0].last_payload).toEqual([1, 2, 3, 4, 5.5, 6, 7, 8, 9]);
+    expect(r.rows[0].reads).toBe(4);
   });
 
   it("enforces one open position per symbol", async () => {

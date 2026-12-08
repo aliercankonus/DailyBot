@@ -9,7 +9,7 @@ import { Engine, type EngineConfig } from "../src/engine/engine.js";
 import { createFunding, DEFAULT_FUNDING, fundingZ } from "../src/strategy/funding.js";
 import type { Strategy } from "../src/strategy/types.js";
 import { createTsmom, tsmomScore } from "../src/strategy/tsmom.js";
-import { candlesFromCloses, FakeExchange } from "./helpers.js";
+import { candlesFromCloses, FakeExchange, primed } from "./helpers.js";
 
 const H1 = 3_600_000;
 const H8 = 8 * H1;
@@ -173,7 +173,7 @@ describe("engine with a funding strategy", () => {
       symbols: ["BTCUSDT"], interval: "1h", intervalMs: H1, riskPerTrade: 0.01, maxLeverage: 3, maxOpenPositions: 3,
       dailyLossLimit: 0.03, maxDrawdown: 0.15, maxCandleDelayMs: 15 * 60_000, roundTripCostPct: 0.002,
     };
-    await new Engine({ exchange: ex, repo: new MemoryRepo(), strategy: strat, notifier: { send: async () => {} }, cfg, now: () => ex.now }).tick();
+    await primed(new Engine({ exchange: ex, repo: new MemoryRepo(), strategy: strat, notifier: { send: async () => {} }, cfg, now: () => ex.now })).tick();
     expect(ex.fundingCalls).toBe(1);
     expect(seen.at(-1)!.fundingRate).toBe(0.0002);
   });
