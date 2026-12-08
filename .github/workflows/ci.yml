@@ -46,7 +46,7 @@ jobs:
   image-check:
     needs: test
     if: github.ref != 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # pinned like the test job (review D3: ubuntu-latest moved to 26.04)
     services:
       postgres:
         image: postgres:16-alpine
@@ -72,6 +72,9 @@ jobs:
         run: |
           set -euo pipefail
           PORT=9000 node test/fixtures/fake-s3.mjs &
+          # wait until the fake S3 listens (the backup must not race its start-up)
+          for i in $(seq 30); do (exec 3<>/dev/tcp/127.0.0.1/9000) 2>/dev/null && break; sleep 1; done
+          (exec 3<>/dev/tcp/127.0.0.1/9000)
           docker run -d --name restoredb -e POSTGRES_PASSWORD=restore -p 5433:5432 postgres:16-alpine
           for i in $(seq 30); do docker exec restoredb pg_isready -h 127.0.0.1 -U postgres && break; sleep 2; done
           KEY=$(openssl rand -base64 32)
@@ -87,7 +90,7 @@ jobs:
   image:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # pinned like the test job (review D3: ubuntu-latest moved to 26.04)
     permissions:
       contents: read
       packages: write
