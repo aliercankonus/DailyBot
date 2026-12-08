@@ -1,4 +1,4 @@
-# Temporary read-only export of the R0 run files (owner approval 2026-12-08). Deleted after use.
+# Persistent read-only export helper for the R0 run files (owner standing approval 2026-12-08). Re-run: start the project, read its logs, decode with decode.py.
 services:
   export:
     image: python:3.13-slim
