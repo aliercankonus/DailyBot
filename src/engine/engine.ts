@@ -124,8 +124,6 @@ export type Obligation =
 const obligationKey = (symbol: string) => `obligation:${symbol}`;
 /** Short deterministic tag of a quantity for client ids (base36 of 1e-8 units, at most 9 chars). */
 const qtyTag = (q: number) => Math.round(q * 1e8).toString(36).slice(-9);
-/** A pending reduction waits for a newly closed candle's decision at most this long after its close. */
-const REDUCE_DEFER_MS = 5 * 60_000;
 /** The same alert is re-sent at most this often while a problem persists. */
 const ALERT_REPEAT_MS = 10 * 60_000;
 
@@ -1331,15 +1329,10 @@ export class Engine {
     const riskOf = () => pos.quantity * Math.max(0, pos.side === "LONG" ? pos.entryPrice - pos.stop : pos.stop - pos.entryPrice);
     if (riskOf() <= planned * RISK_TOLERANCE) return clear(`REDUCE: risk ${riskOf().toFixed(2)} within planned ${planned.toFixed(2)}`);
     const above = () => `risk ${riskOf().toFixed(2)} above planned ${planned.toFixed(2)}`;
-    // A newly closed candle is decided first (review 78a19c7 #2): a full strategy exit on it replaces the
-    // reduction. No order is sent here this tick, so the candle handler works on the exchange quantity.
-    const iv = this.d.cfg.intervalMs;
-    const latestClosed = Math.floor(this.now() / iv) * iv - iv;
-    // Bounded (review 6238360 SEC-01): if the candle handler has not processed it within REDUCE_DEFER_MS
-    // of its close (balance/candle failures, stale data, a throwing handler), reduce anyway.
-    if (latestClosed > ((await repo.getState<number>(`lastProcessed:${symbol}`)) ?? 0) && this.now() - (latestClosed + iv) <= REDUCE_DEFER_MS) {
-      return { issue: `${above()} (reduction resumes after this candle's decision)`, skipCandle: false };
-    }
+    // Never waits for a candle decision or the final-candle confirmation (owner 2026-12-08, review S1):
+    // risk reduction is protection, like stops. An unfinished reduction skips this tick's candle work
+    // (below), and a finished one updates the row first, so a strategy exit decided later in the same
+    // tick closes only the remaining quantity (reduce-only orders cannot over-close).
     pos.riskAmount = riskOf();
     const before = { ...pos };
     await this.capRisk(pos, { plannedRisk: planned } as PendingEntry);

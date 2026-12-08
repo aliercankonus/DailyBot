@@ -144,16 +144,22 @@ describe("review 78a19c7", () => {
     expect(r.status).toBe("healthy");
   });
 
-  it("#2 a full exit on a new candle replaces a pending reduction (one order per tick)", async () => {
+  it("#2 superseded by S1 (2026-12-08): the reduction runs first, then a full exit on the new candle closes the rest", async () => {
     at(signalIdx);
     ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;
     ex.reduceFills = [0.1, 1];
     await engine.tick(); // reduction mostly unfilled
+    const q0 = ex.positions.BTCUSDT!.quantity;
     exitOn = allCandles[signalIdx + 1]!.openTime; // only this candle says exit
     at(signalIdx + 1);
-    const before = ex.calls.filter((c) => c.includes("reduce")).length;
+    const before = ex.calls.length;
     await engine.tick();
-    expect(ex.calls.filter((c) => c.includes("reduce")).length - before).toBe(1);
+    const orders = ex.calls.slice(before).filter((c) => c.startsWith("market"));
+    // Reduction (never waits for the candle decision) and then the exit on the updated quantity.
+    expect(orders).toHaveLength(2);
+    expect(orders.every((c) => c.includes(" reduce "))).toBe(true); // reduce-only: can never open or flip
+    const [reduceQty, exitQty] = orders.map((c) => Number(c.split(" ")[2]));
+    expect(reduceQty! + exitQty!).toBeCloseTo(q0, 9); // no over-close: exit sized from the reduced row
     expect(ex.positions.BTCUSDT).toBeUndefined(); // the whole position, not just the excess
     expect(repo.positions[0]!.status).toBe("CLOSED");
     expect(repo.positions[0]!.exitReason).toBe("STRATEGY_EXIT");
@@ -161,21 +167,19 @@ describe("review 78a19c7", () => {
 });
 
 describe("review 6238360 (security)", () => {
-  it("SEC-01 reduces anyway when the new candle is not processed within 5 minutes of its close", async () => {
+  it("SEC-01 / S1: reduces at once when a new candle closed but the candle handler cannot run (no deferral)", async () => {
     at(signalIdx);
     ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;
     ex.reduceFills = [0.1];
     await engine.tick();
     const planned = repo.positions[0]!.plannedRisk!;
     const riskOf = () => { const p = repo.positions[0]!; return p.quantity * Math.abs(p.entryPrice - p.stop); };
+    expect(riskOf()).toBeGreaterThan(planned * 1.25);
     // Next candle closed but the balance keeps failing: the candle handler never runs.
     at(signalIdx + 1);
     ex.failBalance = true;
     await engine.tick();
-    expect(riskOf()).toBeGreaterThan(planned * 1.25); // inside the 5-minute window: deferred
-    ex.now += 6 * 60_000;
-    await engine.tick();
-    expect(riskOf()).toBeLessThanOrEqual(planned * 1.25 + 1e-9);
+    expect(riskOf()).toBeLessThanOrEqual(planned * 1.25 + 1e-9); // the first tick after the close
   });
 
   it("SEC-02 reduction and resized-stop client ids are deterministic per size", async () => {

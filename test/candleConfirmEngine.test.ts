@@ -129,14 +129,28 @@ describe("provisional closes (R2: the old engine decides differently, the new on
     finalNoBreak[signalIdx] = noBreak(sig());
     ex.candles[S] = finalNoBreak;
     expect(base.evaluate(S, finalNoBreak)).toBeNull();
+    // The test can fail: deciding on the (valid) first read would enter LONG.
+    expect(base.evaluate(S, allCandles.slice(0, signalIdx + 1))).not.toBeNull();
     const engine = mk();
-    provisional = () => sig(); // the first read shows the breakout close
+    provisional = () => withKlineFields(sig()); // a VALID first read showing the breakout close
     at(signalIdx, 1); await engine.tick();
+    expect(kinds()).not.toContain("CANDLE_READ_INVALID");
+    const first = (await confirmState())!;
+    expect(first.openTime).toBe(sig().openTime);
+    expect(first.confirmedAt).toBeNull();
+    expect(markets()).toHaveLength(0);
     provisional = null;
-    at(signalIdx, 61); await engine.tick();
+    at(signalIdx, 61); await engine.tick(); // final differs from the valid first read: revision
+    expect(kinds()).toContain("CANDLE_REVISED");
+    expect(markets()).toHaveLength(0);
+    expect(repo.signals).toHaveLength(0);
     at(signalIdx, 121); await engine.tick();
     expect(markets()).toHaveLength(0);
     expect(repo.signals.map((s) => s.gate)).toEqual(["NO_SIGNAL"]);
+    const row = repo.candleConfirmations[0]!;
+    expect(row.status).toBe("CONFIRMED");
+    expect(row.changes).toBe(1);
+    expect(row.firstPayloadHash).not.toBe(row.lastPayloadHash);
   });
 
   it("A -> B -> A inside the first seconds never confirms early", async () => {
@@ -179,15 +193,23 @@ describe("restart, retries, duplicates", () => {
   });
 
   it("a failed entry after confirmation is retried with the same client id, after a restart too", async () => {
+    // Every entry attempt's client id, including the one that fails before the exchange records it.
+    const attempts: string[] = [];
+    const place = ex.marketOrder.bind(ex);
+    ex.marketOrder = async (p) => { if (!p.reduceOnly) attempts.push(p.clientOrderId); return place(p); };
     at(signalIdx, 60); await mk().tick();
     ex.failMarket = true;
     at(signalIdx, 120); await mk().tick();
+    expect(attempts).toHaveLength(1); // the confirmed decision tried to enter and failed
     expect(await lastProcessed()).toBeNull(); // not processed: retried
     expect((await confirmState())!.confirmedAt).not.toBeNull();
     ex.failMarket = false;
-    at(signalIdx, 180); await mk().tick();
+    at(signalIdx, 180); await mk().tick(); // a new process retries
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]).toBe(attempts[0]); // same deterministic id: a retry can never double-enter
     const ids = markets();
     expect(ids).toHaveLength(1);
+    expect(ids[0]!.endsWith(` ${attempts[0]}`)).toBe(true);
     expect(await repo.getOpenPosition(S)).not.toBeNull();
     expect(repo.signals).toHaveLength(1);
   });
@@ -427,5 +449,65 @@ describe("open positions are never weakened by a pending confirmation", () => {
     at(signalIdx + 1, 18 * 60); await engine.tick();
     expect(ex.positions[S]).toBeUndefined();
     expect(repo.positions[0]!.exitReason).toBe("STRATEGY_EXIT");
+  });
+});
+
+describe("S1 (owner 2026-12-08): protection never waits for the final-candle confirmation", () => {
+  const unstable = () => { let k = 0; provisional = (c) => ({ ...withKlineFields(c), trades: 7000 + k++ }); };
+  const reduces = () => ex.calls.filter((c) => c.startsWith("market") && c.includes(" reduce "));
+  const riskOf = () => { const p = repo.positions[0]!; return p.quantity * Math.abs(p.entryPrice - p.stop); };
+
+  /** Opens a position whose risk is above plan (fill 3% above the signal close, reduction 10% filled). */
+  async function overRisk() {
+    const engine = mk();
+    at(signalIdx, 60); await engine.tick();
+    ex.reduceFills = [0.1];
+    at(signalIdx, 120); ex.mark[S] = allCandles[signalIdx]!.close * 1.03; await engine.tick();
+    const pos = (await repo.getOpenPosition(S))!;
+    expect(riskOf()).toBeGreaterThan(pos.plannedRisk! * 1.25);
+    return engine;
+  }
+
+  it("an emergency risk reduction runs on the first read of a new, unconfirmed candle", async () => {
+    const engine = await overRisk();
+    const planned = repo.positions[0]!.plannedRisk!;
+    const before = reduces().length;
+    unstable(); // the new candle keeps changing: it cannot be confirmed
+    at(signalIdx + 1, 1); ex.mark[S] = allCandles[signalIdx]!.close * 1.03; await engine.tick();
+    expect(reduces().length - before).toBe(1);
+    expect(riskOf()).toBeLessThanOrEqual(planned * 1.25 + 1e-9);
+    expect(kinds()).toContain("RISK_REDUCED");
+    // The candle itself is still undecided: confirmation unchanged, not processed.
+    expect((await confirmState())!.openTime).toBe(allCandles[signalIdx + 1]!.openTime);
+    expect((await confirmState())!.confirmedAt).toBeNull();
+    expect(await lastProcessed()).toBe(allCandles[signalIdx]!.openTime);
+    // No repeated order: the next unconfirmed tick sends nothing more.
+    at(signalIdx + 1, 61); await engine.tick();
+    expect(reduces().length - before).toBe(1);
+    expect(ex.stops).toHaveLength(1);
+  });
+
+  it("the reduction does not wait even when no candle read succeeds at all", async () => {
+    const engine = await overRisk();
+    const planned = repo.positions[0]!.plannedRisk!;
+    failRead = true; // every kline read times out: the candle can never be confirmed
+    at(signalIdx + 1, 1); ex.mark[S] = allCandles[signalIdx]!.close * 1.03; await engine.tick();
+    expect(riskOf()).toBeLessThanOrEqual(planned * 1.25 + 1e-9);
+  });
+
+  it("protectOrClose and the kill switch do not wait: stop and close both fail on an unconfirmed candle", async () => {
+    const engine = mk();
+    at(signalIdx, 60); await engine.tick();
+    at(signalIdx, 120); await engine.tick();
+    expect(await repo.getOpenPosition(S)).not.toBeNull();
+    unstable();
+    ex.stops = [];
+    ex.failPlaceStop = true;
+    ex.failMarket = true;
+    at(signalIdx + 1, 1); await engine.tick();
+    expect(kinds()).toContain("STOP_MISSING");
+    expect(ex.calls.some((c) => c.startsWith("market") && c.includes(" reduce "))).toBe(false); // close attempted, failed
+    expect((await repo.getState<{ on: boolean }>("killSwitch"))?.on).toBe(true);
+    expect((await confirmState())!.confirmedAt).toBeNull(); // all of it before any confirmation
   });
 });
