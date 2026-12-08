@@ -1,4 +1,4 @@
-# R0 full replay: design, tooling and access request (status: OPEN)
+# R0 full replay: design, tooling and result (status: DONE, REPLAY PASS, 2026-12-08)
 
 Date: 2026-12-08. Owner: "116 değişen mumun tamamı ve dokuz alanın tamamı test edilmeden R0 replay tamamlanmış sayılmamalı." The current 14-candle replay (`test/candleConfirm.test.ts`, close + trades from the sealed analysis log) is **not** called a full replay anywhere.
 
@@ -103,3 +103,26 @@ Until this has run and passed, the R0 replay scope is **OPEN**.
   - **REPLAY:** PASS / FAIL. Any wrong confirmation in any of the nine fields means FAIL.
   - **FINALITY:** NOT PROVEN, always.
   - R0's own analysis status stays INCOMPLETE (2 candles without a reference) and is reported next to these three, not merged into them. **It is never changed to PASS under any condition.** The INTEGRITY line above concerns only the uploaded copy matching the seals.
+
+
+## Result (2026-12-08 22:2x UTC; owner-approved run)
+
+| Check | Result |
+|---|---|
+| **INTEGRITY** (copy vs sealed hashes) | **PASS**: raw a5464870…cd62b, manifest dad198de…8d7ec, COMPLETED seal and 10,754 requests match, exchangeinfo sha matches, no STOPPED. Hashes re-verified after the replay: unchanged. |
+| **REPLAY** | **PASS**: 0 wrong confirmations in any of the nine fields. |
+| **FINALITY** | **NOT PROVEN** |
+| R0 original integrity | **INCOMPLETE** (unchanged; BTC/ETH 1h 2026-12-08 06:00 have no valid +600 s reference and are not comparable) |
+
+- The extraction reproduced the sealed R0 numbers exactly: 118 comparable candles, 116 changed, 110 with a changed close, 99,565 pairs, 0 false.
+- Fields that changed before the reference, in how many candles:
+  - volume, quoteVolume, trades, takerBuyVolume and takerBuyQuoteVolume: 116 each;
+  - close: 110;
+  - low: 2.
+- No decimal string differed while the numbers were equal.
+- **Mode A** (R0 reads at their real server-time intervals): 118/118 confirmed; 0 confirmed wrong; 0 revisions after a confirmation. Confirmation delay: median 30.13 s, p90 30.13 s, max 31.70 s.
+- **Mode B** (engine cadence, every 60 s, phases 0..59 s): 7,080 runs, 7,080 confirmed, 0 confirmed wrong, 0 revisions after a confirmation. Confirmation delay: median 94 s, p90 118 s, max 128 s.
+- **Discrimination check** (not part of the criterion): on the same data, deciding on the first read would have accepted a value differing from the reference in **114 of 118** candles.
+- Result file: `research/final_candle/results/R0_FULL_REPLAY_RESULT.json` (per-candle outcomes, no raw data). Raw files stay outside git.
+
+**Meaning:** the final-candle mechanism's behaviour is verified on the R0 sample. This is **not** proof of finality, because nothing after +600 s is visible. It is **not** a merge or deploy approval; those are separate owner decisions.
