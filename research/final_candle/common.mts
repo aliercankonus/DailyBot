@@ -24,17 +24,21 @@ export function funding(dir: string, sym: string): FundingPoint[] {
 
 export async function loadRun(dir: string, name: string) {
   const entry = getStrategy(name);
-  const interval = entry.create().interval;
+  const probe = entry.create();
+  const interval = probe.interval;
+  // needsFunding lives on the strategy object (like src/backtest/catalog.ts), not on the registry entry.
+  // Fixed 2026-12-08: reading it from the entry left A's funding-crowding filter without data (see AGAP report).
+  const needsFunding = probe.needsFunding === true;
   const fundingRates: Record<string, FundingPoint[]> = {};
   const data: Record<string, Candle[]> = {};
   for (const s of SYMS) {
     fundingRates[s] = funding(dir, s);
     let c = await loadCsv(`${dir}/${s}-${interval}.csv`);
-    if (entry.needsFunding) c = attachFunding(c, fundingRates[s]!);
+    if (needsFunding) c = attachFunding(c, fundingRates[s]!);
     data[s] = c;
   }
   const cfg: BacktestConfig = { ...DEFAULT_BACKTEST, riskPerTrade: entry.defaultRisk ?? 0.01, maxOpenPositions: entry.defaultMaxOpen ?? 2, fundingRates };
-  return { entry, interval, data, cfg };
+  return { entry, interval, data, cfg, needsFunding };
 }
 
 export type Bar = { open: number; high: number; low: number; close: number };

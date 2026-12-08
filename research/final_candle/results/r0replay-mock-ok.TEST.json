@@ -1,0 +1,88 @@
+{
+ "kind": "TEST (time-scaled mock, not R0)",
+ "timeScale": 7.5,
+ "rule": {
+  "settleMs": 30000,
+  "gapMs": 15000
+ },
+ "runId": "20261208T220036Z-8e16635c",
+ "rawSha256": "e5993626ad6ae20d59cf4c86b3928c73c22a687f5b87474defeea7cd5e7fcb17",
+ "extractionStats": {
+  "candles": 2,
+  "no_reference": 0,
+  "insufficient": 0,
+  "changed": 2,
+  "close_changed": 2,
+  "pairs": 10,
+  "pairs_false": 0,
+  "comparable": 2
+ },
+ "comparableCandles": 2,
+ "candlesWithAChange": 2,
+ "fieldsChangedInCandles": {
+  "close": 2,
+  "trades": 2
+ },
+ "stringOnlyDifferences": 0,
+ "notComparable": [],
+ "modeA_R0Reads": {
+  "confirmed": 2,
+  "neverConfirmed": 0,
+  "confirmedWrong": 0,
+  "wrongByField": {},
+  "revisedAfterConfirm": 0,
+  "confirmDelayS": {
+   "median": 37.504,
+   "p90": 37.504,
+   "max": 37.504
+  },
+  "examples": []
+ },
+ "modeB_EngineCadence": {
+  "runs": 120,
+  "confirmed": 60,
+  "confirmedWrong": 0,
+  "candlesWithWrong": [],
+  "wrongByField": {},
+  "revisedAfterConfirm": 0,
+  "confirmDelayS": {
+   "median": 91,
+   "p90": 103,
+   "max": 105
+  }
+ },
+ "verdict": "PASS: no confirmation differs from the reference in any of the nine fields",
+ "note": "The reference is R0's +600 s read; it is not proof of finality. Versions between R0's read slots are not visible.",
+ "perCandle": [
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T22:00:00.000Z",
+   "reads": 9,
+   "fieldsThatChanged": [
+    "close",
+    "trades"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 37.502,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T22:00:00.000Z",
+   "reads": 9,
+   "fieldsThatChanged": [
+    "close",
+    "trades"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 37.504,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  }
+ ]
+}

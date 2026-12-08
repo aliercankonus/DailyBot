@@ -1,0 +1,49 @@
+{
+ "fillAsBacktest": true,
+ "bot": "A",
+ "strategy": "trendlvfcd+timestop+befee",
+ "backtestTrades": 373,
+ "count": {
+  "reference": {
+   "ENTERED": 373
+  },
+  "primed": {
+   "ENTERED": 373
+  }
+ },
+ "sameClassRefVsPrimed": 373,
+ "tradeParityOk": 371,
+ "parityIssues": {
+  "ENGINE_NOT_CLOSED": 2
+ },
+ "sameParityRefVsPrimed": 373,
+ "parityRows": [
+  {
+   "symbol": "BTCUSDT",
+   "entry": "2026-10-30T00:00:00.000Z",
+   "side": "SHORT",
+   "btExit": "END",
+   "engineExit": null,
+   "issues": [
+    "ENGINE_NOT_CLOSED (backtest END 2026-10-31T23:59:59.999Z)"
+   ],
+   "primedIssues": [
+    "ENGINE_NOT_CLOSED (backtest END 2026-10-31T23:59:59.999Z)"
+   ]
+  },
+  {
+   "symbol": "ETHUSDT",
+   "entry": "2026-10-30T00:00:00.000Z",
+   "side": "SHORT",
+   "btExit": "END",
+   "engineExit": null,
+   "issues": [
+    "ENGINE_NOT_CLOSED (backtest END 2026-10-31T23:59:59.999Z)"
+   ],
+   "primedIssues": [
+    "ENGINE_NOT_CLOSED (backtest END 2026-10-31T23:59:59.999Z)"
+   ]
+  }
+ ],
+ "notEntered": []
+}

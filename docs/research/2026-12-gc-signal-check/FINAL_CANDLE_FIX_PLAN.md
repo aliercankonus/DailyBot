@@ -501,3 +501,7 @@ deploy GC paper -> TS -> A only with explicit approval.
 ## Revision 15 — R2b / R3 / R4 and audit counters (2026-12-08), NOT deployed
 
 Results, method and the merge recommendation: `R2B_R3_R4_REPORT.md` (same folder). Code change in this revision: confirmation-record write attempts and failures are counted per symbol in bot_state `candleAuditStats:<symbol>:<interval>` and each failure is logged to stderr (owner: audit failures must not block but must be measured). R0 status and the open replay scope are unchanged.
+
+## Revision 16 — owner review follow-up (2026-12-08), NOT deployed
+
+A engine/backtest gap closed (`A_ENGINE_BACKTEST_GAP.md`; research-loader bug, not the engine or the rule); R2b/R3/R4 A figures re-run (`R2B_R3_R4_REPORT.md` rev 2). R0 full replay designed and tooled, waiting for an owner-approved copy of raw.jsonl (`R0_FULL_REPLAY_DESIGN.md`); the replay scope stays OPEN. GC fragility: GitHub issue #1. No change to the confirmation mechanism in this revision.
