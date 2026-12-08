@@ -464,7 +464,8 @@ locally measured request duration as the upper bound). Any change restarts the r
   retried with the same deterministic client id.
 - Audit table `candle_confirmations` (schema.sql, IF NOT EXISTS, one engine per DB): statuses CONFIRMED,
   UNCONFIRMED, SUPERSEDED, REVISED_AFTER_CONFIRM, RECONFIRMED; first/last payload + sha256, reads, changes,
-  delay. The CONFIRMED row is written before the state and retried until it succeeds. A change after
+  delay. The CONFIRMED row is written before the state and retried on later reads of the same candle;
+  fail-open (an audit failure never blocks the decision; a gap left after the decision shows as CANDLE_AUDIT_FAILED). A change after
   lastProcessed advanced is not observed (the engine no longer reads a decided candle).
 - Not a gate (cap 8 unchanged). Backtester unchanged. Weights engine (1d, paper-only donchian strategies,
   not used by A/GC/TS) is out of scope.
@@ -488,7 +489,8 @@ MIN_GAP_MS = 0 -> 3 failures. Legacy engine tests use `primed()` (simulated earl
 real rule); confirmation tests do not.
 
 **Reviews:** security + code review of a33b443: no critical/major finding; minor findings fixed in 841280d
-(state validation, audit retry, RECONFIRMED, event dedupe, one-engine-per-DB documented).
+(state validation, audit retry, RECONFIRMED, event dedupe, one-engine-per-DB documented); verification pass on
+841280d: no important finding, two nits fixed in e4fd20e.
 
 **Open (next stages, separate approvals):** R2b on historical action candles for A/GC/TS, R3 fragility,
 R4 entry-delay cost (backtest unchanged; live decisions ~1-2 min later may differ from old backtests, label
