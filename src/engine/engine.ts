@@ -961,7 +961,7 @@ export class Engine {
     if (r.kind === "INVALID" || r.kind === "IGNORED_OLDER") {
       // Once per candle and reason (review a33b443: no event every tick). A read that stays unusable past the
       // stale limit is reported like any unconfirmed candle; the state is not changed.
-      if (r.kind === "INVALID") await this.warnOnce(`${key}:${last.openTime}:invalid:${r.reason}`, "CANDLE_READ_INVALID", symbol, `candle ${at} not confirmable: ${r.reason}`);
+      if (r.kind === "INVALID") await this.warnOnce(`${key}:${last.openTime}:invalid:${r.reason.replace(/\[.*\]/, "")}`, "CANDLE_READ_INVALID", symbol, `candle ${at} not confirmable: ${r.reason}`);
       else await this.warnOnce(`${key}:${last.openTime}:older`, "CANDLE_READ_OLDER", symbol, `read returned candle ${at}, older than the tracked ${new Date(prev!.openTime).toISOString()}; ignored`);
       if (from - (last.closeTime + 1) > cfg.maxCandleDelayMs) await this.warnOnce(`${key}:${last.openTime}:unconfirmed`, "CANDLE_UNCONFIRMED", symbol, `candle ${at} not confirmed ${Math.round(cfg.maxCandleDelayMs / 60_000)} min after its close (unusable reads): no decision until it is; the exchange stop keeps protecting`);
       return false;
@@ -982,8 +982,10 @@ export class Engine {
       await this.audit(state, "UNCONFIRMED");
       await this.event("warn", "CANDLE_UNCONFIRMED", symbol, `candle ${new Date(last.openTime).toISOString()} not confirmed ${Math.round(cfg.maxCandleDelayMs / 60_000)} min after its close (${state.reads} reads, ${state.changes} changes): no decision until it is; the exchange stop keeps protecting`);
     }
-    // The CONFIRMED row is written before the state that records it, and retried on every confirmed read until
-    // it succeeds (review a33b443): a crash or failed write can no longer leave a decision without its row.
+    // The CONFIRMED row is written before the state that records it and retried on every later confirmed read
+    // of the same candle (review a33b443). Fail-open by design: a failed audit write never blocks the decision.
+    // If the decision then completes (lastProcessed advances) the candle is not read again, so the row stays
+    // missing and CANDLE_AUDIT_FAILED is the record of that gap.
     if (confirmed && !state.auditedConfirmed && (await this.audit(state, state.revisedAfterConfirm ? "RECONFIRMED" : "CONFIRMED"))) state = { ...state, auditedConfirmed: true };
     await repo.setState(key, state);
     return confirmed;
