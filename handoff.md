@@ -17,7 +17,8 @@ CONSTRAINTS (verbatim / binding):
 - Reply in Turkish, short and plain. Branch `claude/handoff-continuation-4dg4ec` only. No model IDs in commits. Trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` + `Claude-Session: https://claude.ai/code/session_01RG8CDuBMqgAZoTr52bLSbw`.
 - Owner granted `mcp__hostinger__execute` (read-only VPS checks are fine; mutations still need per-action approval).
 
-## Latest (2026-12-08 ~22:35 UTC)
+## Latest (2026-12-08 ~22:50 UTC)
+- Controlled revision T1/T2/T3/S1 done (+ SEC-S1-01). See the PROGRESS.md top entry. Next: the owner's merge decision. NO merge, NO deploy.
 - Final e2e review done (PROGRESS.md top Decisions entry). Verdict approve-with-conditions: fix T1 + T3 (+ T2, S1 recommended) after owner approval, then merge recommendation. NO merge, NO deploy. r0-export on VPS is persistent (container 5f72eb8c359d, exited); do not delete/change without owner approval.
 
 ## Decisions today (details: PROGRESS.md "Decisions" top entries 2026-12-07; do not duplicate here)
