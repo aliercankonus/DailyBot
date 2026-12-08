@@ -5,3 +5,6 @@ dist
 *.log
 reports/
 __pycache__/
+
+# R0 raw data (owner 2026-12-08: never committed)
+raw.jsonl

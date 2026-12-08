@@ -59,8 +59,37 @@ Command once the file is here:
 ```
 python3 -I research/final_candle/r0_extract.py --dir RUN_DIR --out r0obs.json \
   --expect-raw-sha a546487023682cccc6e654010ce26ba7ffcd41bdbcd8f47b7667ca95095cd62b \
+  --expect-manifest-sha dad198de07b2056b6e52f777ded066689881c7fd2df95aeeb9342a242ff8d7ec \
   --expect "comparable=118,changed=116,close_changed=110,pairs=99565,pairs_false=0"
 npx tsx research/final_candle/r0replay.mts --in r0obs.json --out R0_FULL_REPLAY_RESULT.json
 ```
 
 Until this has run and passed, the R0 replay scope is **OPEN**.
+
+## Owner decision and conditions (2026-12-08)
+
+- The owner copies the four files from the VPS and uploads them here; no VPS action by agents. Merge waits for the R0 full replay.
+- Conditions:
+  1. No replay before the SHA256 values are verified: raw.jsonl and manifest.json against the independently recorded values, and the seal inside COMPLETED.
+  2. Manifest and completion marker verified: run_id, request count = raw.jsonl lines, exchangeinfo sha in the manifest, no STOPPED.
+  3. All 116 changed candles examined.
+  4. All nine fields compared.
+  5. The real `confirmStep` is used.
+  6. A single wrong confirmation makes the result FAIL.
+  7. The original R0 files are not changed.
+  8. Raw data is not added to git.
+- How the tooling enforces these:
+  - (1)(2): `verify_run()` in r0_extract.py, with both hashes required arguments; a failure stops with exit 2 before parsing.
+  - (3)(4)(5)(6): r0replay.mts. The verdict is FAIL on any wrong confirmation, with exit 1.
+  - (7): the files are only read, the output may not be inside the run directory, and the sha256 of every file is re-checked after the extraction.
+  - (8): the files stay in the session scratchpad, and `.gitignore` excludes `raw.jsonl`.
+- Rejection tests on mock runs (exit 2, nothing written): wrong raw sha; an output path inside the run directory; a raw.jsonl with an extra line (seal and count mismatch); a STOPPED marker present.
+- Decision order after the replay:
+  1. R0 full replay PASS.
+  2. Final security review and test check.
+  3. Separate merge approval.
+  4. GC paper deploy.
+  5. TS paper deploy.
+  6. A paper deploy.
+  7. Live delay cost evaluated on real data.
+- **A PASS does not mean FINALITY is proven and is not a real-money approval.**

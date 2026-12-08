@@ -9,8 +9,17 @@ Self-check before anything is written: the extraction must reproduce R0's sealed
 candles, candles with a change, candles whose close changed, two-read-rule pairs and false pairs). If a value
 differs, nothing is written and the exit code is 2. With --expect-raw-sha the raw.jsonl sha256 must match first.
 
-Usage: python3 -I research/final_candle/r0_extract.py --dir RUN_DIR --out FILE \
-         [--expect-raw-sha HEX] [--expect "comparable=118,changed=116,close_changed=110,pairs=99565,pairs_false=0"]
+Run verification before any parsing (owner 2026-12-08: no replay before the hashes are verified):
+  - manifest.json, raw.jsonl, exchangeinfo-raw.json and COMPLETED present; no STOPPED marker;
+  - sha256 of raw.jsonl and manifest.json equal the independently recorded values (--expect-raw-sha,
+    --expect-manifest-sha, both required) and the seal line inside COMPLETED;
+  - COMPLETED belongs to the manifest's run_id and its request count equals the raw.jsonl line count;
+  - exchangeinfo-raw.json sha256 equals the value in the manifest.
+The run directory is only read: the output may not be written inside it, and the sha256 of every file is
+re-checked after the extraction (unchanged originals).
+
+Usage: python3 -I research/final_candle/r0_extract.py --dir RUN_DIR --out FILE --expect-raw-sha HEX \
+         --expect-manifest-sha HEX [--expect "comparable=118,changed=116,close_changed=110,pairs=99565,pairs_false=0"]
 """
 import argparse
 import hashlib
@@ -36,6 +45,45 @@ def sha256(path):
         for b in iter(lambda: f.read(1 << 20), b""):
             h.update(b)
     return h.hexdigest()
+
+
+def verify_run(run_dir, raw_sha, manifest_sha):
+    """List of reasons the run directory must not be replayed (empty = verified)."""
+    bad = []
+    for f in ("manifest.json", "raw.jsonl", "exchangeinfo-raw.json", "COMPLETED"):
+        if not os.path.isfile(os.path.join(run_dir, f)):
+            bad.append("missing %s" % f)
+    if os.path.lexists(os.path.join(run_dir, "STOPPED")):
+        bad.append("STOPPED marker present (run did not complete)")
+    if bad:
+        return bad
+    got_raw, got_man = sha256(os.path.join(run_dir, "raw.jsonl")), sha256(os.path.join(run_dir, "manifest.json"))
+    print("raw.jsonl sha256 %s\nmanifest.json sha256 %s" % (got_raw, got_man))
+    if got_raw != raw_sha:
+        bad.append("raw.jsonl sha256 differs from the recorded value")
+    if got_man != manifest_sha:
+        bad.append("manifest.json sha256 differs from the recorded value")
+    m = json.load(open(os.path.join(run_dir, "manifest.json")))
+    t = open(os.path.join(run_dir, "COMPLETED"), encoding="utf-8").read().split()
+    try:
+        seal_m, seal_r, n_req = t[t.index("manifest_sha256") + 1], t[t.index("raw_sha256") + 1], int(t[t.index("requests") + 1])
+    except (ValueError, IndexError):
+        return bad + ["COMPLETED has no seal line / request count"]
+    if not t or t[0] != m.get("run_id"):
+        bad.append("COMPLETED belongs to another run (%s vs %s)" % (t[0] if t else None, m.get("run_id")))
+    if seal_m != got_man or seal_r != got_raw:
+        bad.append("COMPLETED seal does not match the files")
+    n_lines = sum(1 for line in open(os.path.join(run_dir, "raw.jsonl"), encoding="utf-8") if line.strip())
+    if n_req != n_lines:
+        bad.append("COMPLETED says %d requests, raw.jsonl has %d lines" % (n_req, n_lines))
+    if sha256(os.path.join(run_dir, "exchangeinfo-raw.json")) != (m.get("exchange_info") or {}).get("raw_sha256"):
+        bad.append("exchangeinfo-raw.json sha256 differs from the manifest")
+    print("COMPLETED: run %s, %d requests, seal %s" % (t[0], n_req, "matches" if not bad else "CHECK FAILED"))
+    return bad
+
+
+def dir_hashes(run_dir):
+    return {f: sha256(os.path.join(run_dir, f)) for f in sorted(os.listdir(run_dir)) if os.path.isfile(os.path.join(run_dir, f))}
 
 
 def extract(p, run_dir):
@@ -143,15 +191,19 @@ def main(argv=None):
     a = argparse.ArgumentParser()
     a.add_argument("--dir", required=True)
     a.add_argument("--out", required=True)
-    a.add_argument("--expect-raw-sha")
+    a.add_argument("--expect-raw-sha", required=True)
+    a.add_argument("--expect-manifest-sha", required=True)
     a.add_argument("--expect", help="comma list key=value that the extraction must reproduce")
     a = a.parse_args(argv)
-    raw = os.path.join(a.dir, "raw.jsonl")
-    got_sha = sha256(raw)
-    print("raw.jsonl sha256 %s" % got_sha)
-    if a.expect_raw_sha and got_sha != a.expect_raw_sha:
-        print("FAILED: raw.jsonl sha256 does not match the sealed value")
+    if os.path.commonpath([os.path.abspath(a.out), os.path.abspath(a.dir)]) == os.path.abspath(a.dir):
+        print("FAILED: --out may not be inside the run directory (originals are read-only)")
         return 2
+    before = dir_hashes(a.dir)
+    bad = verify_run(a.dir, a.expect_raw_sha, a.expect_manifest_sha)
+    if bad:
+        print("FAILED: run not verified, no replay: " + "; ".join(bad))
+        return 2
+    got_sha = before["raw.jsonl"]
     meta, stats, cands = extract(load_probe(), a.dir)
     print("extraction: %s" % json.dumps(stats, sort_keys=True))
     if a.expect:
@@ -161,7 +213,10 @@ def main(argv=None):
             print("FAILED: extraction does not reproduce the R0 result: " + "; ".join(bad))
             return 2
         print("self-check: reproduces %s" % a.expect)
-    json.dump({"meta": meta, "stats": stats, "rawSha256": got_sha, "candles": cands}, open(a.out, "w"))
+    if dir_hashes(a.dir) != before:
+        print("FAILED: a file in the run directory changed during the extraction")
+        return 2
+    json.dump({"meta": meta, "stats": stats, "rawSha256": got_sha, "manifestSha256": before["manifest.json"], "runFiles": before, "candles": cands}, open(a.out, "w"))
     print("written %s (%d candles)" % (a.out, len(cands)))
     return 0
 
