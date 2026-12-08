@@ -1,4 +1,4 @@
-# Handoff — DailyBot: R0 closed, final-candle fix next — updated 2026-12-08 ~20:30 UTC
+# Handoff — DailyBot: final-candle fix coded on branch, not deployed — updated 2026-12-08 ~22:00 UTC
 
 GOAL (verbatim, owner, Turkish):
 - "Bir sonraki karar noktamız R0 kapanış raporu."
@@ -33,7 +33,8 @@ CONSTRAINTS (verbatim / binding):
 - Dashboard https://srv1955523.hstgr.cloud open without login; data at `/api/overview` (host is on the session allowlist). fapi.binance.com returns 451 from the cloud session; research data via `python3 -I research/lib/fetch_data.py --out DIR --end 2026-11-01`.
 
 ## Next steps (ordered)
-1. Owner review of the R0 result (done 2026-12-08; INTEGRITY INCOMPLETE, FINALITY NOT PROVEN). Ask whether to remove the exited r0-probe project (VPS change).
+1. Final-candle fix: R1/R2 done on branch `claude/final-candle-confirm` (a33b443, 841280d; NOT deployed, not merged). Next: R2b/R3/R4 (A/GC/TS), `/e2e-code-review`, deploy only with approval (GC -> TS -> A). Details: FINAL_CANDLE_FIX_PLAN.md Revision 14, PROGRESS.md Decisions 2026-12-08.
+   - r0-probe project (exited) still on the VPS: removal not done (owner said no VPS operation in this phase). Full R0 replay needs raw.jsonl from the owner (no read-only file access).
 2. Final-candle fix design against Revision 13 (`docs/research/2026-12-gc-signal-check/FINAL_CANDLE_FIX_PLAN.md`): no decision on a forming candle, no rewrite of a provisional signal, no duplicate decision after restart, same semantics backtest/live, defined late-candle behaviour, replay test before deploy. Code/tests/security review/backtest; deploy only with approval.
 3. Accounting package (branch ac644e0..19c1fc2): old vs new comparison + read-only Binance recon, stop-link check, owner review.
 4. Mini Trade Intelligence, then Post-Crash research, then forward paper (PROGRESS.md "Current Execution Queue" 4-6).

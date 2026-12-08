@@ -436,3 +436,62 @@ Design is not final until the R0 result (2026-12-08). A passing R0 validates the
 4. Backtest and live handle candles with the same semantics.
 5. Behaviour for late / not-yet-final candles is defined explicitly.
 6. Before deploy: replay test over historical data.
+
+## Revision 14 — implementation on branch `claude/final-candle-confirm` (2026-12-08), NOT deployed
+
+Owner approvals (2026-12-08): design, R1/R2 coding on a separate branch, migration file on the branch (no
+live DB), read-only check of A's market-data source, read-only R0 raw replay. No VPS change, no deploy,
+real money closed. R0 stays INTEGRITY: INCOMPLETE / FINALITY: NOT PROVEN.
+
+**Rule** (`src/engine/candleConfirm.ts`): a candle is confirmed after two reads with an identical
+fingerprint of the nine kline fields (open, high, low, close, volume, quote volume, trades, taker buy base,
+taker buy quote); the later read >= 30 s after the close and >= 15 s after the END of the first read of the
+identical run, all in server time (`getClosedCandlesObserved`: server time read before the klines, plus the
+locally measured request duration as the upper bound). Any change restarts the run (A -> B -> A safe).
+
+**Engine lifecycle** (`Engine.onCandle` / `confirmCandle`):
+- No candle-driven decision (entry, strategy exit/time stop, trail, break-even, IN_POSITION row) before
+  confirmation; `lastProcessed` is not advanced while waiting.
+- Reconcile, protectOrClose, stop restore, EXIT/REDUCE obligations run before the candle work and never wait.
+  A pending reduction waits for the candle decision at most REDUCE_DEFER_MS (5 min, unchanged), so the
+  confirmation adds ~60-120 s of over-risk at most after a close, bounded.
+- Not confirmed 15 min after the close: CANDLE_UNCONFIRMED (audit + event), no decision; the exchange stop
+  keeps protecting. Entry: DATA_STALE gate unchanged (a late confirmation is not entered). In-position
+  decisions (time stop, trail) run when the candle confirms later, before the next candle.
+- A newer candle supersedes an unconfirmed one (SUPERSEDED, never decided). An older read is ignored.
+- State persisted in bot_state (`candleConfirm:<symbol>:<interval>`), validated on read (an inconsistent or
+  forged state is treated as none). Restart continues a pending run; a confirmed-but-undecided candle is
+  retried with the same deterministic client id.
+- Audit table `candle_confirmations` (schema.sql, IF NOT EXISTS, one engine per DB): statuses CONFIRMED,
+  UNCONFIRMED, SUPERSEDED, REVISED_AFTER_CONFIRM, RECONFIRMED; first/last payload + sha256, reads, changes,
+  delay. The CONFIRMED row is written before the state and retried until it succeeds. A change after
+  lastProcessed advanced is not observed (the engine no longer reads a decided candle).
+- Not a gate (cap 8 unchanged). Backtester unchanged. Weights engine (1d, paper-only donchian strategies,
+  not used by A/GC/TS) is out of scope.
+
+**A's market-data source** (read-only, no env read): A's recorded decision closes equal the R0 PROD
+(`fapi.binance.com`) values to the cent, including provisional versions. A therefore reads PROD, and R0
+applies to it. Live evidence of the defect: A decided on provisional closes at least 3 times in 2 days
+(BTC 4h 12-08 08:00 47841.80 at +1.8 s, final 47848.80; ETH 4h 12-08 08:00 1457.76 at +2.6 s, final
+1458.06; ETH 4h 12-07 04:00 1488.96 at +1.0 s, final 1488.97), all NO_SIGNAL (no trade affected).
+
+**R0 replay:** raw.jsonl is not reachable read-only from the session (no VPS file-read operation; a new
+container would be a VPS change). The replay uses the sealed run's analysis log: 14 hardest candles (most
+versions, +6.4 s changes, A->B->A, trades-only changes, A's two provisional 4h candles), close + trades only,
+at R0's own read times and at the engine cadence (60 s, every phase 0..59 s). Result: no confirmation of a
+provisional version; every decision equals the +600 s reference. Limits: two fields not all nine; 14 of 116
+changed candles; +60..+120 s unmeasured by R0.
+
+**Tests (2026-12-08):** 629 passed without Postgres, 659 with a local disposable Postgres 16 (new table,
+upsert, schema applied twice); typecheck clean. Mutation check: MIN_SETTLE_MS = 0 -> 17 failures,
+MIN_GAP_MS = 0 -> 3 failures. Legacy engine tests use `primed()` (simulated earlier read at +1 s through the
+real rule); confirmation tests do not.
+
+**Reviews:** security + code review of a33b443: no critical/major finding; minor findings fixed in 841280d
+(state validation, audit retry, RECONFIRMED, event dedupe, one-engine-per-DB documented).
+
+**Open (next stages, separate approvals):** R2b on historical action candles for A/GC/TS, R3 fragility,
+R4 entry-delay cost (backtest unchanged; live decisions ~1-2 min later may differ from old backtests, label
+pre-fix results "old candle standard"), full raw.jsonl replay if the owner provides the file
+(sha256 a546487023682cccc6e654010ce26ba7ffcd41bdbcd8f47b7667ca95095cd62b), /e2e-code-review before any merge,
+deploy GC paper -> TS -> A only with explicit approval.
