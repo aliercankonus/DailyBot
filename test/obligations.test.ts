@@ -182,6 +182,35 @@ describe("review 6238360 (security)", () => {
     expect(riskOf()).toBeLessThanOrEqual(planned * 1.25 + 1e-9); // the first tick after the close
   });
 
+  it("SEC-S1-01: a reduction whose row write fails skips that tick's candle work (no exit at a stale size, no spurious kill switch)", async () => {
+    at(signalIdx);
+    ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;
+    ex.reduceFills = [0.1, 1];
+    await engine.tick(); // reduction mostly unfilled
+    exitOn = allCandles[signalIdx + 1]!.openTime;
+    at(signalIdx + 1);
+    const update = repo.updatePosition.bind(repo);
+    let failNext = true;
+    repo.updatePosition = async (id, patch) => {
+      if (failNext && patch.quantity !== undefined) { failNext = false; throw new Error("db write failed"); }
+      return update(id, patch);
+    };
+    const before = ex.calls.length;
+    await engine.tick();
+    const orders = ex.calls.slice(before).filter((c) => c.startsWith("market"));
+    expect(orders).toHaveLength(1); // the reduction only; no exit sized from the stale row
+    expect(repo.events.map((e) => e.kind)).toContain("DB_WRITE_FAILED");
+    expect((await repo.getState<{ on: boolean }>("killSwitch"))?.on ?? false).toBe(false);
+    expect(ex.positions.BTCUSDT).toBeDefined();
+    // Next tick: reconcile adopts the exchange quantity, then the exit on that candle closes the rest.
+    ex.now += 60_000;
+    await engine.tick();
+    expect(ex.positions.BTCUSDT).toBeUndefined();
+    expect(repo.positions[0]!.status).toBe("CLOSED");
+    expect(repo.positions[0]!.exitReason).toBe("STRATEGY_EXIT");
+    expect((await repo.getState<{ on: boolean }>("killSwitch"))?.on ?? false).toBe(false);
+  });
+
   it("SEC-02 reduction and resized-stop client ids are deterministic per size", async () => {
     at(signalIdx);
     ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;

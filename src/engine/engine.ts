@@ -1339,17 +1339,22 @@ export class Engine {
     const patch: Partial<PositionRow> = pos.status === "CLOSED"
       ? { status: "CLOSED", exitPrice: pos.exitPrice, exitTime: pos.exitTime, exitReason: pos.exitReason, realizedPnl: pos.realizedPnl, fees: pos.fees }
       : { quantity: pos.quantity, riskAmount: pos.quantity * Math.abs(pos.entryPrice - pos.stop), stop: pos.stop, stopOrderId: pos.stopOrderId };
+    let unrecorded = false;
     if (pos.status === "CLOSED" || pos.quantity !== before.quantity || pos.stopOrderId !== before.stopOrderId) {
       try {
         await repo.updatePosition(pos.id, patch);
       } catch (e) {
+        unrecorded = true;
         await this.persistFailure(symbol, "risk reduction not recorded; reconcile adopts the exchange quantity", e);
       }
     }
-    if (pos.status === "CLOSED") { this.known.delete(symbol); return clear("REDUCE: position closed"); }
+    // The row lags the exchange (review SEC-S1-01): no candle work at a stale size this tick; the next
+    // reconcile adopts the exchange quantity first.
+    const after = async (why: string) => { await clear(why); return unrecorded ? { issue: this.issues.get(symbol) ?? why, skipCandle: true } : none; };
+    if (pos.status === "CLOSED") { this.known.delete(symbol); return after("REDUCE: position closed"); }
     if (riskOf() <= planned * RISK_TOLERANCE) {
       await this.event("info", "RISK_REDUCED", symbol, `reduced to risk ${riskOf().toFixed(2)} (planned ${planned.toFixed(2)})`);
-      return clear("REDUCE finished");
+      return after("REDUCE finished");
     }
     return { issue: `${above()} (reduction pending)`, skipCandle: true };
   }
