@@ -127,7 +127,8 @@ UPDATE pnl_corrections c
    AND p.realized_pnl IS NOT DISTINCT FROM c.old_pnl AND p.fees IS NOT DISTINCT FROM c.old_fees;
 
 -- Final-candle confirmation audit (src/engine/candleConfirm.ts): one row per candle the engine read after its
--- close; a candle-driven decision without a CONFIRMED row is an engine defect. Payloads are the nine kline
+-- close; a candle-driven decision without a CONFIRMED/RECONFIRMED row is an engine defect. One engine per
+-- database (as for lastProcessed): the key is not engine-scoped. Payloads are the nine kline
 -- fields (open, high, low, close, volume, quote volume, trades, taker buy base, taker buy quote).
 CREATE TABLE IF NOT EXISTS candle_confirmations (
   symbol              TEXT NOT NULL,

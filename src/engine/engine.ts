@@ -6,7 +6,7 @@
 import type { Candle, OpenPositionView, Side, Signal } from "../core/types.js";
 import type { CandleConfirmationRow, PositionRow, Repo } from "../db/repo.js";
 import { createHash } from "node:crypto";
-import { CONFIRM_METHOD, confirmStep, type ConfirmState } from "./candleConfirm.js";
+import { CONFIRM_METHOD, confirmStep, validConfirmState, type ConfirmState } from "./candleConfirm.js";
 import { closingSide, openingSide, type AccountBalance, type Exchange, type ExchangePosition, type Fill, type OrderRecord, type StopOrder, type StopRecord } from "../exchange/types.js";
 import { evaluateGates } from "../risk/gates.js";
 import { sizePosition } from "../risk/sizing.js";
@@ -953,14 +953,17 @@ export class Engine {
   private async confirmCandle(symbol: string, last: Candle, from: number, to: number): Promise<boolean> {
     const { cfg, repo } = this.d;
     const key = `candleConfirm:${symbol}:${cfg.interval}`;
-    const prev = await repo.getState<ConfirmState>(key);
+    const stored = await repo.getState<unknown>(key);
+    const prev = validConfirmState(stored) ? stored : null;
+    if (stored !== null && !prev) await this.warnOnce(`${key}:bad-state`, "CANDLE_STATE_INVALID", symbol, "stored confirmation state is inconsistent; confirmation starts over");
     const r = confirmStep(prev, symbol, cfg.interval, last, from, to);
-    if (r.kind === "INVALID") {
-      await this.event("warn", "CANDLE_READ_INVALID", symbol, `candle ${new Date(last.openTime).toISOString()} not confirmable: ${r.reason}`);
-      return false;
-    }
-    if (r.kind === "IGNORED_OLDER") {
-      await this.event("warn", "CANDLE_READ_OLDER", symbol, `read returned candle ${new Date(last.openTime).toISOString()}, older than the tracked ${new Date(prev!.openTime).toISOString()}; ignored`);
+    const at = new Date(last.openTime).toISOString();
+    if (r.kind === "INVALID" || r.kind === "IGNORED_OLDER") {
+      // Once per candle and reason (review a33b443: no event every tick). A read that stays unusable past the
+      // stale limit is reported like any unconfirmed candle; the state is not changed.
+      if (r.kind === "INVALID") await this.warnOnce(`${key}:${last.openTime}:invalid:${r.reason}`, "CANDLE_READ_INVALID", symbol, `candle ${at} not confirmable: ${r.reason}`);
+      else await this.warnOnce(`${key}:${last.openTime}:older`, "CANDLE_READ_OLDER", symbol, `read returned candle ${at}, older than the tracked ${new Date(prev!.openTime).toISOString()}; ignored`);
+      if (from - (last.closeTime + 1) > cfg.maxCandleDelayMs) await this.warnOnce(`${key}:${last.openTime}:unconfirmed`, "CANDLE_UNCONFIRMED", symbol, `candle ${at} not confirmed ${Math.round(cfg.maxCandleDelayMs / 60_000)} min after its close (unusable reads): no decision until it is; the exchange stop keeps protecting`);
       return false;
     }
     let state = r.state;
@@ -979,13 +982,24 @@ export class Engine {
       await this.audit(state, "UNCONFIRMED");
       await this.event("warn", "CANDLE_UNCONFIRMED", symbol, `candle ${new Date(last.openTime).toISOString()} not confirmed ${Math.round(cfg.maxCandleDelayMs / 60_000)} min after its close (${state.reads} reads, ${state.changes} changes): no decision until it is; the exchange stop keeps protecting`);
     }
+    // The CONFIRMED row is written before the state that records it, and retried on every confirmed read until
+    // it succeeds (review a33b443): a crash or failed write can no longer leave a decision without its row.
+    if (confirmed && !state.auditedConfirmed && (await this.audit(state, state.revisedAfterConfirm ? "RECONFIRMED" : "CONFIRMED"))) state = { ...state, auditedConfirmed: true };
     await repo.setState(key, state);
-    if (confirmed && r.newly) await this.audit(state, "CONFIRMED");
     return confirmed;
   }
 
+  /** In-memory dedupe of repeating diagnostics (a restart may repeat one once). */
+  private warned = new Set<string>();
+  private async warnOnce(dedupe: string, kind: string, symbol: string, message: string): Promise<void> {
+    if (this.warned.has(dedupe)) return;
+    if (this.warned.size > 1000) this.warned.clear();
+    this.warned.add(dedupe);
+    await this.event("warn", kind, symbol, message);
+  }
+
   /** Diagnostics: never blocks the tick; a failure is recorded as an event. */
-  private async audit(s: ConfirmState, status: CandleConfirmationRow["status"]): Promise<void> {
+  private async audit(s: ConfirmState, status: CandleConfirmationRow["status"]): Promise<boolean> {
     const hash = (p: number[]) => createHash("sha256").update(p.map(String).join("|")).digest("hex");
     try {
       await this.d.repo.recordCandleConfirmation({
@@ -994,8 +1008,10 @@ export class Engine {
         firstPayload: s.firstPayload, firstPayloadHash: hash(s.firstPayload), lastPayload: s.payload, lastPayloadHash: hash(s.payload),
         reads: s.reads, changes: s.changes, updatedAt: this.now(),
       });
+      return true;
     } catch (e) {
       await this.event("warn", "CANDLE_AUDIT_FAILED", s.symbol, `confirmation record of ${new Date(s.openTime).toISOString()} (${status}) not written: ${errMsg(e)}`);
+      return false;
     }
   }
 

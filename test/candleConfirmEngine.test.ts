@@ -236,6 +236,60 @@ describe("restart, retries, duplicates", () => {
   });
 });
 
+describe("review fixes (a33b443)", () => {
+  it("a forged stored state (confirmedAt without a real wait) is not trusted: confirmation starts over", async () => {
+    const engine = mk();
+    at(signalIdx, 1); await engine.tick();
+    const st = (await confirmState())!;
+    await repo.setState(`candleConfirm:${S}:4h`, { ...st, confirmedAt: st.runFrom });
+    at(signalIdx, 31); await engine.tick(); // would decide on a trusted forged state
+    expect(markets()).toHaveLength(0);
+    expect(kinds()).toContain("CANDLE_STATE_INVALID");
+    at(signalIdx, 91); await engine.tick();
+    expect(markets()).toHaveLength(1);
+  });
+
+  it("an unusable read warns once per candle, then once more as UNCONFIRMED after 15 min", async () => {
+    const engine = mk();
+    provisional = (c) => ({ ...withKlineFields(c), trades: undefined });
+    for (let s = 60; s <= 20 * 60; s += 60) { at(signalIdx, s); await engine.tick(); }
+    expect(kinds().filter((x) => x === "CANDLE_READ_INVALID")).toHaveLength(1);
+    expect(kinds().filter((x) => x === "CANDLE_UNCONFIRMED")).toHaveLength(1);
+    expect(markets()).toHaveLength(0);
+  });
+
+  it("a failed CONFIRMED audit write is retried on the next read; the decision is made once", async () => {
+    const real = repo.recordCandleConfirmation.bind(repo);
+    let fail = true;
+    repo.recordCandleConfirmation = async (c) => { if (fail) throw new Error("db down"); return real(c); };
+    const engine = mk();
+    ex.failMarket = true; // keep the candle unprocessed so it is read again
+    at(signalIdx, 60); await engine.tick();
+    at(signalIdx, 120); await engine.tick();
+    expect(repo.candleConfirmations).toHaveLength(0);
+    fail = false;
+    ex.failMarket = false;
+    at(signalIdx, 180); await engine.tick();
+    expect(repo.candleConfirmations.map((r) => r.status)).toEqual(["CONFIRMED"]);
+    expect(markets()).toHaveLength(1);
+  });
+
+  it("a change after confirmation (before the decision completed) is audited and re-confirmed as RECONFIRMED", async () => {
+    const engine = mk();
+    ex.failMarket = true;
+    at(signalIdx, 60); await engine.tick();
+    at(signalIdx, 120); await engine.tick(); // confirmed, entry failed: still unprocessed
+    provisional = (c) => ({ ...c, trades: (c.trades ?? 0) + 7 });
+    at(signalIdx, 180); await engine.tick();
+    expect(kinds()).toContain("CANDLE_REVISED_AFTER_CONFIRM");
+    expect(repo.candleConfirmations[0]!.status).toBe("REVISED_AFTER_CONFIRM");
+    ex.failMarket = false;
+    at(signalIdx, 240); await engine.tick();
+    expect(repo.candleConfirmations[0]!.status).toBe("RECONFIRMED");
+    expect(markets()).toHaveLength(1);
+  });
+});
+
 describe("candle that never stabilises", () => {
   it("no decision; UNCONFIRMED after 15 min; lastProcessed not advanced; the next candle is decided normally", async () => {
     const engine = mk();

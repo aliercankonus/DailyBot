@@ -53,8 +53,10 @@ export interface CandleConfirmationRow {
   interval: string;
   candleOpenTime: number;
   /** CONFIRMED; UNCONFIRMED = not confirmed within the stale limit (may still become CONFIRMED later);
-   *  SUPERSEDED = a newer candle closed before this one was confirmed; REVISED_AFTER_CONFIRM = changed after confirmation. */
-  status: "CONFIRMED" | "UNCONFIRMED" | "SUPERSEDED" | "REVISED_AFTER_CONFIRM";
+   *  SUPERSEDED = a newer candle closed before this one was confirmed; REVISED_AFTER_CONFIRM = changed after
+   *  confirmation but before the decision was completed (retry window); RECONFIRMED = confirmed again after such a
+   *  change. A change after lastProcessed advanced is not observed (the engine stops reading a decided candle). */
+  status: "CONFIRMED" | "UNCONFIRMED" | "SUPERSEDED" | "REVISED_AFTER_CONFIRM" | "RECONFIRMED";
   method: string;
   /** Server time (lower bound) of the first read after the close. */
   firstObservedAt: number;

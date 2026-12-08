@@ -81,6 +81,17 @@ describe("confirmStep", () => {
     expect(confirmStep(st, "ETHUSDT", "1h", k(), BOUNDARY + 40_000, BOUNDARY + 40_000).kind).toBe("STARTED");
     expect(confirmStep(st, "BTCUSDT", "4h", k(), BOUNDARY + 40_000, BOUNDARY + 40_000).kind).toBe("STARTED");
   });
+  it("stored state is validated: inconsistent state is treated as none", () => {
+    const st = run([{ c: k(), t: 1000 }]).st!;
+    // forged confirmation without the wait
+    expect(confirmStep({ ...st, confirmedAt: st.runFrom }, "BTCUSDT", "1h", k(), BOUNDARY + 2000, BOUNDARY + 2000).kind).toBe("STARTED");
+    // fingerprint not matching its payload, missing fields, wrong types
+    expect(confirmStep({ ...st, fingerprint: "x" }, "BTCUSDT", "1h", k(), BOUNDARY + 40_000, BOUNDARY + 40_000).kind).toBe("STARTED");
+    expect(confirmStep({ ...st, runTo: undefined } as unknown as ConfirmState, "BTCUSDT", "1h", k(), BOUNDARY + 40_000, BOUNDARY + 40_000).kind).toBe("STARTED");
+    expect(confirmStep({ ...st, openTime: "1" } as unknown as ConfirmState, "BTCUSDT", "1h", k(), BOUNDARY + 40_000, BOUNDARY + 40_000).kind).toBe("STARTED");
+    // a valid state still confirms
+    expect(confirmStep(st, "BTCUSDT", "1h", k(), BOUNDARY + 40_000, BOUNDARY + 40_000).kind).toBe("CONFIRMED");
+  });
   it("candlePayload needs all nine fields", () => {
     expect(candlePayload(k())).toHaveLength(9);
     expect(candlePayload(k({ takerBuyQuoteVolume: undefined }))).toBeNull();
