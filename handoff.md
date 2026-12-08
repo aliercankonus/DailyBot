@@ -1,4 +1,4 @@
-# Handoff — DailyBot: R0 running, final-candle fix next — updated 2026-12-07 ~14:30 UTC
+# Handoff — DailyBot: R0 closed, final-candle fix next — updated 2026-12-08 ~20:30 UTC
 
 GOAL (verbatim, owner, Turkish):
 - "Bir sonraki karar noktamız R0 kapanış raporu."
@@ -26,15 +26,14 @@ CONSTRAINTS (verbatim / binding):
 - Reuse-first rule added to CLAUDE.md.
 
 ## Current state (2026-12-07 ~14:10 UTC)
-- R0: run `20261206T195454Z-a0b5205a`, container r0-probe-r0-1 up ~19 h, no errors, network traffic still growing; START manifest sha256 `dad198de07b2056b6e52f777ded066689881c7fd2df95aeeb9342a242ff8d7ec`; ends ~2026-12-08 20:05 UTC, then the container runs `analyze --out r0-run-20261206` itself. Output on host `/docker/r0-probe/data/r0-run-20261206`.
+- R0 CLOSED 2026-12-08 19:10 UTC (container exited 0). Manifest sha == start dad198de…; raw a5464870…; METHOD PRODUCTION; INTEGRITY INCOMPLETE (BTC/ETH 1h 12-08 06:00 no valid +600 s reference); last differing read median 3.4 s / max 6.4 s, none >= 10 s; two-read rule 0 differing pairs. FINALITY NOT PROVEN. Full numbers: PROGRESS.md Decisions 2026-12-08. Output `/docker/r0-probe/data/r0-run-20261206`; project r0-probe still exists (removal = VPS change, approval).
 - VPS 1955523, project `dailybot` on image 57591eb (rollback `IMAGE_TAG=0496ae9506854ff6c8c208c9fd55e6a62a29a2cf`). Branch engine/accounting/backup work NOT deployed.
 - A (testnet): equity 5197.08 (start 5000, +3.9%), dayStart 5213.06, peak 5338.37, DD 2.6%, 5 closed trades, no open position. Last decisions: no signal (price ~14% above 20-bar low 40797; ATR 4.2% > 3% gate; funding gate blocked short at 08:00). GC/TS paper 575 each, no trades (no EMA cross; TS momentum -0.56 < 0.6). Kill switch off.
 - Wallet reconciliation 2026-12-07 22:56 UTC MATCHED (residual 0.0000, covers the BTC close). Offline strict check on the BTC evidence passes arithmetic; stop link not provable (test/tradeEvidenceBtc1207.test.ts). Stop-link open point (stop row NEW / actualOrderId none although the exit fill carries the stop's clientAlgoId) belongs to the accounting package.
-- Reminder trigger `trig_016gWA5qaXF3mcJyuT8tcQBo` fires into this session at 2026-12-08T20:20Z for the R0 report.
 - Dashboard https://srv1955523.hstgr.cloud open without login; data at `/api/overview` (host is on the session allowlist). fapi.binance.com returns 451 from the cloud session; research data via `python3 -I research/lib/fetch_data.py --out DIR --end 2026-11-01`.
 
 ## Next steps (ordered)
-1. After 2026-12-08 20:05 UTC: `vps_docker_logs` project `r0-probe`. Report (Turkish): COMPLETED line (manifest_sha256 / raw_sha256), manifest sha == start `dad198de…`, `METHOD: PRODUCTION`, `INTEGRITY: PASS`, kline change delay after close, 30/15 two-read rule. If logs are truncated, ask before any new container. State FINALITY NOT PROVEN, not a deploy approval. Record in PROGRESS.md. Removing the r0-probe project afterwards is a VPS change (approval).
+1. Owner review of the R0 result (done 2026-12-08; INTEGRITY INCOMPLETE, FINALITY NOT PROVEN). Ask whether to remove the exited r0-probe project (VPS change).
 2. Final-candle fix design against Revision 13 (`docs/research/2026-12-gc-signal-check/FINAL_CANDLE_FIX_PLAN.md`): no decision on a forming candle, no rewrite of a provisional signal, no duplicate decision after restart, same semantics backtest/live, defined late-candle behaviour, replay test before deploy. Code/tests/security review/backtest; deploy only with approval.
 3. Accounting package (branch ac644e0..19c1fc2): old vs new comparison + read-only Binance recon, stop-link check, owner review.
 4. Mini Trade Intelligence, then Post-Crash research, then forward paper (PROGRESS.md "Current Execution Queue" 4-6).
