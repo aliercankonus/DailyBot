@@ -10,7 +10,7 @@ CONSTRAINTS (verbatim / binding):
 - "Hayır commüt ve push yasak degil, deploy yasak. Bu sekilde kaydet" — commit/push to the working branch allowed; deploy, main merge, VPS/container change, strategy activation, risk-limit change, real money each need separate explicit approval (CLAUDE.md → Authority is the single source).
 - "R0'ın çalıştırılması finality kanıtı değildir." / "R0 sonucu başarılı olsa bile bu, canlı sisteme deploy onayı değildir."
 - "3 ATR’yi değiştirmemek kadar, yeterli veri oluşana kadar tekrar tekrar optimize etmemek de önemli."
-- 30 design docs added during the freeze are PARKED / NOT REVIEWED (`docs/architecture/PARKED.md`); do not cite them, do not add Wave documents.
+- The 72 doc commits of 2026-12-07 evening (authorization/'Wave' design) were removed on 2026-12-08 (history 6a9e261..7196825); do not recreate them; no Wave documents.
 - Platform design FROZEN until Stage 0 closes: no new architecture sections, fixes only. Do not re-record a decision the existing docs already cover.
 - Reuse first (CLAUDE.md): check repo/PROGRESS (incl. failed research), installed skills, public repos before building anything.
 - Secrets: never print/commit Binance keys, Telegram token, POSTGRES_PASSWORD, API_TOKEN, DASHBOARD_PASSWORD, B2/backup keys. Do not read the dailybot project env (`vps_docker_get`) without explicit approval for that action. Only SELECT SQL. Do not touch positions/stops, kill switch, funds, `.env`, `data/`, `.claude/`.
@@ -38,7 +38,7 @@ CONSTRAINTS (verbatim / binding):
 2. Final-candle fix design against Revision 13 (`docs/research/2026-12-gc-signal-check/FINAL_CANDLE_FIX_PLAN.md`): no decision on a forming candle, no rewrite of a provisional signal, no duplicate decision after restart, same semantics backtest/live, defined late-candle behaviour, replay test before deploy. Code/tests/security review/backtest; deploy only with approval.
 3. Accounting package (branch ac644e0..19c1fc2): old vs new comparison + read-only Binance recon, stop-link check, owner review.
 4. Mini Trade Intelligence, then Post-Crash research, then forward paper (PROGRESS.md "Current Execution Queue" 4-6).
-Independent of steps 1–4: external backup/restore can proceed when the owner provides bucket/keys. The real VPS restore still requires a separately approved procedure and explicit owner approval; it does not change the ordered execution sequence.
+5. Backup real restore when the owner provides bucket/keys.
 
 ## Artifacts
 - PROGRESS.md: "Decisions" (top) and "Current Execution Queue" are current.
