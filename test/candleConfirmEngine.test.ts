@@ -1,6 +1,6 @@
 // Final-candle confirmation inside the engine (R1/R2, 2026-12-08). These tests do NOT use primed(): every
 // read is a real engine tick. Times are server times after the candle close ("+Ns").
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Candle } from "../src/core/types.js";
 import { MemoryRepo } from "../src/db/repo.js";
 import { Engine, type EngineConfig } from "../src/engine/engine.js";
@@ -233,6 +233,59 @@ describe("restart, retries, duplicates", () => {
     at(signalIdx, 120); await engine.tick();
     expect(markets()).toHaveLength(1);
     expect(kinds()).toContain("CANDLE_AUDIT_FAILED");
+  });
+});
+
+describe("audit failure counters (owner 2026-12-08)", () => {
+  const statsKey = `candleAuditStats:${S}:4h`;
+  it("every confirmation-record write and failure is counted in bot_state and logged to stderr", async () => {
+    const real = repo.recordCandleConfirmation.bind(repo);
+    let fail = true;
+    repo.recordCandleConfirmation = async (c) => { if (fail) throw new Error("db down"); return real(c); };
+    const errs: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((m: unknown) => { errs.push(String(m)); });
+    try {
+      const engine = mk();
+      at(signalIdx, 60); await engine.tick();
+      at(signalIdx, 120); await engine.tick();
+      expect(markets()).toHaveLength(1);
+      expect(await repo.getState(statsKey)).toEqual({ attempts: 1, failures: 1, lastFailureAt: ex.now });
+      expect(errs.some((e) => e.includes("CANDLE_AUDIT_FAILED"))).toBe(true);
+      fail = false;
+      at(signalIdx + 1, 60); await engine.tick();
+      at(signalIdx + 1, 120); await engine.tick();
+      const st = await repo.getState<{ attempts: number; failures: number }>(statsKey);
+      expect(st!.failures).toBe(1);
+      expect(st!.attempts).toBeGreaterThanOrEqual(2);
+    } finally { spy.mockRestore(); }
+  });
+
+  it("counts made while the counter write fails are kept in memory and added later, not lost", async () => {
+    repo.recordCandleConfirmation = async () => { throw new Error("db down"); };
+    const realSet = repo.setState.bind(repo);
+    let failStats = true;
+    repo.setState = async (k, v) => { if (failStats && k === statsKey) throw new Error("db down"); return realSet(k, v); };
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const engine = mk();
+      at(signalIdx, 60); await engine.tick();
+      at(signalIdx, 120); await engine.tick();
+      expect(await repo.getState(statsKey)).toBeNull();
+      failStats = false;
+      at(signalIdx + 1, 60); await engine.tick();
+      at(signalIdx + 1, 120); await engine.tick();
+      const st = await repo.getState<{ attempts: number; failures: number }>(statsKey);
+      expect(st!.failures).toBe(2);
+      expect(st!.attempts).toBe(2);
+    } finally { spy.mockRestore(); }
+  });
+
+  it("counters continue from the stored value after a restart", async () => {
+    await repo.setState(statsKey, { attempts: 10, failures: 3, lastFailureAt: 5 });
+    const engine = mk();
+    at(signalIdx, 60); await engine.tick();
+    at(signalIdx, 120); await engine.tick();
+    expect(await repo.getState(statsKey)).toEqual({ attempts: 11, failures: 3, lastFailureAt: 5 });
   });
 });
 

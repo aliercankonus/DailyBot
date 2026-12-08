@@ -113,3 +113,12 @@ export function confirmStep(prev: ConfirmState | null | undefined, symbol: strin
   const state: ConfirmState = { ...mine, reads: mine.reads + 1, confirmedAt: ok ? from : null };
   return ok ? { kind: "CONFIRMED", state, newly: true } : { kind: "WAITING", state };
 }
+
+/** Cumulative confirmation-record write counters of one symbol (bot_state `candleAuditStats:<sym>:<iv>`). */
+export interface AuditStats { attempts: number; failures: number; lastFailureAt: number | null }
+export function validAuditStats(x: unknown): x is AuditStats {
+  if (typeof x !== "object" || x === null) return false;
+  const o = x as Record<string, unknown>;
+  const n = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+  return n(o.attempts) && n(o.failures) && (o.failures as number) <= (o.attempts as number) && (o.lastFailureAt === null || n(o.lastFailureAt));
+}

@@ -6,7 +6,7 @@
 import type { Candle, OpenPositionView, Side, Signal } from "../core/types.js";
 import type { CandleConfirmationRow, PositionRow, Repo } from "../db/repo.js";
 import { createHash } from "node:crypto";
-import { CONFIRM_METHOD, confirmStep, validConfirmState, type ConfirmState } from "./candleConfirm.js";
+import { CONFIRM_METHOD, confirmStep, validAuditStats, validConfirmState, type AuditStats, type ConfirmState } from "./candleConfirm.js";
 import { closingSide, openingSide, type AccountBalance, type Exchange, type ExchangePosition, type Fill, type OrderRecord, type StopOrder, type StopRecord } from "../exchange/types.js";
 import { evaluateGates } from "../risk/gates.js";
 import { sizePosition } from "../risk/sizing.js";
@@ -988,7 +988,43 @@ export class Engine {
     // missing and CANDLE_AUDIT_FAILED is the record of that gap.
     if (confirmed && !state.auditedConfirmed && (await this.audit(state, state.revisedAfterConfirm ? "RECONFIRMED" : "CONFIRMED"))) state = { ...state, auditedConfirmed: true };
     await repo.setState(key, state);
+    await this.flushAuditStats(symbol);
     return confirmed;
+  }
+
+  /**
+   * Cumulative count of confirmation-record writes and failures per symbol, persisted in bot_state
+   * `candleAuditStats:<symbol>:<interval>` (owner 2026-12-08: audit failures may not block, but their number and
+   * rate must be measured, never silently lost). Increments made while the database is unreachable stay in
+   * memory and are added on the next successful write; only a process exit before that loses them, and each
+   * failure is also written to stderr (container log).
+   */
+  private auditStats = new Map<string, { base: AuditStats | null; delta: AuditStats }>();
+  private statsFor(symbol: string) {
+    let s = this.auditStats.get(symbol);
+    if (!s) { s = { base: null, delta: { attempts: 0, failures: 0, lastFailureAt: null } }; this.auditStats.set(symbol, s); }
+    return s;
+  }
+  private async flushAuditStats(symbol: string): Promise<void> {
+    const s = this.statsFor(symbol);
+    if (s.delta.attempts === 0 && s.base !== null) return;
+    const key = `candleAuditStats:${symbol}:${this.d.cfg.interval}`;
+    try {
+      if (s.base === null) {
+        const stored = await this.d.repo.getState<unknown>(key);
+        s.base = validAuditStats(stored) ? stored : { attempts: 0, failures: 0, lastFailureAt: null };
+        if (stored !== null && !validAuditStats(stored)) await this.warnOnce(`${key}:bad`, "CANDLE_STATE_INVALID", symbol, "stored audit counters are inconsistent; counting restarts from 0");
+      }
+      const next: AuditStats = {
+        attempts: s.base.attempts + s.delta.attempts, failures: s.base.failures + s.delta.failures,
+        lastFailureAt: s.delta.lastFailureAt ?? s.base.lastFailureAt,
+      };
+      await this.d.repo.setState(key, next);
+      s.base = next;
+      s.delta = { attempts: 0, failures: 0, lastFailureAt: null };
+    } catch (e) {
+      if (s.delta.attempts > 0) console.error(JSON.stringify({ level: "error", msg: "candle audit counters not persisted (kept in memory)", symbol, pending: s.delta, error: errMsg(e) }));
+    }
   }
 
   /** In-memory dedupe of repeating diagnostics (a restart may repeat one once). */
@@ -1010,8 +1046,12 @@ export class Engine {
         firstPayload: s.firstPayload, firstPayloadHash: hash(s.firstPayload), lastPayload: s.payload, lastPayloadHash: hash(s.payload),
         reads: s.reads, changes: s.changes, updatedAt: this.now(),
       });
+      this.statsFor(s.symbol).delta.attempts++;
       return true;
     } catch (e) {
+      const st = this.statsFor(s.symbol).delta;
+      st.attempts++; st.failures++; st.lastFailureAt = this.now();
+      console.error(JSON.stringify({ level: "warn", msg: "CANDLE_AUDIT_FAILED", symbol: s.symbol, candleOpenTime: s.openTime, status, error: errMsg(e) }));
       await this.event("warn", "CANDLE_AUDIT_FAILED", s.symbol, `confirmation record of ${new Date(s.openTime).toISOString()} (${status}) not written: ${errMsg(e)}`);
       return false;
     }

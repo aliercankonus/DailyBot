@@ -1,0 +1,89 @@
+{
+ "delta": 0.001,
+ "readsAfterClose": [
+  "+1 s (provisional in N)",
+  "+61 s",
+  "+121 s"
+ ],
+ "A": {
+  "strategy": "trendlvfcd+timestop+befee",
+  "interval": "4h",
+  "tradesSimulated": 408,
+  "baselineTrades": 408,
+  "closesProcessed": 5905,
+  "referenceActions": {
+   "entries": 367,
+   "strategyExits": 62,
+   "stopOrders": 2775,
+   "exchangeStopTriggers": 297,
+   "closesWith": {
+    "entry": 367,
+    "strategyExit": 62,
+    "stopMove": 2775
+   }
+  },
+  "injectedRunsMismatchingReference": 0,
+  "examples": [],
+  "sameActionsOnlyCloseIdTimeDiffers": 124,
+  "injectedRunsCompared": 816,
+  "oldRuleWouldDiffer": {
+   "closesChecked": 11810,
+   "differ": 73
+  },
+  "seconds": 21
+ },
+ "GC": {
+  "strategy": "gcross1h+be2",
+  "interval": "1h",
+  "tradesSimulated": 570,
+  "baselineTrades": 570,
+  "closesProcessed": 71498,
+  "referenceActions": {
+   "entries": 591,
+   "strategyExits": 152,
+   "stopOrders": 810,
+   "exchangeStopTriggers": 408,
+   "closesWith": {
+    "entry": 591,
+    "strategyExit": 152,
+    "stopMove": 810
+   }
+  },
+  "injectedRunsMismatchingReference": 0,
+  "examples": [],
+  "sameActionsOnlyCloseIdTimeDiffers": 304,
+  "injectedRunsCompared": 1140,
+  "oldRuleWouldDiffer": {
+   "closesChecked": 142996,
+   "differ": 74
+  },
+  "seconds": 126
+ },
+ "TS": {
+  "strategy": "tsmom4h",
+  "interval": "4h",
+  "tradesSimulated": 267,
+  "baselineTrades": 267,
+  "closesProcessed": 10769,
+  "referenceActions": {
+   "entries": 270,
+   "strategyExits": 249,
+   "stopOrders": 270,
+   "exchangeStopTriggers": 18,
+   "closesWith": {
+    "entry": 270,
+    "strategyExit": 249,
+    "stopMove": 270
+   }
+  },
+  "injectedRunsMismatchingReference": 0,
+  "examples": [],
+  "sameActionsOnlyCloseIdTimeDiffers": 498,
+  "injectedRunsCompared": 534,
+  "oldRuleWouldDiffer": {
+   "closesChecked": 21538,
+   "differ": 91
+  },
+  "seconds": 16
+ }
+}

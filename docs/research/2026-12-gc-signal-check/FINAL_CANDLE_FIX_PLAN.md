@@ -497,3 +497,7 @@ R4 entry-delay cost (backtest unchanged; live decisions ~1-2 min later may diffe
 pre-fix results "old candle standard"), full raw.jsonl replay if the owner provides the file
 (sha256 a546487023682cccc6e654010ce26ba7ffcd41bdbcd8f47b7667ca95095cd62b), /e2e-code-review before any merge,
 deploy GC paper -> TS -> A only with explicit approval.
+
+## Revision 15 — R2b / R3 / R4 and audit counters (2026-12-08), NOT deployed
+
+Results, method and the merge recommendation: `R2B_R3_R4_REPORT.md` (same folder). Code change in this revision: confirmation-record write attempts and failures are counted per symbol in bot_state `candleAuditStats:<symbol>:<interval>` and each failure is logged to stderr (owner: audit failures must not block but must be measured). R0 status and the open replay scope are unchanged.
