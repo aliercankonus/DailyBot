@@ -2,7 +2,8 @@
 # The image is built and pushed to GHCR by .github/workflows/ci.yml on every push to main.
 # Required project environment: POSTGRES_PASSWORD, API_TOKEN. Everything else has safe defaults
 # (MODE=paper: live public market data, simulated account, no API keys).
-# Before testnet/live, pin IMAGE_TAG to a commit sha tag (see .env.example).
+# IMAGE_TAG is REQUIRED (owner 2026-12-08, review D1): a full commit sha tag. Compose refuses to start
+# without it, so an Update or recreate can never silently follow the :main tag CI pushes on every merge.
 #
 # Port 8080 on this VPS belongs to signal-desk; this project's APIs use 127.0.0.1:8081 (engine A),
 # 8082 (engine-st = GC) and 8083 (engine-gls = TS).
@@ -14,7 +15,7 @@
 # engine only, API_TOKEN to the api only, and research gets nothing secret.
 
 x-node: &node
-  image: ghcr.io/aliercankonus/dailybot:${IMAGE_TAG:-main}
+  image: ghcr.io/aliercankonus/dailybot:${IMAGE_TAG:?IMAGE_TAG must be set to a commit sha (no :main fallback)}
   read_only: true
   tmpfs: [/tmp]
   cap_drop: [ALL]
