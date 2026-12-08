@@ -1,0 +1,20 @@
+# R0 48 h run as a separate Docker project "r0-probe" on the VPS (does not touch the "dailybot" project).
+# Downloads r0_probe.py at commit 9e91f7d, stops unless the sha256 matches, runs without --base, then analyzes.
+# Output: /docker/r0-probe/data/r0-run-20261206 on the host. The manifest sha (stderr) and the COMPLETED line
+# are in the container logs. Approved by the owner 2026-12-06; creating the project was blocked in the session.
+services:
+  r0:
+    image: python:3.13-slim
+    restart: "no"
+    mem_limit: 256m
+    working_dir: /r0
+    volumes:
+      - ./data:/r0
+    command:
+      - sh
+      - -c
+      - >-
+        python3 -I -c "import urllib.request;open('r0_probe.py','wb').write(urllib.request.urlopen('https://raw.githubusercontent.com/aliercankonus/DailyBot/9e91f7de8ee27825a5d41c1281bb1df4fc71a1c6/docs/research/2026-12-gc-signal-check/scripts/r0/r0_probe.py',timeout=60).read())"
+        && echo '8900b26b14efa3cbea279279ca4b946d80813774eea372a9605a18915015885a  r0_probe.py' | sha256sum -c -
+        && { python3 -I r0_probe.py run --out r0-run-20261206 --hours 48; echo run-finished;
+        python3 -I r0_probe.py analyze --out r0-run-20261206; echo analyze-finished; }

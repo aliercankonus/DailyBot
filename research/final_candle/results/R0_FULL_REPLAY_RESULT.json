@@ -1,0 +1,2293 @@
+{
+ "kind": "R0_FULL_REPLAY",
+ "timeScale": 1,
+ "rule": {
+  "settleMs": 30000,
+  "gapMs": 15000
+ },
+ "runId": "20261206T195454Z-a0b5205a",
+ "rawSha256": "a546487023682cccc6e654010ce26ba7ffcd41bdbcd8f47b7667ca95095cd62b",
+ "extractionStats": {
+  "candles": 120,
+  "no_reference": 2,
+  "insufficient": 0,
+  "changed": 116,
+  "close_changed": 110,
+  "pairs": 99565,
+  "pairs_false": 0,
+  "comparable": 118
+ },
+ "comparableCandles": 118,
+ "candlesWithAChange": 116,
+ "fieldsChangedInCandles": {
+  "close": 110,
+  "volume": 116,
+  "quoteVolume": 116,
+  "trades": 116,
+  "takerBuyVolume": 116,
+  "takerBuyQuoteVolume": 116,
+  "low": 2
+ },
+ "stringOnlyDifferences": 0,
+ "notComparable": [
+  "BTCUSDT 1h 2026-12-08T06:00:00.000Z NO_REFERENCE",
+  "ETHUSDT 1h 2026-12-08T06:00:00.000Z NO_REFERENCE"
+ ],
+ "modeA_R0Reads": {
+  "confirmed": 118,
+  "neverConfirmed": 0,
+  "confirmedWrong": 0,
+  "wrongByField": {},
+  "revisedAfterConfirm": 0,
+  "confirmDelayS": {
+   "median": 30.129,
+   "p90": 30.133,
+   "max": 31.697
+  },
+  "examples": []
+ },
+ "modeB_EngineCadence": {
+  "runs": 7080,
+  "confirmed": 7080,
+  "confirmedWrong": 0,
+  "candlesWithWrong": [],
+  "wrongByField": {},
+  "revisedAfterConfirm": 0,
+  "confirmDelayS": {
+   "median": 94,
+   "p90": 118,
+   "max": 128
+  }
+ },
+ "INTEGRITY": "PASS (uploaded files matched the sealed hashes, COMPLETED seal and counts; checked by r0_extract.py before extraction)",
+ "REPLAY": "PASS: no confirmation differs from the reference in any of the nine fields",
+ "FINALITY": "NOT PROVEN (the reference is R0's +600 s read; nothing after it is visible; a replay PASS does not change this)",
+ "r0AnalysisIntegrity": "unchanged from the sealed R0 analysis: INCOMPLETE (2 candles without a valid +600 s reference, not comparable)",
+ "note": "The reference is R0's +600 s read; it is not proof of finality. Versions between R0's read slots are not visible.",
+ "perCandle": [
+  {
+   "candle": "BTCUSDT 1h 2026-12-06T19:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.127,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-06T19:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.128,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 4h 2026-12-06T16:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.128,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 4h 2026-12-06T16:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.127,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-06T20:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.119,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-06T20:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.118,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-06T21:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.12,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-06T21:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.12,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-06T22:00:00.000Z",
+   "reads": 58,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.131,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-06T22:00:00.000Z",
+   "reads": 59,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume",
+    "close"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.132,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-06T23:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.132,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-06T23:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.133,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 4h 2026-12-06T20:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume",
+    "close"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.133,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 4h 2026-12-06T20:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.133,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T00:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.131,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T00:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.132,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T01:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T01:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T02:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T02:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T03:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T03:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 4h 2026-12-07T00:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 4h 2026-12-07T00:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T04:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T04:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T05:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.131,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T05:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T06:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.122,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T06:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.121,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T07:00:00.000Z",
+   "reads": 58,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T07:00:00.000Z",
+   "reads": 57,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 4h 2026-12-07T04:00:00.000Z",
+   "reads": 58,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 4h 2026-12-07T04:00:00.000Z",
+   "reads": 58,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T08:00:00.000Z",
+   "reads": 58,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.131,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T08:00:00.000Z",
+   "reads": 59,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T09:00:00.000Z",
+   "reads": 61,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume",
+    "close"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T09:00:00.000Z",
+   "reads": 61,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume",
+    "close"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T10:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.12,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T10:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "close",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.12,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T11:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.132,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T11:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume",
+    "close"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.132,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 4h 2026-12-07T08:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 4h 2026-12-07T08:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.132,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T12:00:00.000Z",
+   "reads": 60,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.133,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T12:00:00.000Z",
+   "reads": 60,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.134,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T13:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume",
+    "close"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T13:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T14:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.122,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T14:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume",
+    "close"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.123,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T15:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.106,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T15:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.106,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 4h 2026-12-07T12:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.107,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 4h 2026-12-07T12:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.107,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T16:00:00.000Z",
+   "reads": 59,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T16:00:00.000Z",
+   "reads": 58,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.128,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T17:00:00.000Z",
+   "reads": 61,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T17:00:00.000Z",
+   "reads": 61,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T18:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.122,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T18:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.122,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T19:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.127,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T19:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.127,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 4h 2026-12-07T16:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.127,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 4h 2026-12-07T16:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.126,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T20:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.128,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T20:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T21:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.128,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T21:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.128,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T22:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.139,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T22:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.14,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-07T23:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.128,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-07T23:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.128,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 4h 2026-12-07T20:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.128,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 4h 2026-12-07T20:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.127,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T00:00:00.000Z",
+   "reads": 59,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.123,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T00:00:00.000Z",
+   "reads": 58,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 31.697,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T01:00:00.000Z",
+   "reads": 61,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.118,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T01:00:00.000Z",
+   "reads": 61,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.119,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T02:00:00.000Z",
+   "reads": 54,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.128,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T02:00:00.000Z",
+   "reads": 55,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T03:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.133,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T03:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.131,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 4h 2026-12-08T00:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.132,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 4h 2026-12-08T00:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.132,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T04:00:00.000Z",
+   "reads": 57,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.529,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T04:00:00.000Z",
+   "reads": 58,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.529,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T05:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.12,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T05:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.121,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T07:00:00.000Z",
+   "reads": 57,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "close",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.115,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T07:00:00.000Z",
+   "reads": 55,
+   "fieldsThatChanged": [],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.114,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 4h 2026-12-08T04:00:00.000Z",
+   "reads": 56,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.114,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 4h 2026-12-08T04:00:00.000Z",
+   "reads": 57,
+   "fieldsThatChanged": [],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.115,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T08:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.117,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T08:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume",
+    "close"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.118,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T09:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.134,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T09:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.135,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T10:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T10:00:00.000Z",
+   "reads": 62,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T11:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T11:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.128,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 4h 2026-12-08T08:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 4h 2026-12-08T08:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T12:00:00.000Z",
+   "reads": 54,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.132,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T12:00:00.000Z",
+   "reads": 54,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.131,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T13:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.129,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T13:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T14:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.136,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T14:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.134,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T15:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "low",
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T15:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.131,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 4h 2026-12-08T12:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "low",
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.131,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 4h 2026-12-08T12:00:00.000Z",
+   "reads": 64,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.131,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T16:00:00.000Z",
+   "reads": 60,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.102,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T16:00:00.000Z",
+   "reads": 60,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.101,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T17:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.133,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T17:00:00.000Z",
+   "reads": 63,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.133,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T18:00:00.000Z",
+   "reads": 61,
+   "fieldsThatChanged": [
+    "close",
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.13,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T18:00:00.000Z",
+   "reads": 61,
+   "fieldsThatChanged": [
+    "volume",
+    "quoteVolume",
+    "trades",
+    "takerBuyVolume",
+    "takerBuyQuoteVolume",
+    "close"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [],
+    "delayS": 30.131,
+    "revisedAfterConfirm": 0,
+    "invalid": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,223 @@
+{
+ "shift": 0.0004,
+ "method": "single-candle close perturbation, baseline position state",
+ "A": {
+  "strategy": "trendlvfcd+timestop+befee",
+  "baselineTrades": 373,
+  "full": {
+   "flatCandles": 24437,
+   "finalSignals": 373,
+   "entry": {
+    "lostSignal": 16,
+    "anyChange": 37,
+    "newSignal": 21
+   },
+   "entryChangeRatePerFlatCandle": 0.0015140974751401562,
+   "entryChangeRatePerSignal": 0.04289544235924933,
+   "inPositionCandles": 5111,
+   "exit": {
+    "exitLost": 6,
+    "exitAdded": 4
+   },
+   "stop": {},
+   "stopUpdatesFinal": 2481,
+   "stopChangeRatePerUpdate": 0,
+   "stopDiffR": null,
+   "clampedVariants": 825,
+   "examples": [
+    "BTCUSDT 2020-02-05T16:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2020-02-14T04:00:00.000Z exit true -> changed",
+    "BTCUSDT 2020-06-22T12:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2020-10-31T08:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2020-11-12T20:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2020-11-13T00:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2022-03-07T16:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2022-12-08T12:00:00.000Z exit false -> changed",
+    "BTCUSDT 2022-12-27T16:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2023-01-30T04:00:00.000Z exit false -> changed",
+    "BTCUSDT 2023-03-29T08:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2023-05-13T04:00:00.000Z exit true -> changed"
+   ]
+  },
+  "oos": {
+   "flatCandles": 6504,
+   "finalSignals": 111,
+   "entry": {
+    "lostSignal": 5,
+    "anyChange": 9,
+    "newSignal": 4
+   },
+   "entryChangeRatePerFlatCandle": 0.0013837638376383763,
+   "entryChangeRatePerSignal": 0.04504504504504504,
+   "inPositionCandles": 1522,
+   "exit": {
+    "exitLost": 1
+   },
+   "stop": {},
+   "stopUpdatesFinal": 754,
+   "stopChangeRatePerUpdate": 0,
+   "stopDiffR": null,
+   "clampedVariants": 338,
+   "examples": [
+    "BTCUSDT 2025-06-29T08:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2025-07-10T08:00:00.000Z exit true -> changed",
+    "BTCUSDT 2025-08-13T16:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2025-09-18T00:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2026-01-05T16:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2026-05-05T12:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2026-05-27T20:00:00.000Z entry SHORT -> lostSignal",
+    "ETHUSDT 2025-06-04T12:00:00.000Z entry none -> newSignal",
+    "ETHUSDT 2025-12-12T12:00:00.000Z entry SHORT -> lostSignal",
+    "ETHUSDT 2026-04-22T04:00:00.000Z entry none -> newSignal"
+   ]
+  }
+ },
+ "GC": {
+  "strategy": "gcross1h+be2",
+  "baselineTrades": 570,
+  "full": {
+   "flatCandles": 48422,
+   "finalSignals": 570,
+   "entry": {
+    "newSignal": 20,
+    "anyChange": 38,
+    "lostSignal": 18
+   },
+   "entryChangeRatePerFlatCandle": 0.0007847672545537153,
+   "entryChangeRatePerSignal": 0.031578947368421054,
+   "inPositionCandles": 70964,
+   "exit": {
+    "exitLost": 9,
+    "exitAdded": 5
+   },
+   "stop": {},
+   "stopUpdatesFinal": 217,
+   "stopChangeRatePerUpdate": 0,
+   "stopDiffR": null,
+   "clampedVariants": 12511,
+   "examples": [
+    "BTCUSDT 2020-07-14T20:00:00.000Z exit true -> changed",
+    "BTCUSDT 2020-07-14T21:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2021-04-07T12:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2021-11-01T20:00:00.000Z exit true -> changed",
+    "BTCUSDT 2021-11-02T06:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2021-12-02T16:00:00.000Z entry SHORT -> lostSignal",
+    "BTCUSDT 2022-08-04T14:00:00.000Z exit true -> changed",
+    "BTCUSDT 2022-08-06T03:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2022-08-07T09:00:00.000Z exit false -> changed",
+    "BTCUSDT 2022-11-03T18:00:00.000Z entry SHORT -> lostSignal",
+    "BTCUSDT 2023-05-04T07:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2023-05-24T06:00:00.000Z entry SHORT -> lostSignal"
+   ]
+  },
+  "oos": {
+   "flatCandles": 12813,
+   "finalSignals": 162,
+   "entry": {
+    "newSignal": 9,
+    "anyChange": 12,
+    "lostSignal": 3
+   },
+   "entryChangeRatePerFlatCandle": 0.0009365488176071178,
+   "entryChangeRatePerSignal": 0.018518518518518517,
+   "inPositionCandles": 19297,
+   "exit": {
+    "exitLost": 3,
+    "exitAdded": 1
+   },
+   "stop": {},
+   "stopUpdatesFinal": 58,
+   "stopChangeRatePerUpdate": 0,
+   "stopDiffR": null,
+   "clampedVariants": 4096,
+   "examples": [
+    "BTCUSDT 2025-01-02T17:00:00.000Z exit true -> changed",
+    "BTCUSDT 2025-02-15T15:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2025-06-08T12:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2025-08-16T04:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2025-09-06T22:00:00.000Z entry SHORT -> lostSignal",
+    "BTCUSDT 2025-10-30T08:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2025-12-22T04:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2026-04-06T03:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2026-04-29T13:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2026-05-13T23:00:00.000Z exit true -> changed",
+    "BTCUSDT 2026-07-27T23:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2026-09-09T18:00:00.000Z entry none -> newSignal"
+   ]
+  }
+ },
+ "TS": {
+  "strategy": "tsmom4h",
+  "baselineTrades": 267,
+  "full": {
+   "flatCandles": 18771,
+   "finalSignals": 267,
+   "entry": {
+    "newSignal": 8,
+    "anyChange": 15,
+    "lostSignal": 7
+   },
+   "entryChangeRatePerFlatCandle": 0.000799105002397315,
+   "entryChangeRatePerSignal": 0.026217228464419477,
+   "inPositionCandles": 10455,
+   "exit": {
+    "exitLost": 13,
+    "exitAdded": 22
+   },
+   "stop": {},
+   "stopUpdatesFinal": 0,
+   "stopChangeRatePerUpdate": 0,
+   "stopDiffR": null,
+   "clampedVariants": 821,
+   "examples": [
+    "BTCUSDT 2020-08-25T00:00:00.000Z exit true -> changed",
+    "BTCUSDT 2020-10-15T08:00:00.000Z exit true -> changed",
+    "BTCUSDT 2020-10-18T04:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2021-08-05T08:00:00.000Z exit true -> changed",
+    "BTCUSDT 2022-08-05T20:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2023-03-02T04:00:00.000Z exit false -> changed",
+    "BTCUSDT 2023-07-06T12:00:00.000Z exit true -> changed",
+    "BTCUSDT 2023-07-12T16:00:00.000Z exit false -> changed",
+    "BTCUSDT 2023-12-15T12:00:00.000Z exit false -> changed",
+    "BTCUSDT 2024-02-24T12:00:00.000Z exit true -> changed",
+    "BTCUSDT 2024-07-23T12:00:00.000Z exit false -> changed",
+    "BTCUSDT 2024-07-30T00:00:00.000Z exit false -> changed"
+   ]
+  },
+  "oos": {
+   "flatCandles": 5630,
+   "finalSignals": 73,
+   "entry": {
+    "lostSignal": 4,
+    "anyChange": 6,
+    "newSignal": 2
+   },
+   "entryChangeRatePerFlatCandle": 0.0010657193605683837,
+   "entryChangeRatePerSignal": 0.0547945205479452,
+   "inPositionCandles": 2396,
+   "exit": {
+    "exitAdded": 9,
+    "exitLost": 6
+   },
+   "stop": {},
+   "stopUpdatesFinal": 0,
+   "stopChangeRatePerUpdate": 0,
+   "stopDiffR": null,
+   "clampedVariants": 338,
+   "examples": [
+    "BTCUSDT 2025-04-14T20:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2025-04-15T16:00:00.000Z exit false -> changed",
+    "BTCUSDT 2025-05-19T08:00:00.000Z exit true -> changed",
+    "BTCUSDT 2025-05-29T20:00:00.000Z exit false -> changed",
+    "BTCUSDT 2025-05-30T04:00:00.000Z exit false -> changed",
+    "BTCUSDT 2025-06-03T20:00:00.000Z exit true -> changed",
+    "BTCUSDT 2025-06-04T04:00:00.000Z entry LONG -> lostSignal",
+    "BTCUSDT 2025-06-04T12:00:00.000Z exit true -> changed",
+    "BTCUSDT 2025-07-07T16:00:00.000Z exit false -> changed",
+    "BTCUSDT 2025-09-12T08:00:00.000Z entry none -> newSignal",
+    "BTCUSDT 2025-09-19T12:00:00.000Z exit false -> changed",
+    "BTCUSDT 2026-01-07T20:00:00.000Z exit false -> changed"
+   ]
+  }
+ }
+}

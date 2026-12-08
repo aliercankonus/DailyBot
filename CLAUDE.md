@@ -32,6 +32,32 @@
 - `.claude/` (installed from agent-patterns; update via bootstrap, not by hand).
 - Risk limits in `src/config.ts` (max 2% risk/trade, max 5x leverage) are deliberate; do not raise them.
 
+## Authority (owner, 2026-12-07; single source — other files link here)
+- Branch work, commit and push to the working branch: allowed.
+- AI Engineering Manager / agents: technical review and merge RECOMMENDATION only.
+- `main` merge: needs the owner's separate explicit approval. A merge approval is not a deploy approval.
+- Deploy, VPS/container change, strategy activation, risk-limit change, real-money use: each needs its own explicit owner approval.
+- This model stays until the multi-agent platform has been built and its reliability proven.
+- Infrastructure operations are project- and provider-specific adapters behind a provider-neutral, capability-based execution layer; agents get no unrestricted SSH/root or standing production credentials. Each project declares its own infrastructure targets and allowed capabilities. The future automated platform's read-only inspection pilot may start only after Stage 0 is complete and the real backup/restore gate has passed; this prerequisite does not apply to the owner-approved, in-session report and log reads done today, which may continue. Any production mutation, deployment, restart, restore, firewall/SSH/security change, or trading-impacting action requires the owner's separate explicit approval. Deploys must keep secret values out of model context (no fallback to sending a full compose with secrets). See `docs/AI_ENGINEERING_PLATFORM.md` → Controlled Infrastructure Operations.
+
+## Records (single source of truth)
+| Record | Owns |
+|---|---|
+| `CLAUDE.md` | authority, working rules, safety limits |
+| `docs/PLAN.md` | strategic direction, stages, priorities |
+| `PROGRESS.md` | current state, evidence, next work |
+| `handoff.md` | operational hand-over between sessions |
+| ADRs | rationale of accepted architecture/technical decisions |
+| GitHub Issues | individual trackable work items |
+Other files reference these instead of copying their rules.
+
+## Reuse first (owner rule, 2026-12-07)
+- Before building anything new (code, tool, skill, agent, workflow, research method), first check whether it already exists: in this repo and `PROGRESS.md` (including failed research), in installed skills/plugins, and in public skills, repos and libraries.
+- Prefer, in this order: use an existing skill/tool/repo as is -> adapt it to our needs -> build from scratch only when nothing suitable exists. Record what was searched and why the choice was made.
+- Proportionality: scale the search to the decision. Small, reversible tasks (bug fix, small refactor, routine check) need only a quick check of the repo, `PROGRESS.md` and installed skills, noted in one line. A wider search with sources and alternatives is for material decisions (new dependency, architecture, strategy, security, cost or vendor choice).
+- Before adopting outside code or skills: check license, maintenance, security and that it fits our safety rules. Pin a version; never run unreviewed code against keys, funds or production.
+- Reuse does not bypass approvals: installing into `.claude/` goes via bootstrap; deploy, VPS, strategy, risk and real-money rules above still apply.
+
 ## Agent workflow
 - Large or parallel tasks: use `/delegate`. Read-heavy work goes to subagents, which return summaries, not file dumps.
 - Before merging: run `/e2e-code-review`. Changes under `src/exchange/`, `src/engine/` or `src/risk/` always get the security reviewer.

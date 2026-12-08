@@ -22,7 +22,7 @@ function position(r: Record<string, unknown>) {
     exitPrice: num(r.exit_price), exitTime: num(r.exit_time), exitReason: r.exit_reason === null ? null : String(r.exit_reason),
     // Closed rows carry the audited corrected PnL (CLOSED_EFFECTIVE_SQL) next to the booked one.
     realizedPnl: num(r.effective_pnl !== undefined ? r.effective_pnl : r.realized_pnl), fees: num(r.effective_fees !== undefined ? r.effective_fees : r.fees),
-    bookedPnl: num(r.realized_pnl), pnlCorrected: r.pnl_corrected === true,
+    bookedPnl: num(r.realized_pnl), pnlCorrected: r.pnl_corrected === true, correctionStale: r.correction_stale === true,
   };
 }
 export type DashPosition = ReturnType<typeof position>;

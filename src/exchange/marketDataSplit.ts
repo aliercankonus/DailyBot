@@ -7,11 +7,12 @@ import type { Exchange } from "./types.js";
 export class MarketDataSplit implements Exchange {
   readonly name: string;
 
-  constructor(private readonly trading: Exchange, private readonly data: Pick<Exchange, "getClosedCandles" | "getFundingHistory">) {
+  constructor(private readonly trading: Exchange, private readonly data: Pick<Exchange, "getClosedCandles" | "getClosedCandlesObserved" | "getFundingHistory">) {
     this.name = `${trading.name}+market-data`;
   }
 
   getClosedCandles(symbol: string, interval: string, limit: number) { return this.data.getClosedCandles(symbol, interval, limit); }
+  getClosedCandlesObserved(symbol: string, interval: string, limit: number) { return this.data.getClosedCandlesObserved(symbol, interval, limit); }
   getFundingHistory(symbol: string, startTime: number) { return this.data.getFundingHistory(symbol, startTime); }
 
   getServerTime() { return this.trading.getServerTime(); }

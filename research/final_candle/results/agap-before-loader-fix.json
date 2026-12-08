@@ -1,0 +1,792 @@
+{
+ "bot": "A",
+ "strategy": "trendlvfcd+timestop+befee",
+ "backtestTrades": 408,
+ "count": {
+  "reference": {
+   "ENTERED": 360,
+   "NO_SIGNAL_FUNDING_CROWDED": 48
+  },
+  "primed": {
+   "ENTERED": 360,
+   "NO_SIGNAL_FUNDING_CROWDED": 48
+  }
+ },
+ "sameClassRefVsPrimed": 408,
+ "notEntered": [
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2020-06-08T20:00:00.000Z",
+   "btEntryPrice": 246.76331999999996,
+   "btStop": 238.57810310383425,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 246.65; trend up (ema50 238.94 vs ema200 218.86); 20-bar high 245.61 (-0.42% away), low 234.64 (4.87% away); break 0.26 ATR; atr 1.64% (ok, max 3.00%); funding 0.0237% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2020-08-01T04:00:00.000Z",
+   "btEntryPrice": 11672.15316,
+   "btStop": 11213.287046104111,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 11666.32; trend up (ema50 10653.67 vs ema200 9793.38); 20-bar high 11450.42 (-1.85% away), low 10826.55 (7.20% away); break 0.95 ATR; atr 1.94% (ok, max 3.00%); funding 0.0279% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2020-08-17T12:00:00.000Z",
+   "btEntryPrice": 12450.211995,
+   "btStop": 12057.679315984064,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 12443.99; trend up (ema50 11752.65 vs ema200 10968.78); 20-bar high 11993.58 (-3.62% away), low 11644.60 (6.42% away); break 2.33 ATR; atr 1.55% (ok, max 3.00%); funding 0.0398% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "SHORT",
+   "signalCandle": "2020-09-21T08:00:00.000Z",
+   "btEntryPrice": 10629.16276,
+   "btStop": 10903.361827591949,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 10634.48; trend down (ema50 10811.30 vs ema200 10869.64); 20-bar high 11177.00 (5.10% away), low 10751.00 (-1.10% away); break 0.87 ATR; atr 1.26% (ok, max 3.00%); funding -0.0121% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "SHORT",
+   "signalCandle": "2020-10-02T04:00:00.000Z",
+   "btEntryPrice": 341.98892000000006,
+   "btStop": 356.4056101870062,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 342.16; trend down (ema50 355.36 vs ema200 364.49); 20-bar high 370.44 (8.27% away), low 345.10 (-0.86% away); break 0.41 ATR; atr 2.08% (ok, max 3.00%); funding 0.0043% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": [
+    "POSITION_OPENED: ETHUSDT SHORT 6.56 @ 336.9 | stop 351.4695 | 1x | risk 95.58 USDT"
+   ]
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2020-11-05T12:00:00.000Z",
+   "btEntryPrice": 414.7372649999999,
+   "btStop": 395.5834712619477,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 414.53; trend up (ema50 391.25 vs ema200 383.18); 20-bar high 411.49 (-0.73% away), low 370.00 (10.74% away); break 0.32 ATR; atr 2.29% (ok, max 3.00%); funding 0.0737% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2020-11-20T12:00:00.000Z",
+   "btEntryPrice": 18688.07937,
+   "btStop": 17824.97296388839,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 18678.74; trend up (ema50 17016.15 vs ema200 14859.09); 20-bar high 18520.00 (-0.85% away), low 16550.00 (11.40% away); break 0.37 ATR; atr 2.29% (ok, max 3.00%); funding 0.0396% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2020-11-20T08:00:00.000Z",
+   "btEntryPrice": 506.45309999999995,
+   "btStop": 483.6879875197065,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 506.19; trend up (ema50 467.90 vs ema200 429.78); 20-bar high 497.00 (-1.82% away), low 455.00 (10.11% away); break 0.82 ATR; atr 2.22% (ok, max 3.00%); funding 0.0781% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2020-11-24T12:00:00.000Z",
+   "btEntryPrice": 19378.874594999997,
+   "btStop": 18514.318837436305,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 19369.19; trend up (ema50 17978.78 vs ema200 15650.72); 20-bar high 19180.00 (-0.98% away), low 17645.98 (8.90% away); break 0.44 ATR; atr 2.21% (ok, max 3.00%); funding 0.0604% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2021-02-18T00:00:00.000Z",
+   "btEntryPrice": 1900.539795,
+   "btStop": 1790.0141582915437,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 1899.58; trend up (ema50 1777.99 vs ema200 1522.26); 20-bar high 1864.26 (-1.86% away), low 1652.00 (13.03% away); break 0.64 ATR; atr 2.88% (ok, max 3.00%); funding 0.1950% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2021-02-17T16:00:00.000Z",
+   "btEntryPrice": 52276.39513499999,
+   "btStop": 49310.20762385624,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 52250.27; trend up (ema50 47314.29 vs ema200 40015.86); 20-bar high 51806.46 (-0.85% away), low 45349.21 (13.21% away); break 0.30 ATR; atr 2.81% (ok, max 3.00%); funding 0.1471% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2021-08-13T20:00:00.000Z",
+   "btEntryPrice": 3325.7820599999995,
+   "btStop": 3139.1915460600353,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 3324.12; trend up (ema50 3042.83 vs ema200 2596.08); 20-bar high 3279.78 (-1.33% away), low 2981.00 (10.32% away); break 0.48 ATR; atr 2.78% (ok, max 3.00%); funding 0.0422% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2021-08-20T12:00:00.000Z",
+   "btEntryPrice": 48775.365495,
+   "btStop": 46714.46445859861,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 48752.38; trend up (ema50 45777.69 vs ema200 41825.96); 20-bar high 47499.90 (-2.57% away), low 43938.38 (9.87% away); break 1.23 ATR; atr 2.09% (ok, max 3.00%); funding 0.0115% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2021-10-25T12:00:00.000Z",
+   "btEntryPrice": 4218.508199999999,
+   "btStop": 4038.148513411347,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 4216.39; trend up (ema50 3997.21 vs ema200 3655.38); 20-bar high 4191.72 (-0.59% away), low 3888.00 (7.79% away); break 0.28 ATR; atr 2.11% (ok, max 3.00%); funding 0.0475% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2021-11-02T20:00:00.000Z",
+   "btEntryPrice": 4595.466585,
+   "btStop": 4395.084956059477,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 4593.88; trend up (ema50 4273.61 vs ema200 3900.43); 20-bar high 4525.00 (-1.50% away), low 4145.00 (9.77% away); break 0.69 ATR; atr 2.16% (ok, max 3.00%); funding 0.0522% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "SHORT",
+   "signalCandle": "2022-02-18T12:00:00.000Z",
+   "btEntryPrice": 2797.2306850000004,
+   "btStop": 2962.8239384666285,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 2798.58; trend down (ema50 2994.78 vs ema200 3002.90); 20-bar high 3198.00 (14.27% away), low 2850.00 (-1.84% away); break 0.63 ATR; atr 2.93% (ok, max 3.00%); funding -0.0092% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "SHORT",
+   "signalCandle": "2022-03-13T20:00:00.000Z",
+   "btEntryPrice": 37724.1285,
+   "btStop": 39330.301307436006,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 37743.70; trend down (ema50 39420.49 vs ema200 40170.10); 20-bar high 40288.70 (6.74% away), low 38200.10 (-1.21% away); break 0.58 ATR; atr 2.10% (ok, max 3.00%); funding -0.0057% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "SHORT",
+   "signalCandle": "2022-04-22T12:00:00.000Z",
+   "btEntryPrice": 39394.79275,
+   "btStop": 40933.76177331551,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 39414.60; trend down (ema50 40957.69 vs ema200 42016.64); 20-bar high 42966.00 (9.01% away), low 39630.00 (-0.55% away); break 0.28 ATR; atr 1.93% (ok, max 3.00%); funding -0.0170% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "SHORT",
+   "signalCandle": "2022-06-10T16:00:00.000Z",
+   "btEntryPrice": 1666.8161750000002,
+   "btStop": 1759.466228891426,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 1667.64; trend down (ema50 1805.42 vs ema200 2025.17); 20-bar high 1875.00 (12.43% away), low 1706.46 (-2.33% away); break 0.85 ATR; atr 2.75% (ok, max 3.00%); funding -0.0108% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "SHORT",
+   "signalCandle": "2022-09-07T00:00:00.000Z",
+   "btEntryPrice": 1508.4354050000002,
+   "btStop": 1598.9758248556998,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 1509.20; trend down (ema50 1580.00 vs ema200 1615.29); 20-bar high 1686.75 (11.76% away), low 1534.51 (-1.68% away); break 0.56 ATR; atr 2.97% (ok, max 3.00%); funding -0.0168% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "SHORT",
+   "signalCandle": "2023-08-22T16:00:00.000Z",
+   "btEntryPrice": 1623.3879000000002,
+   "btStop": 1663.7329873947338,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 1624.20; trend down (ema50 1714.30 vs ema200 1803.00); 20-bar high 1696.14 (4.43% away), low 1642.00 (-1.10% away); break 0.90 ATR; atr 1.22% (ok, max 3.00%); funding -0.0038% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2023-12-22T08:00:00.000Z",
+   "btEntryPrice": 2316.21753,
+   "btStop": 2226.835563857874,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 2315.06; trend up (ema50 2231.05 vs ema200 2161.38); 20-bar high 2302.31 (-0.55% away), low 2135.03 (7.78% away); break 0.29 ATR; atr 1.91% (ok, max 3.00%); funding 0.0433% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2023-12-27T12:00:00.000Z",
+   "btEntryPrice": 2346.182505,
+   "btStop": 2271.3940049590224,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 2345.01; trend up (ema50 2260.84 vs ema200 2192.31); 20-bar high 2323.83 (-0.90% away), low 2178.84 (7.09% away); break 0.58 ATR; atr 1.57% (ok, max 3.00%); funding 0.0410% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2024-01-01T16:00:00.000Z",
+   "btEntryPrice": 43577.97809999999,
+   "btStop": 42541.38629053427,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 43556.20; trend up (ema50 42712.97 vs ema200 41673.10); 20-bar high 43171.90 (-0.88% away), low 41283.20 (5.22% away); break 0.76 ATR; atr 1.16% (ok, max 3.00%); funding 0.0336% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2024-01-02T00:00:00.000Z",
+   "btEntryPrice": 2389.65423,
+   "btStop": 2318.7018866847366,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 2388.45; trend up (ema50 2306.33 vs ema200 2230.21); 20-bar high 2354.95 (-1.40% away), low 2254.72 (5.60% away); break 0.96 ATR; atr 1.46% (ok, max 3.00%); funding 0.0535% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2024-03-04T08:00:00.000Z",
+   "btEntryPrice": 65346.55695,
+   "btStop": 63131.52953217336,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 65314.00; trend up (ema50 59685.82 vs ema200 52450.30); 20-bar high 64429.30 (-1.35% away), low 60844.80 (6.84% away); break 0.81 ATR; atr 1.67% (ok, max 3.00%); funding 0.0468% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2024-03-04T16:00:00.000Z",
+   "btEntryPrice": 3598.7084549999995,
+   "btStop": 3461.8131232205915,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 3596.91; trend up (ema50 3340.57 vs ema200 2926.50); 20-bar high 3577.00 (-0.55% away), low 3355.24 (6.72% away); break 0.29 ATR; atr 1.88% (ok, max 3.00%); funding 0.0501% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "SHORT",
+   "signalCandle": "2024-04-17T12:00:00.000Z",
+   "btEntryPrice": 60243.863000000005,
+   "btStop": 63747.12473607641,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 60272.00; trend down (ema50 65682.36 vs ema200 66439.90); 20-bar high 66874.90 (10.96% away), low 61521.00 (-2.07% away); break 0.72 ATR; atr 2.88% (ok, max 3.00%); funding 0.0036% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "SHORT",
+   "signalCandle": "2024-06-23T20:00:00.000Z",
+   "btEntryPrice": 3417.6703100000004,
+   "btStop": 3507.221905917733,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 3419.38; trend down (ema50 3517.45 vs ema200 3544.51); 20-bar high 3610.00 (5.57% away), low 3443.80 (-0.71% away); break 0.56 ATR; atr 1.28% (ok, max 3.00%); funding 0.0036% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "SHORT",
+   "signalCandle": "2024-08-15T16:00:00.000Z",
+   "btEntryPrice": 56973.998750000006,
+   "btStop": 59663.58549382431,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 57002.40; trend down (ema50 59507.68 vs ema200 61454.26); 20-bar high 61839.70 (8.49% away), low 57679.60 (-1.19% away); break 0.51 ATR; atr 2.33% (ok, max 3.00%); funding -0.0062% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2024-12-04T20:00:00.000Z",
+   "btEntryPrice": 98719.1349,
+   "btStop": 95838.18723007207,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 98669.80; trend up (ema50 96075.17 vs ema200 88797.02); 20-bar high 98266.00 (-0.41% away), low 93605.00 (5.13% away); break 0.29 ATR; atr 1.43% (ok, max 3.00%); funding 0.0232% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2024-12-06T12:00:00.000Z",
+   "btEntryPrice": 3998.2881449999995,
+   "btStop": 3789.4855228941447,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 3996.28; trend up (ema50 3703.30 vs ema200 3315.08); 20-bar high 3960.00 (-0.91% away), low 3502.01 (12.37% away); break 0.35 ATR; atr 2.59% (ok, max 3.00%); funding 0.0255% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "SHORT",
+   "signalCandle": "2025-01-13T08:00:00.000Z",
+   "btEntryPrice": 90782.08625000001,
+   "btStop": 93514.44816675539,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 90827.50; trend down (ema50 95116.91 vs ema200 95890.90); 20-bar high 95934.50 (5.62% away), low 92173.60 (-1.48% away); break 1.00 ATR; atr 1.48% (ok, max 3.00%); funding 0.0070% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "SHORT",
+   "signalCandle": "2025-01-27T04:00:00.000Z",
+   "btEntryPrice": 3067.58544,
+   "btStop": 3210.8999123034087,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 3069.13; trend down (ema50 3296.08 vs ema200 3361.93); 20-bar high 3429.99 (11.76% away), low 3158.87 (-2.92% away); break 1.27 ATR; atr 2.31% (ok, max 3.00%); funding -0.0003% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "SHORT",
+   "signalCandle": "2025-02-02T16:00:00.000Z",
+   "btEntryPrice": 2956.2811200000006,
+   "btStop": 3117.5256041192774,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 2957.76; trend down (ema50 3205.14 vs ema200 3304.04); 20-bar high 3436.39 (16.18% away), low 3049.01 (-3.09% away); break 1.14 ATR; atr 2.70% (ok, max 3.00%); funding 0.0026% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "SHORT",
+   "signalCandle": "2025-04-06T16:00:00.000Z",
+   "btEntryPrice": 79532.81370000001,
+   "btStop": 82171.3983814198,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 79572.60; trend down (ema50 83459.77 vs ema200 85458.94); 20-bar high 84686.20 (6.43% away), low 81172.20 (-2.01% away); break 1.23 ATR; atr 1.63% (ok, max 3.00%); funding -0.0006% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "SHORT",
+   "signalCandle": "2025-04-06T16:00:00.000Z",
+   "btEntryPrice": 1624.3973950000002,
+   "btStop": 1714.5668820913202,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 1625.22; trend down (ema50 1829.48 vs ema200 2012.82); 20-bar high 1834.70 (12.89% away), low 1735.01 (-6.76% away); break 2.46 ATR; atr 2.75% (ok, max 3.00%); funding -0.0024% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2025-05-18T20:00:00.000Z",
+   "btEntryPrice": 106460.70375,
+   "btStop": 104021.8601115133,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 106407.60; trend up (ema50 102968.80 vs ema200 96875.95); 20-bar high 105999.70 (-0.38% away), low 101270.80 (4.83% away); break 0.34 ATR; atr 1.12% (ok, max 3.00%); funding 0.0100% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2025-05-23T00:00:00.000Z",
+   "btEntryPrice": 2722.2904649999996,
+   "btStop": 2576.377811553075,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 2720.93; trend up (ema50 2528.94 vs ema200 2216.76); 20-bar high 2692.61 (-1.04% away), low 2438.39 (10.38% away); break 0.39 ATR; atr 2.66% (ok, max 3.00%); funding 0.0100% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2025-05-27T08:00:00.000Z",
+   "btEntryPrice": 2653.2959849999997,
+   "btStop": 2547.71278130962,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 2651.98; trend up (ema50 2547.36 vs ema200 2294.32); 20-bar high 2619.61 (-1.22% away), low 2457.60 (7.33% away); break 0.62 ATR; atr 1.97% (ok, max 3.00%); funding 0.0100% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "SHORT",
+   "signalCandle": "2025-10-16T12:00:00.000Z",
+   "btEntryPrice": 108419.66305,
+   "btStop": 112299.81056369614,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 108474.00; trend down (ema50 114255.15 vs ema200 115521.50); 20-bar high 115827.60 (6.78% away), low 109403.50 (-0.86% away); break 0.49 ATR; atr 1.76% (ok, max 3.00%); funding -0.0022% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2026-01-13T12:00:00.000Z",
+   "btEntryPrice": 93454.60394999999,
+   "btStop": 91499.32223065228,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 93407.90; trend up (ema50 91134.15 vs ema200 90477.79); 20-bar high 92676.60 (-0.78% away), low 90066.00 (3.58% away); break 0.77 ATR; atr 1.02% (ok, max 3.00%); funding 0.0098% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": [
+    "POSITION_OPENED: BTCUSDT LONG 0.046 @ 94179.5 | stop 92238.7921 | 1x | risk 89.27 USDT"
+   ]
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2026-01-13T12:00:00.000Z",
+   "btEntryPrice": 3184.701555,
+   "btStop": 3101.5705294971244,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 3183.11; trend up (ema50 3118.96 vs ema200 3084.39); 20-bar high 3170.88 (-0.38% away), low 3061.35 (3.83% away); break 0.30 ATR; atr 1.28% (ok, max 3.00%); funding 0.0092% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": [
+    "POSITION_OPENED: ETHUSDT LONG 1.124 @ 3214.45 | stop 3131.9676 | 1x | risk 92.71 USDT"
+   ]
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "SHORT",
+   "signalCandle": "2026-03-07T16:00:00.000Z",
+   "btEntryPrice": 67009.07870000001,
+   "btStop": 69401.21069859366,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 67042.60; trend down (ema50 68686.87 vs ema200 70940.73); 20-bar high 74046.50 (10.45% away), low 67411.00 (-0.55% away); break 0.31 ATR; atr 1.76% (ok, max 3.00%); funding -0.0042% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "SHORT",
+   "signalCandle": "2026-03-27T08:00:00.000Z",
+   "btEntryPrice": 66629.96835000001,
+   "btStop": 68970.69166805473,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 66663.20; trend down (ema50 69994.57 vs ema200 70574.15); 20-bar high 71999.90 (8.01% away), low 68115.80 (-2.18% away); break 1.26 ATR; atr 1.73% (ok, max 3.00%); funding -0.0063% (BLOCKED: short side crowded); short needs close below the low by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "ETHUSDT",
+   "side": "LONG",
+   "signalCandle": "2026-05-10T16:00:00.000Z",
+   "btEntryPrice": 2365.772295,
+   "btStop": 2316.915448729615,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 2364.58; trend up (ema50 2325.02 vs ema200 2286.79); 20-bar high 2352.00 (-0.53% away), low 2263.43 (4.28% away); break 0.53 ATR; atr 1.01% (ok, max 3.00%); funding 0.0067% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2026-05-10T20:00:00.000Z",
+   "btEntryPrice": 82218.78885,
+   "btStop": 80732.33142925614,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 82177.70; trend up (ema50 80117.14 vs ema200 76850.82); 20-bar high 81587.90 (-0.72% away), low 79137.40 (3.70% away); break 0.82 ATR; atr 0.88% (ok, max 3.00%); funding 0.0058% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  },
+  {
+   "symbol": "BTCUSDT",
+   "side": "LONG",
+   "signalCandle": "2026-08-20T08:00:00.000Z",
+   "btEntryPrice": 71932.14809999999,
+   "btStop": 69854.50890537428,
+   "reference": "NO_SIGNAL_FUNDING_CROWDED",
+   "primed": "NO_SIGNAL_FUNDING_CROWDED",
+   "detail": "close 71896.20; trend up (ema50 65084.12 vs ema200 64323.85); 20-bar high 70450.00 (-2.01% away), low 62723.90 (12.76% away); break 1.42 ATR; atr 1.42% (ok, max 3.00%); funding 0.0100% (BLOCKED: long side crowded); long needs close above the high by 0.25 ATR",
+   "gateDetail": [
+    null,
+    false,
+    "NO_SIGNAL"
+   ],
+   "events": []
+  }
+ ]
+}

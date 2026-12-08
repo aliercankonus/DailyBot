@@ -35,10 +35,24 @@ describe("trade evidence", () => {
     expect(issues).toContain("algoId 999 vs stop 1000000296006668");
     expect(issues).toContain("client id tB-other vs clientAlgoId");
     expect(issues).toContain("funding not read");
-    expect(issues).toContain("commission in BNB");
+    expect(issues).toContain("commission in BNB without an amount");
+    expect(issues).toContain("BNB commissions do not add up to the BNB fee total");
     const noFill = eth();
     noFill.fills = noFill.fills.slice(0, 1);
     expect(evidenceChecks(noFill).join(" | ")).toContain("actualOrderId 16876703004 has no exit fill");
+  });
+
+  it("a BNB commission with its amount verifies when the per-asset total adds up; never also in USDT", () => {
+    const e = eth();
+    const usdtFee = e.fills[1]!.commission;
+    e.fills[1] = { ...e.fills[1]!, commission: 0, commissionAsset: "BNB", commissionAmount: 0.0002 };
+    e.fees -= usdtFee; e.net = e.net === null ? null : e.net + usdtFee;
+    e.feesOther = { BNB: 0.0002 };
+    expect(evidenceChecks(e)).toEqual([]);
+    expect(evidenceLines(e, "STOP").join("\n")).toMatch(/other-asset fees \(not in the USDT net\): 0.0002 BNB/);
+    expect(evidenceChecks({ ...e, feesOther: { BNB: 0.0003 } })).toContain("BNB commissions do not add up to the BNB fee total");
+    const twice = { ...e, fills: e.fills.map((f, i) => (i === 1 ? { ...f, commission: 0.1 } : f)) };
+    expect(evidenceChecks(twice).join(" | ")).toContain("also counted in USDT");
   });
 
   it("a partly filled stop (two exit fills of the same actualOrderId) still verifies when they add up", () => {

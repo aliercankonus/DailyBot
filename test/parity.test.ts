@@ -11,7 +11,7 @@ import { MemoryRepo, type PositionRow } from "../src/db/repo.js";
 import { Engine } from "../src/engine/engine.js";
 import { getStrategy } from "../src/strategy/registry.js";
 import { STRATEGY_WINDOW } from "../src/strategy/types.js";
-import { candlesFromCloses, FakeExchange, FILTERS, uptrend } from "./helpers.js";
+import { candlesFromCloses, FakeExchange, FILTERS, uptrend, primed } from "./helpers.js";
 
 const FEE = 0.0005, SLIP = 0.0005;
 const BOTS = [["A", "trendlvfcd+timestop+befee"], ["GC", "gcross1h+be2"], ["TS", "tsmom4h"]] as const;
@@ -48,11 +48,11 @@ async function run(bot: string, name: string, gap: number): Promise<Run> {
   ex.now = candles[sig]!.closeTime + 60_000;
   ex.mark.BTCUSDT = open * (1 + SLIP); // the live fill lands where the backtest fills
   const repo = new MemoryRepo();
-  await new Engine({
+  await primed(new Engine({
     exchange: ex, repo, strategy: getStrategy(name).create(), notifier: { send: async () => {} }, sleep: async () => {}, now: () => ex.now,
     cfg: { symbols: ["BTCUSDT"], interval: strat.interval, intervalMs: iv, riskPerTrade: 0.01, maxLeverage: 3, maxOpenPositions: 3,
       dailyLossLimit: 0.03, maxDrawdown: 0.15, maxCandleDelayMs: 15 * 60_000, roundTripCostPct: 2 * (FEE + SLIP), slippage: SLIP },
-  }).tick();
+  })).tick();
   return { signalIdx: sig, gapCandleOpenTime: candles[sig + 1]!.openTime, bt, live: repo.positions[0], stops: ex.stops };
 }
 

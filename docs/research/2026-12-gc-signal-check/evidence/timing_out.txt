@@ -1,0 +1,41 @@
+seconds after candle close (created_at - close)
+old      MATCH n=632 min=0.3 p10=7.4 median=34.0 p90=55.0 max=60.5
+old      DIFF  n=14 min=0.2 p10=0.4 median=2.3 p90=3.1 max=4.6
+0496ae9  MATCH n=90 min=3.3 p10=8.9 median=32.4 p90=55.5 max=60.1
+0496ae9  DIFF  n=6 min=0.5 p10=0.5 median=2.5 p90=4.4 max=6.9
+all      MATCH n=722 min=0.3 p10=7.6 median=33.9 p90=55.1 max=60.5
+all      DIFF  n=20 min=0.2 p10=0.4 median=2.3 p90=4.4 max=6.9
+
+DIFF share by delay bucket (all images):
+[-inf, 1) s: rows    8 DIFF   4 (50.0%)
+[1, 2) s: rows    5 DIFF   3 (60.0%)
+[2, 3) s: rows   20 DIFF   8 (40.0%)
+[3, 5) s: rows   26 DIFF   4 (15.4%)
+[5, 10) s: rows   63 DIFF   1 (1.6%)
+[10, 30) s: rows  219 DIFF   0 (0.0%)
+[30, 60) s: rows  393 DIFF   0 (0.0%)
+[60, inf) s: rows    8 DIFF   0 (0.0%)
+
+the 20 DIFF rows:
+  ETHUSDT|1795636800000     0.15s  old
+  BTCUSDT|1795456800000     0.42s  old
+  ETHUSDT|1796288400000     0.53s  0496ae9
+  BTCUSDT|1795366800000     0.97s  old
+  BTCUSDT|1795287600000     1.52s  old
+  ETHUSDT|1796238000000     1.56s  old
+  BTCUSDT|1796389200000     1.75s  0496ae9
+  BTCUSDT|1795323600000     2.08s  old
+  BTCUSDT|1795197600000     2.22s  old
+  ETHUSDT|1796389200000     2.26s  0496ae9
+  ETHUSDT|1796004000000     2.38s  old
+  ETHUSDT|1795323600000     2.43s  old
+  BTCUSDT|1795550400000     2.54s  old
+  BTCUSDT|1796292000000     2.72s  0496ae9
+  ETHUSDT|1795550400000     2.81s  old
+  BTCUSDT|1796202000000     3.05s  old
+  BTCUSDT|1796392800000     4.39s  0496ae9
+  BTCUSDT|1795824000000     4.40s  old
+  BTCUSDT|1795201200000     4.62s  old
+  BTCUSDT|1796396400000     6.93s  0496ae9
+
+Mann-Whitney: U=280, z=-7.34 (negative = DIFF rows recorded earlier after the close)

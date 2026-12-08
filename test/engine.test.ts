@@ -4,7 +4,7 @@ import { STRATEGY_WINDOW } from "../src/strategy/types.js";
 import { clientId, Engine, type EngineConfig, type KillSwitch } from "../src/engine/engine.js";
 import type { Notifier } from "../src/notify/notifier.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
-import { candlesFromCloses, FakeExchange, H4, uptrend } from "./helpers.js";
+import { candlesFromCloses, FakeExchange, H4, uptrend, primed } from "./helpers.js";
 
 const cfg: EngineConfig = {
   symbols: ["BTCUSDT"], interval: "4h", intervalMs: H4, riskPerTrade: 0.01, maxLeverage: 3,
@@ -38,7 +38,7 @@ beforeEach(() => {
   sent = [];
   const notifier: Notifier = { send: async (_l, t) => void sent.push(t) };
   let n = 0;
-  engine = new Engine({ exchange: ex, repo, strategy, notifier, cfg, now: () => ex.now, newId: () => `pos${++n}` });
+  engine = primed(new Engine({ exchange: ex, repo, strategy, notifier, cfg, now: () => ex.now, newId: () => `pos${++n}` }));
 });
 
 describe("engine entry", () => {
@@ -309,10 +309,10 @@ describe("engine hardening (review fixes)", () => {
   });
 
   it("places the stop even when notifications fail", async () => {
-    engine = new Engine({
+    engine = primed(new Engine({
       exchange: ex, repo, strategy, cfg, now: () => ex.now,
       notifier: { send: async () => { throw new Error("telegram down"); } },
-    });
+    }));
     at(signalIdx);
     await engine.tick();
     expect(ex.stops).toHaveLength(1);
@@ -455,7 +455,7 @@ describe("engine strategy exits", () => {
     const base = createTrendBreakout();
     let exitNow = false;
     const strat = { ...base, shouldExit: () => exitNow };
-    engine = new Engine({ exchange: ex, repo, strategy: strat, notifier: { send: async () => {} }, cfg, now: () => ex.now });
+    engine = primed(new Engine({ exchange: ex, repo, strategy: strat, notifier: { send: async () => {} }, cfg, now: () => ex.now }));
     at(signalIdx);
     await engine.tick();
     const pos = (await repo.getOpenPosition("BTCUSDT"))!;

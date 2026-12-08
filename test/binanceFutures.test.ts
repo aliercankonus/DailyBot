@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { BinanceApiError, BinanceFutures, type BinanceFuturesOptions } from "../src/exchange/binanceFutures.js";
+import { candlePayload, confirmStep, type ConfirmState } from "../src/engine/candleConfirm.js";
 
 type Reply = { status?: number; body?: unknown; headers?: Record<string, string>; hang?: boolean };
 type Handler = (req: { method: string; path: string; params: URLSearchParams; headers: Record<string, string> }) => Reply;
@@ -418,6 +419,102 @@ describe("account and market data", () => {
     expect(second.at(-1)!.openTime).toBe(close - 1000); // next call: the final candle, once
   });
 
+  describe("getClosedCandlesObserved (final-candle confirmation timing, review T3)", () => {
+    const H = 4 * 3600_000;
+    const close = SERVER_TIME - (SERVER_TIME % H) + H; // close time + 1 of the candle under test
+    // Full 12-field kline row with distinct values per index (also checks the index mapping).
+    const row = (open: number, closeAt = open + H - 1) => [open, "1.5", "2.5", "0.5", "1.75", "10.25", closeAt, "17.5", 321, "4.125", "7.25", "0"];
+    /** A client whose server clock is `clock.t`; klines: the candle under test plus the forming one. */
+    function observed() {
+      const clock = { t: close + 1000, order: [] as string[] };
+      const { impl, calls } = router({
+        "GET /fapi/v1/time": () => { clock.order.push("time"); return { body: { serverTime: clock.t } }; },
+        "GET /fapi/v1/klines": () => { clock.order.push("klines"); return { body: [row(close - 2 * H), row(close - H), row(close)] }; },
+      });
+      return { c: client(impl), clock, calls };
+    }
+
+    it("observedFrom is the server time read BEFORE the klines; observedTo >= observedFrom; the forming candle is dropped", async () => {
+      const { c, clock, calls } = observed();
+      clock.t = close + 42_000;
+      const r = await c.getClosedCandlesObserved("BTCUSDT", "4h", 2);
+      expect(clock.order).toEqual(["time", "klines"]);
+      expect(r.observedFrom).toBe(close + 42_000); // server time, not the local clock
+      expect(r.observedTo).toBeGreaterThan(r.observedFrom); // + locally measured duration (at least 1 ms)
+      expect(r.observedTo - r.observedFrom).toBeLessThan(5_000);
+      expect(r.candles.map((x) => x.openTime)).toEqual([close - 2 * H, close - H]); // forming candle excluded
+      expect(calls.find((x) => x.path === "/fapi/v1/klines")!.params.get("limit")).toBe("3");
+      expect(r.candles.at(-1)).toEqual({
+        openTime: close - H, open: 1.5, high: 2.5, low: 0.5, close: 1.75, volume: 10.25, closeTime: close - 1,
+        quoteVolume: 17.5, trades: 321, takerBuyVolume: 4.125, takerBuyQuoteVolume: 7.25,
+      });
+      expect(candlePayload(r.candles.at(-1)!)).toEqual([1.5, 2.5, 0.5, 1.75, 10.25, 17.5, 321, 4.125, 7.25]);
+    });
+
+    it("a short kline row (no fields 7-10) gives an incomplete fingerprint, never a valid one", async () => {
+      const { impl } = router({ "GET /fapi/v1/klines": { body: [[SERVER_TIME - 3000, "1", "2", "0.5", "1.5", "10", SERVER_TIME - 2001]] } });
+      const r = await client(impl).getClosedCandlesObserved("BTCUSDT", "4h", 1);
+      expect(r.candles).toHaveLength(1);
+      expect(candlePayload(r.candles[0]!)).toBeNull();
+    });
+
+    it("limit above the kline maximum throws before any request", async () => {
+      const { impl, calls } = router({});
+      await expect(client(impl).getClosedCandlesObserved("BTCUSDT", "4h", 1500)).rejects.toThrow(/limit 1500 > 1499/);
+      expect(calls).toHaveLength(0);
+    });
+
+    // The 30/15 rule driven only by the server times this client reports (the local clock is years apart).
+    async function read(c: BinanceFutures, clock: { t: number }, serverMs: number) {
+      clock.t = close + serverMs;
+      const r = await c.getClosedCandlesObserved("BTCUSDT", "4h", 3);
+      return { r, last: r.candles.find((x) => x.openTime === close - H)! };
+    }
+    const iv = "4h";
+
+    it("30 s settle rule: two identical reads 15 s apart before +30 s do not confirm; the read at +30 s does", async () => {
+      const { c, clock } = observed();
+      const a = await read(c, clock, 5_000);
+      let st = confirmStep(null, "BTCUSDT", iv, a.last, a.r.observedFrom, a.r.observedTo);
+      expect(st.kind).toBe("STARTED");
+      const b = await read(c, clock, 29_999);
+      st = confirmStep((st as { state: ConfirmState }).state, "BTCUSDT", iv, b.last, b.r.observedFrom, b.r.observedTo);
+      expect(st.kind).toBe("WAITING"); // gap >= 15 s but only +29.999 s after the close
+      const d = await read(c, clock, 30_000);
+      st = confirmStep((st as { state: ConfirmState }).state, "BTCUSDT", iv, d.last, d.r.observedFrom, d.r.observedTo);
+      expect(st.kind).toBe("CONFIRMED");
+      expect((st as { state: ConfirmState }).state.confirmedAt).toBe(close + 30_000);
+    });
+
+    it("15 s gap rule is measured from the END (observedTo) of the first read, in server time", async () => {
+      const { c, clock } = observed();
+      const a = await read(c, clock, 31_000);
+      const first = confirmStep(null, "BTCUSDT", iv, a.last, a.r.observedFrom, a.r.observedTo);
+      const runTo = a.r.observedTo;
+      expect(runTo).toBeGreaterThan(close + 31_000);
+      // 15 s after the START of the first read but less than 15 s after its end: not confirmed.
+      const b = await read(c, clock, 46_000);
+      expect(b.r.observedFrom - runTo).toBeLessThan(15_000);
+      const w = confirmStep((first as { state: ConfirmState }).state, "BTCUSDT", iv, b.last, b.r.observedFrom, b.r.observedTo);
+      expect(w.kind).toBe("WAITING");
+      // Exactly 15 s after the end of the first identical read: confirmed.
+      clock.t = runTo + 15_000;
+      const r = await c.getClosedCandlesObserved("BTCUSDT", "4h", 3);
+      const ok = confirmStep((w as { state: ConfirmState }).state, "BTCUSDT", iv, r.candles.at(-1)!, r.observedFrom, r.observedTo);
+      expect(ok.kind).toBe("CONFIRMED");
+    });
+
+    it("a read whose server time is before the close is INVALID even if it carries the candle", async () => {
+      const { c, clock } = observed();
+      clock.t = close - 1; // the candle under test is still forming at the server
+      const early = await c.getClosedCandlesObserved("BTCUSDT", "4h", 3);
+      expect(early.candles.at(-1)!.openTime).toBe(close - 2 * H); // dropped as forming
+      const later = await read(c, clock, 31_000);
+      // The same candle combined with the early read's server times must never start or confirm a run.
+      expect(confirmStep(null, "BTCUSDT", iv, later.last, early.observedFrom, early.observedTo).kind).toBe("INVALID");
+    });
+  });
+
   it("getMarkPriceAt / getContractPriceAt return the price with the exchange's own timestamp", async () => {
     const { impl } = router({
       "GET /fapi/v1/premiumIndex": { body: { markPrice: "94.5", time: 1700000000123 } },
@@ -434,7 +531,7 @@ describe("account and market data", () => {
     await expect(client(impl).getClosedCandles("BTCUSDT", "4h", 1500)).rejects.toThrow(/1499/);
   });
 
-  it("getFills paginates by fromId and ignores non-USDT commission", async () => {
+  it("getFills paginates by fromId; a non-USDT commission is kept in its own asset, never in the USDT commission", async () => {
     const row = (id: number, asset = "USDT") => ({ id, time: id, price: "1", qty: "1", side: "BUY", realizedPnl: "0", commission: "0.5", commissionAsset: asset });
     const page1 = Array.from({ length: 1000 }, (_, i) => row(i + 1));
     const { impl, calls } = router({
@@ -447,6 +544,7 @@ describe("account and market data", () => {
     expect(reqs[1]!.params.get("fromId")).toBe("1001");
     expect(reqs[1]!.params.get("startTime")).toBeNull();
     expect(fills[1000]!.commission).toBe(0);
+    expect([fills[1000]!.commissionAsset, fills[1000]!.commissionAmount]).toEqual(["BNB", 0.5]);
     expect(fills[1001]!.commission).toBe(0.5);
   });
 

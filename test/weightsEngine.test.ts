@@ -24,6 +24,7 @@ function setup(weightsByDay: Record<number, Record<string, number>>) {
   const md: MarketData = {
     getServerTime: async () => Date.now(),
     getClosedCandles: async (s, _i, limit) => data[s]!.slice(0, day.n).slice(-limit),
+    getClosedCandlesObserved: async () => { throw new Error("the weights engine does not use observed reads"); },
     getFilters: async (s) => ({ ...FILTERS, symbol: s }),
     getMarkPrice: async (s) => mark[s] ?? data[s]![day.n - 1]!.close,
     getKlinesSince: async () => [],

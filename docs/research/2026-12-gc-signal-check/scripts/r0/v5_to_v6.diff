@@ -1,0 +1,373 @@
+--- r0_probe_v5.py	2026-12-06 17:38:15.141323933 +0000
++++ r0/r0_probe.py	2026-12-06 17:40:07.658993306 +0000
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-"""R0: read-only probe of Binance USD-M (futures) kline finality. Python 3.8+ stdlib only. Version 5.
++"""R0: read-only probe of Binance USD-M (futures) kline finality. Python 3.8+ stdlib only. Version 6.
+ 
+ Feed: the one the engines use, fapi.binance.com /fapi/v1/klines; server time from the same API (/fapi/v1/time);
+ /fapi/v1/exchangeInfo once at start. Public endpoints only: no API key, no orders, no DB, no engine, no Docker.
+@@ -21,6 +21,11 @@
+   X-MBX-USED-WEIGHT-1M header (weight safety cannot be verified); used weight (whole IP, engines included) above
+   WEIGHT_STOP_FRACTION of the limit; 10 consecutive failures (network error or HTTP 5xx).
+ - A finished run writes DIR/COMPLETED with its record count. A run without it is INCOMPLETE in the analysis.
++- Clocks: every request records the wall clock (send_ms/recv_ms, used for the server-time interval) AND the
++  monotonic clock (mono_send_ms/mono_recv_ms, immune to NTP steps and clock changes). A wall-clock step is a
++  difference between the wall and monotonic elapsed times larger than CLOCK_STEP_TOL_MS plus CLOCK_SLEW_PPM of the
++  elapsed time (500 ppm is the kernel's maximum NTP slew, so a normal slew is never a step). Both values are in the
++  manifest. The method itself (offsets, windows, interval rule, two-read rule) is unchanged.
+ - File seals: after manifest.json is written its sha256 is printed to stderr. COMPLETED and STOPPED carry
+   "manifest_sha256 <hex> raw_sha256 <hex>" (raw.jsonl closed first; "none" if the file was never written); the
+   same line goes to stderr. The manifest never contains its own hash. `analyze` recomputes both and is FAILED on a
+@@ -44,10 +49,17 @@
+   EARLY; entirely after it: LATE; partly in, partly out: TIME_UNCERTAIN. Uncertain observations are never VALID.
+   The order of these tests is fixed in classify_time() (a pure function, unit-tested at its boundaries). A
+   non-finite or non-numeric time value is INVALID_TIME and makes the run FAILED.
++- CLOCK_STEP: if the wall clock stepped inside the kline request, inside the slot's /time request, or between the
++  two, the observation is CLOCK_STEP and never VALID. Any wall-clock step anywhere in the run (between consecutive
++  records too) makes the run at best INCOMPLETE.
+   Comparisons use the interval midpoint; the interval widths are reported.
+ 
+ Analysis (no silent fallback)
+ - Required files: manifest.json, raw.jsonl, exchangeinfo-raw.json. Missing or unreadable -> FAILED.
++- Order: files present -> seals of COMPLETED/STOPPED checked BEFORE any parsing (missing or different seal ->
++  FAILED at once) -> manifest structure and method values -> every raw.jsonl line checked against the record
++  schema (object, field types, kind-specific fields, monotonic clock not running backwards). A line that is not
++  valid JSON or does not match the schema -> FAILED with its line number; such lines are not analysed.
+ - An observation is VALID only if: HTTP 200 with the target candle in the body; exactly one successful /time read
+   in the same slot (never the local clock); its whole time interval after the close and inside its slot window.
+   Otherwise MISSING / HTTP_ERROR / NO_CANDLE / NO_SERVER_TIME / BEFORE_CLOSE / EARLY / LATE / TIME_UNCERTAIN.
+@@ -74,6 +86,7 @@
+ EARLY_TOL_S, WINDOW_S = 0.25, 1.5  # an observation must fall in [o - 0.25 s, o + 1.5 s]
+ MIN_VALID_SHARE = 0.95
+ RULE_MIN_SETTLE_S, RULE_GAP_S = 30, 15  # the two-read rule under test
++CLOCK_STEP_TOL_MS, CLOCK_SLEW_PPM = 5.0, 500.0  # wall vs monotonic: allowed difference = tol + ppm * elapsed
+ FIELDS = ["open", "high", "low", "close", "volume", "closeTime", "quoteVol", "trades", "takerBase", "takerQuote"]
+ REQUIRED = ("manifest.json", "raw.jsonl", "exchangeinfo-raw.json")
+ 
+@@ -86,6 +99,10 @@
+     return time.time() * 1000
+ 
+ 
++def mono_ms():
++    return time.monotonic_ns() / 1e6
++
++
+ def sha256_file(path):
+     return hashlib.sha256(open(path, "rb").read()).hexdigest()
+ 
+@@ -117,6 +134,74 @@
+     return "VALID"
+ 
+ 
++def clock_step(w0, w1, m0, m1, tol_ms, ppm):
++    """Pure. True if the wall clock (w) and the monotonic clock (m) disagree about the elapsed time w0->w1 / m0->m1
++    by more than tol_ms + ppm of the elapsed time. Non-finite input counts as a step (cannot be trusted)."""
++    if not all(num(x) for x in (w0, w1, m0, m1, tol_ms, ppm)):
++        return True
++    return abs((w1 - w0) - (m1 - m0)) > tol_ms + ppm * 1e-6 * abs(m1 - m0)
++
++
++def _int(x):
++    return isinstance(x, int) and not isinstance(x, bool)
++
++
++def record_error(r):
++    """Pure. None if r matches the raw.jsonl record schema, else a short reason."""
++    if not isinstance(r, dict):
++        return "not an object (%s)" % type(r).__name__
++    need = {"run_id": str, "kind": str, "path": str, "body": str}
++    for k, t in need.items():
++        if not isinstance(r.get(k), t):
++            return "field %s missing or not %s" % (k, t.__name__)
++    if not _int(r.get("seq")) or r["seq"] < 1:
++        return "field seq missing or not a positive integer"
++    for k in ("send_ms", "recv_ms", "mono_send_ms", "mono_recv_ms"):
++        if not num(r.get(k)):
++            return "field %s missing or not a finite number" % k
++    if r["mono_recv_ms"] < r["mono_send_ms"]:
++        return "monotonic clock runs backwards inside the request"
++    for k in ("planned_ms", "lag_ms"):
++        if r.get(k) is not None and not num(r.get(k)):
++            return "field %s not a finite number" % k
++    if r.get("status") is not None and not _int(r.get("status")):
++        return "field status not an integer"
++    if r.get("hdr") is not None and not isinstance(r.get("hdr"), dict):
++        return "field hdr not an object"
++    if r["kind"] == "exchangeInfo":
++        return None
++    if r["kind"] == "time":
++        c, o = r.get("close_ms"), r.get("offset_s")
++        if not ((c is None and o is None) or (_int(c) and _int(o))):
++            return "time record: close_ms/offset_s must both be integers or both null"
++        return None
++    if r["kind"] == "kline":
++        for k in ("close_ms", "offset_s", "open_ms"):
++            if not _int(r.get(k)):
++                return "kline record: field %s missing or not an integer" % k
++        if not isinstance(r.get("symbol"), str) or r.get("interval") not in ("1h", "4h"):
++            return "kline record: symbol or interval invalid"
++        if r.get("slot_offset_ms") is not None and not num(r.get("slot_offset_ms")):
++            return "kline record: slot_offset_ms not a finite number"
++        return None
++    return "unknown kind %r" % r["kind"]
++
++
++def manifest_error(m):
++    """Pure. None if the manifest has the expected structure (values are checked by check_params)."""
++    if not isinstance(m, dict):
++        return "not an object"
++    if not isinstance(m.get("run_id"), str) or not isinstance(m.get("offsets"), list):
++        return "run_id or offsets missing"
++    if not isinstance(m.get("planned_closes"), list) or not all(_int(c) for c in m["planned_closes"]):
++        return "planned_closes missing or not integers"
++    if not isinstance(m.get("symbols"), list) or not m["symbols"] or not all(isinstance(x, str) for x in m["symbols"]):
++        return "symbols missing or not strings"
++    if not isinstance(m.get("exchange_info"), dict):
++        return "exchange_info missing or not an object"
++    return None
++
++
+ def seal_text(out):
+     """'manifest_sha256 <hex|none> raw_sha256 <hex|none>' for the files as they are now."""
+     h = [sha256_file(os.path.join(out, f)) if os.path.exists(os.path.join(out, f)) else "none"
+@@ -168,8 +253,10 @@
+         self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+ 
+     def http(self, path):
+-        """One GET; returns (status, body, headers, send_ms, recv_ms). Never raises for HTTP/network errors."""
++        """One GET; returns (status, body, headers, send_ms, recv_ms, mono_send_ms, mono_recv_ms). Never raises for
++        HTTP/network errors."""
+         status, body, hdr = None, "", {}
++        m0 = mono_ms()
+         t0 = now_ms()
+         try:
+             req = urllib.request.Request(BASE + path, headers={"User-Agent": "r0-probe"})
+@@ -181,13 +268,14 @@
+             hdr = {k: e.headers.get(k) for k in HDRS}
+         except Exception as e:
+             body = "ERR " + repr(e)
+-        return status, body, hdr, t0, now_ms()
++        t1 = now_ms()
++        return status, body, hdr, t0, t1, m0, mono_ms()
+ 
+     def record(self, kind, path, planned_ms, res, extra):
+-        status, body, hdr, t0, t1 = res
++        status, body, hdr, t0, t1, m0, m1 = res
+         self.seq += 1
+         rec = {"run_id": self.run_id, "seq": self.seq, "kind": kind, "path": path, "planned_ms": planned_ms,
+-               "send_ms": round(t0, 1), "recv_ms": round(t1, 1),
++               "send_ms": round(t0, 1), "recv_ms": round(t1, 1), "mono_send_ms": round(m0, 3), "mono_recv_ms": round(m1, 3),
+                "lag_ms": None if planned_ms is None else round(t0 - planned_ms, 1),
+                "status": status, "hdr": hdr, "body": body, **extra}
+         self.raw.write(json.dumps(rec) + "\n")
+@@ -231,7 +319,7 @@
+             except Exception as e:
+                 err = e
+         # the raw.jsonl record holds the parsed summary; the full body is the file above
+-        rec = self.record("exchangeInfo", "/fapi/v1/exchangeInfo", None, (status, json.dumps(summary), hdr, res[3], res[4]), {})
++        rec = self.record("exchangeInfo", "/fapi/v1/exchangeInfo", None, (status, json.dumps(summary), hdr) + tuple(res[3:7]), {})
+         if status != 200:
+             self.check(rec)  # 403/418/429/Retry-After give their own reason
+             raise Stop("exchangeInfo HTTP %s: not started" % status)
+@@ -267,6 +355,7 @@
+                     "planned_closes": closes, "early_tol_s": EARLY_TOL_S, "window_s": WINDOW_S,
+                     "rule_settle_s": a.rule_settle, "rule_gap_s": a.rule_gap, "min_valid_share": MIN_VALID_SHARE,
+                     "weight_stop_fraction": WEIGHT_STOP_FRACTION, "exchange_info": ex,
++                    "clock_step_tol_ms": CLOCK_STEP_TOL_MS, "clock_slew_ppm": CLOCK_SLEW_PPM,
+                     "started_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())}
+         with open(os.path.join(self.out, "manifest.json"), "w") as f:
+             json.dump(manifest, f, indent=1)
+@@ -347,21 +436,53 @@
+     missing = [f for f in REQUIRED if not os.path.exists(os.path.join(out, f))]
+     if missing:
+         return fail_now(["required file(s) missing: %s" % ", ".join(missing)], out)
++
++    # --- file seals FIRST, before anything is parsed (local integrity only; compare the printed hashes with the
++    #     independently recorded ones)
++    stopped, completed = os.path.join(out, "STOPPED"), os.path.join(out, "COMPLETED")
++    now_seal = seal_text(out).split()
++    print("file hashes now: manifest.json %s, raw.jsonl %s" % (now_seal[1], now_seal[3]))
++    markers = [(n, pth) for n, pth in (("COMPLETED", completed), ("STOPPED", stopped)) if os.path.exists(pth)]
++    if not markers:
++        print("file seal: not verifiable (no end marker)")
++    seal_bad = []
++    for n, pth in markers:
++        try:
++            tok = open(pth).read().split()
++        except Exception as e:
++            seal_bad.append("%s unreadable: %r" % (n, e))
++            continue
++        for key, now in (("manifest_sha256", now_seal[1]), ("raw_sha256", now_seal[3])):
++            fname = "manifest.json" if key == "manifest_sha256" else "raw.jsonl"
++            if key not in tok or tok.index(key) + 1 >= len(tok):
++                seal_bad.append("%s has no %s seal" % (n, fname))
++            elif tok[tok.index(key) + 1] != now:
++                seal_bad.append("%s changed after the run: %s seal %s..., file now %s..." % (fname, n, tok[tok.index(key) + 1][:12], now[:12]))
++            else:
++                print("file seal %s: %s matches" % (n, fname))
++    if seal_bad:
++        return fail_now(seal_bad + ["(nothing was parsed: files rejected on the seal)"], out)
++
+     try:
+         m = json.load(open(os.path.join(out, "manifest.json")))
+-        rid, offsets, closes, symbols = m["run_id"], m["offsets"], m["planned_closes"], m["symbols"]
+     except Exception as e:
+         return fail_now(["manifest.json unreadable: %r" % e], out)
++    if manifest_error(m):
++        return fail_now(["manifest.json structure invalid: " + manifest_error(m)], out)
++    rid, offsets, closes, symbols = m["run_id"], m["offsets"], m["planned_closes"], m["symbols"]
+     early_tol, window = m.get("early_tol_s"), m.get("window_s")
+     settle, gap, min_share = m.get("rule_settle_s"), m.get("rule_gap_s"), m.get("min_valid_share")
++    ctol, cppm = m.get("clock_step_tol_ms"), m.get("clock_slew_ppm")
+     bad = check_params(m.get("hours"), offsets, settle, gap, early_tol, window)
+     if not (finite_pos(min_share) and min_share <= 1):
+         bad.append("min_valid_share invalid (%r)" % min_share)
++    if not (finite_pos(ctol) and finite_pos(cppm)):
++        bad.append("clock step tolerance invalid (tol %r ms, slew %r ppm)" % (ctol, cppm))
+     if bad:
+         return fail_now(["invalid method values in the manifest: " + "; ".join(bad)], out)
+     ref_o, near_o = offsets[-1], offsets[-2]
+-    print("  method (from the manifest): offsets %s; window [o-%gs, o+%gs]; two-read rule later >= %gs, gap >= %gs; min valid %g" % (
+-        offsets, early_tol, window, settle, gap, min_share))
++    print("  method (from the manifest): offsets %s; window [o-%gs, o+%gs]; two-read rule later >= %gs, gap >= %gs; min valid %g; clock step > %g ms + %g ppm" % (
++        offsets, early_tol, window, settle, gap, min_share, ctol, cppm))
+     problems, failed = [], []
+     print("R0 analysis  run_id %s  script sha256 %s  started %s UTC" % (rid, m.get("script_sha256"), m.get("started_utc")))
+     print("  base URL measured: %s" % m.get("base"))
+@@ -373,12 +494,20 @@
+         print("  file sha256 %s  %s" % (sha256_file(os.path.join(out, fn)), fn))
+ 
+     # --- records, run_id, sequence
+-    recs = []
++    recs, bad_lines = [], []
+     for i, l in enumerate(open(os.path.join(out, "raw.jsonl"))):
+         try:
+-            recs.append(json.loads(l))
++            r = json.loads(l)
+         except Exception:
+-            failed.append("raw.jsonl line %d unreadable" % (i + 1))
++            bad_lines.append("line %d: not valid JSON" % (i + 1))
++            continue
++        err = record_error(r)
++        if err:
++            bad_lines.append("line %d: %s" % (i + 1, err))
++        else:
++            recs.append(r)
++    if bad_lines:
++        failed.append("%d raw.jsonl line(s) fail the record schema (first %s)" % (len(bad_lines), bad_lines[:3]))
+     foreign = [r for r in recs if r.get("run_id") != rid]
+     if foreign:
+         failed.append("%d records with another run_id (mixed runs)" % len(foreign))
+@@ -392,7 +521,6 @@
+         failed.append("%d missing sequence numbers (first %s)" % (len(gaps), gaps[:5]))
+ 
+     # --- end markers
+-    stopped, completed = os.path.join(out, "STOPPED"), os.path.join(out, "COMPLETED")
+     if os.path.exists(stopped):
+         txt = open(stopped).read().strip()
+         failed.append("STOPPED: " + txt)
+@@ -412,23 +540,6 @@
+             if n_done != len(recs) or (seqs and n_done != max(seqs)):
+                 failed.append("COMPLETED says %s records, raw.jsonl has %d (max seq %s)" % (n_done, len(recs), max(seqs) if seqs else None))
+ 
+-    # --- file seals (local integrity only; compare the printed hashes with the independently recorded ones)
+-    now_seal = seal_text(out).split()
+-    print("\nfile hashes now: manifest.json %s, raw.jsonl %s" % (now_seal[1], now_seal[3]))
+-    markers = [(n, pth) for n, pth in (("COMPLETED", completed), ("STOPPED", stopped)) if os.path.exists(pth)]
+-    if not markers:
+-        print("file seal: not verifiable (no end marker)")
+-    for n, pth in markers:
+-        tok = open(pth).read().split()
+-        for key, now in (("manifest_sha256", now_seal[1]), ("raw_sha256", now_seal[3])):
+-            fname = "manifest.json" if key == "manifest_sha256" else "raw.jsonl"
+-            if key not in tok or tok.index(key) + 1 >= len(tok):
+-                failed.append("%s has no %s seal" % (n, fname))
+-            elif tok[tok.index(key) + 1] != now:
+-                failed.append("%s changed after the run: %s seal %s..., file now %s..." % (fname, n, tok[tok.index(key) + 1][:12], now[:12]))
+-            else:
+-                print("file seal %s: %s matches" % (n, fname))
+-
+     # --- request-level statistics
+     status, weights, lags = {}, [], []
+     for r in recs:
+@@ -446,8 +557,22 @@
+         pct(lags, 50), pct(lags, 99), min(lags) if lags else None, max(lags) if lags else None))
+ 
+     # --- observation classification
++    # --- clocks: wall vs monotonic, run level (consecutive records by seq) and per request
++    by_seq = sorted(recs, key=lambda r: r["seq"])
++    steps = [(a_["seq"], b_["seq"], round((b_["send_ms"] - a_["send_ms"]) - (b_["mono_send_ms"] - a_["mono_send_ms"]), 1))
++             for a_, b_ in zip(by_seq, by_seq[1:])
++             if clock_step(a_["send_ms"], b_["send_ms"], a_["mono_send_ms"], b_["mono_send_ms"], ctol, cppm)]
++    steps += [(r["seq"], r["seq"], round((r["recv_ms"] - r["send_ms"]) - (r["mono_recv_ms"] - r["mono_send_ms"]), 1))
++              for r in by_seq if clock_step(r["send_ms"], r["recv_ms"], r["mono_send_ms"], r["mono_recv_ms"], ctol, cppm)]
++    offs = [r["send_ms"] - r["mono_send_ms"] for r in by_seq]
++    print("clock: wall - monotonic offset range over the run %s ms; wall-clock steps detected %d %s" % (
++        round(max(offs) - min(offs), 1) if offs else None, len(steps), steps[:5]))
++    if steps:
++        problems.append("wall clock stepped %d time(s) during the run (first: records %s, %s ms); time base not trustworthy there" % (
++            len(steps), steps[0][:2], steps[0][2]))
++
+     # Slot clock offset as an interval: the server stamped serverTime between our send and receive.
+-    time_b, klines, dups = {}, {}, []
++    time_b, time_rec, klines, dups = {}, {}, {}, []
+     for r in recs:
+         if r.get("kind") == "time" and r.get("close_ms") is not None:
+             k = (r["close_ms"], r["offset_s"])
+@@ -462,6 +587,7 @@
+                 except Exception:
+                     pass
+             time_b[k] = b
++            time_rec[k] = r
+         elif r.get("kind") == "kline":
+             k = (r["close_ms"], r["offset_s"], r["symbol"], r["interval"])
+             if k in klines:
+@@ -496,6 +622,12 @@
+                         cls = "NO_SERVER_TIME"
+                     else:
+                         off_lo, off_hi = time_b[(c, o)]
++                        tr = time_rec[(c, o)]
++                        if (clock_step(r["send_ms"], r["recv_ms"], r["mono_send_ms"], r["mono_recv_ms"], ctol, cppm)
++                                or clock_step(tr["send_ms"], tr["recv_ms"], tr["mono_send_ms"], tr["mono_recv_ms"], ctol, cppm)
++                                or clock_step(tr["send_ms"], r["send_ms"], tr["mono_send_ms"], r["mono_send_ms"], ctol, cppm)):
++                            classes["CLOCK_STEP"] = classes.get("CLOCK_STEP", 0) + 1
++                            continue
+                         lo, hi = obs_interval(r.get("send_ms"), r.get("recv_ms"), off_lo, off_hi, c)
+                         cls = classify_time(lo, hi, o, early_tol, window)
+                         if cls != "INVALID_TIME":
+@@ -504,6 +636,8 @@
+                             obs.setdefault((s, iv, ot), {})[o] = (round((lo + hi) / 2, 3), tuple(rows[0][1:11]))
+                 classes[cls] = classes.get(cls, 0) + 1
+     valid = classes.get("VALID", 0)
++    if classes.get("CLOCK_STEP"):
++        problems.append("%d observations with a wall-clock step around them (CLOCK_STEP, not VALID)" % classes["CLOCK_STEP"])
+     if classes.get("INVALID_TIME"):
+         failed.append("%d observations with non-finite or non-numeric time values (INVALID_TIME)" % classes["INVALID_TIME"])
+     print("\nexpected kline observations %d: %s" % (expected, dict(sorted(classes.items()))))
+@@ -599,7 +733,8 @@
+     return {"PASS": 0, "INCOMPLETE": 1, "FAILED": 2}[state]
+ 
+ 
+-if __name__ == "__main__":
++def main(argv=None):
++    global BASE
+     p = argparse.ArgumentParser()
+     sub = p.add_subparsers(dest="mode", required=True)
+     pr = sub.add_parser("run")
+@@ -611,10 +746,14 @@
+     pr.add_argument("--base", default="")                                    # testing only (mock server)
+     pa = sub.add_parser("analyze")  # no method parameters: everything comes from the manifest
+     pa.add_argument("--out", required=True)
+-    a = p.parse_args()
++    a = p.parse_args(argv)
+     if getattr(a, "base", ""):
+         BASE = a.base  # module-level name used by Probe.http and written to the manifest
+     if a.mode == "run":
+         run(a)
+     else:
+         sys.exit(analyze(a))
++
++
++if __name__ == "__main__":
++    main()

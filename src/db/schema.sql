@@ -125,3 +125,43 @@ UPDATE pnl_corrections c
  WHERE p.id = c.position_id AND a.position_id = c.position_id AND c.source_hash IS NULL AND c.created_at < 1796256000000
    AND abs(c.new_pnl - a.expected_net) <= 1e-6 AND abs((c.evidence->>'net')::double precision - a.expected_net) <= 1e-6
    AND p.realized_pnl IS NOT DISTINCT FROM c.old_pnl AND p.fees IS NOT DISTINCT FROM c.old_fees;
+
+-- Final-candle confirmation audit (src/engine/candleConfirm.ts): one row per candle the engine read after its
+-- close; a candle-driven decision without a CONFIRMED/RECONFIRMED row is an engine defect. One engine per
+-- database (as for lastProcessed): the key is not engine-scoped. Payloads are the nine kline
+-- fields (open, high, low, close, volume, quote volume, trades, taker buy base, taker buy quote).
+CREATE TABLE IF NOT EXISTS candle_confirmations (
+  symbol              TEXT NOT NULL,
+  interval            TEXT NOT NULL,
+  candle_open_time    BIGINT NOT NULL,
+  engine              TEXT NOT NULL,
+  status              TEXT NOT NULL,
+  method              TEXT NOT NULL,
+  first_observed_at   BIGINT NOT NULL,
+  confirmed_at        BIGINT,
+  confirm_delay_ms    BIGINT,
+  first_payload       JSONB NOT NULL,
+  first_payload_hash  TEXT NOT NULL,
+  last_payload        JSONB NOT NULL,
+  last_payload_hash   TEXT NOT NULL,
+  reads               INTEGER NOT NULL,
+  changes             INTEGER NOT NULL,
+  updated_at          BIGINT NOT NULL,
+  PRIMARY KEY (symbol, interval, candle_open_time)
+);
+
+-- Backup runs (src/backup/status.ts), written by the backup service into the main database; the daily
+-- report flags a failed run or no successful backup within 26 h (src/report/backupHealth.ts).
+CREATE TABLE IF NOT EXISTS backup_runs (
+  id                  BIGSERIAL PRIMARY KEY,
+  started_at          TIMESTAMPTZ NOT NULL,
+  finished_at         TIMESTAMPTZ NOT NULL,
+  ok                  BOOLEAN NOT NULL,
+  stamp               TEXT,
+  databases           INTEGER,
+  bytes               BIGINT,
+  snapshot_spread_ms  BIGINT,
+  warning             TEXT,
+  error               TEXT
+);
+CREATE INDEX IF NOT EXISTS backup_runs_finished ON backup_runs (finished_at DESC);

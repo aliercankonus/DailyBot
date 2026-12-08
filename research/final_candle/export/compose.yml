@@ -1,0 +1,16 @@
+# Persistent read-only export helper for the R0 run files (owner standing approval 2026-12-08). Re-run: start the project, read its logs, decode with decode.py.
+services:
+  export:
+    image: python:3.13-slim
+    restart: 'no'
+    network_mode: none
+    read_only: true
+    mem_limit: 512m
+    volumes:
+    - /docker/r0-probe/data/r0-run-20261206:/in:ro
+    command:
+    - python3
+    - -I
+    - -B
+    - -c
+    - "import tarfile, io, base64, hashlib, os\nD = os.environ.get(\"IN\", \"/in\")\nfs = [\"manifest.json\", \"raw.jsonl\", \"exchangeinfo-raw.json\", \"COMPLETED\"]\nfor f in fs:\n    p = os.path.join(D, f)\n    print(\"SHA %s %s %d\" % (f, hashlib.sha256(open(p, \"rb\").read()).hexdigest(), os.path.getsize(p)), flush=True)\nb = io.BytesIO()\nwith tarfile.open(fileobj=b, mode=\"w:xz\", preset=9) as t:\n    for f in fs:\n        t.add(os.path.join(D, f), arcname=f)\nd = base64.b64encode(b.getvalue()).decode()\nW = 15000\nn = (len(d) + W - 1) // W\nprint(\"B64 %d %d %s\" % (len(d), n, hashlib.sha256(b.getvalue()).hexdigest()), flush=True)\nfor i in range(n):\n    print(\"R%04d %s\" % (i, d[i * W:(i + 1) * W]), flush=True)\nprint(\"END %d\" % n, flush=True)\n"

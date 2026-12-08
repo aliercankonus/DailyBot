@@ -4,14 +4,17 @@
 // The same Strategy object is used by the backtester, and both give it the last
 // STRATEGY_WINDOW closed candles.
 import type { Candle, OpenPositionView, Side, Signal } from "../core/types.js";
-import type { PositionRow, Repo } from "../db/repo.js";
+import type { CandleConfirmationRow, PositionRow, Repo } from "../db/repo.js";
+import { createHash } from "node:crypto";
+import { CONFIRM_METHOD, confirmStep, validAuditStats, validConfirmState, type AuditStats, type ConfirmState } from "./candleConfirm.js";
 import { closingSide, openingSide, type AccountBalance, type Exchange, type ExchangePosition, type Fill, type OrderRecord, type StopOrder, type StopRecord } from "../exchange/types.js";
 import { evaluateGates } from "../risk/gates.js";
 import { sizePosition } from "../risk/sizing.js";
 import { floorToStep } from "../risk/precision.js";
 import { STRATEGY_WINDOW, type Strategy } from "../strategy/types.js";
 import { attachFunding } from "../data/funding.js";
-import { reconcileWallet } from "../report/walletRecon.js";
+import { ASSET_TOLERANCE, reconcileAssets, reconcileWallet, type BalanceSnapshot } from "../report/walletRecon.js";
+import { evidenceChecks, type TradeEvidence } from "../report/tradeEvidence.js";
 import { APPROVED_PNL_CORRECTIONS, CORRECTION_TOLERANCE, PNL_CALC_VERSION, type ApprovedCorrection } from "./pnlCorrections.js";
 import { entryClientIds, FILL_SKEW_MS, nextPosition, positionIds, positionPnl, verifiedEntryQty, type PositionPnl } from "./pnl.js";
 import type { Notifier } from "../notify/notifier.js";
@@ -121,8 +124,6 @@ export type Obligation =
 const obligationKey = (symbol: string) => `obligation:${symbol}`;
 /** Short deterministic tag of a quantity for client ids (base36 of 1e-8 units, at most 9 chars). */
 const qtyTag = (q: number) => Math.round(q * 1e8).toString(36).slice(-9);
-/** A pending reduction waits for a newly closed candle's decision at most this long after its close. */
-const REDUCE_DEFER_MS = 5 * 60_000;
 /** The same alert is re-sent at most this often while a problem persists. */
 const ALERT_REPEAT_MS = 10 * 60_000;
 
@@ -618,22 +619,41 @@ export class Engine {
       }
     }
     const entryQty = verifiedEntryQty(pos, entryOrder);
-    const pnl = positionPnl(pos, fills, funding, {
+    let pnl = positionPnl(pos, fills, funding, {
       owner, entryQty,
       nextEntryTime: next?.entryTime ?? Infinity, nextOwner: next ? positionIds(next, this.prefix, iv) : undefined,
     });
+    // The stop that actually fired can be an older one (triggered while a trail/resize replaced it, or a
+    // stop id the row never stored): describe the stop named on the exit fill, if it is this position's.
+    const firedAlgo = pnl.fills.find((f) => f.algoId && f.algoId !== stop?.id && f.side !== openingSide(pos.side))?.algoId;
+    if (firedAlgo && typeof ex.describeStop === "function") {
+      try {
+        const rec = await ex.describeStop(pos.symbol, firedAlgo);
+        if (rec && rec.clientId && owner(rec.clientId) === "own") stop = rec;
+      } catch { /* stays unproven: the chain check keeps the PnL pending and the sweep retries */ }
+    }
     this.lastEvidence = {
       position: pos.id, symbol: pos.symbol, side: pos.side, verifiedEntryQty: entryQty,
       entryQtySource: pos.entryQuantity && pos.entryQuantity > 0 ? "row" : entryOrder ? `order ${entryOrder.clientOrderId} ${entryOrder.status}` : "none",
       stop: stop ? { id: stop.id, clientId: stop.clientId, status: stop.status, triggeredOrderId: stop.triggeredOrderId } : null,
-      ambiguous: pnl.ambiguous, flat: pnl.flat, net: pnl.net, realized: pnl.realized, fees: pnl.fees, funding: pnl.funding,
+      ambiguous: pnl.ambiguous, flat: pnl.flat, net: pnl.net, realized: pnl.realized, fees: pnl.fees, feesOther: pnl.feesOther, funding: pnl.funding,
       entryOrderIds: [...new Set(pnl.fills.filter((f) => f.side === openingSide(pos.side)).map((f) => f.orderId ?? null))],
       exitOrderIds: [...new Set(pnl.fills.filter((f) => f.side !== openingSide(pos.side)).map((f) => f.orderId ?? null))],
-      fills: pnl.fills.map((f) => ({ time: f.time, tradeId: f.tradeId ?? null, orderId: f.orderId ?? null, clientOrderId: f.clientOrderId ?? null, algoId: f.algoId ?? null, side: f.side, qty: f.qty, price: f.price, realizedPnl: f.realizedPnl, commission: f.commission, commissionAsset: f.commissionAsset ?? null })),
+      fills: pnl.fills.map((f) => ({ time: f.time, tradeId: f.tradeId ?? null, orderId: f.orderId ?? null, clientOrderId: f.clientOrderId ?? null, algoId: f.algoId ?? null, side: f.side, qty: f.qty, price: f.price, realizedPnl: f.realizedPnl, commission: f.commission, commissionAsset: f.commissionAsset ?? null, commissionAmount: f.commissionAmount ?? null })),
       fundingRows: funding === null || pnl.exitTime === null ? null
         : funding.filter((x) => x.time >= pos.entryTime && x.time <= pnl.exitTime!).map((x) => ({ id: x.id ?? null, time: x.time, amount: x.amount })),
       calcVersion: PNL_CALC_VERSION,
     };
+    // Owner 2026-12-02: a number is final only when every link of the exchange chain holds (algo stop ->
+    // actualOrderId -> exit fill -> clientAlgoId -> position; ids, quantities, commissions, funding).
+    // One missing link keeps it pending, so the statistics never contain a number the chain cannot prove.
+    if (pnl.net !== null && !pnl.ambiguous) {
+      const issues = evidenceChecks(this.lastEvidence as unknown as TradeEvidence, { requireTradeIds: pnl.fills.some((f) => f.tradeId !== undefined) });
+      if (issues.length) {
+        pnl = { ...pnl, ambiguous: `exchange chain incomplete: ${issues.join("; ")}`, net: null };
+        this.lastEvidence = { ...this.lastEvidence, ambiguous: pnl.ambiguous, net: null };
+      }
+    }
     if (pnl.ambiguous) await ev("warn", "PNL_AMBIGUOUS", pos.symbol, `position ${pos.id}: ${pnl.ambiguous}; PnL stays pending`, this.lastEvidence);
     // The fills behind every booked number, to compare with the exchange's own order history.
     else if (pnl.net !== null) await ev("info", "PNL_FILLS", pos.symbol, `position ${pos.id}: net ${pnl.net.toFixed(4)} from ${pnl.fills.length} fills`, this.lastEvidence);
@@ -702,15 +722,43 @@ export class Engine {
     }
     // The first snapshot is a wallet balance only if no position was open then (equity = wallet + unrealized).
     const open = await this.d.repo.listOpenPositions();
-    const heldAtStart = [...(await this.d.repo.listClosedSince(anchor.time)), ...open].some((p) => p.entryTime < anchor.time);
     // Bounded: a slow (not failing) exchange must not hold the tick and the next stop/exit work.
     const rows = await ex.getIncome(anchor.time, balanceAt, this.now() + WALLET_RECON_BUDGET_MS);
-    const w = reconcileWallet(rows, { since: anchor.time, until: balanceAt, walletStart: anchor.equity, walletEnd: balance.wallet });
-    const ok = !heldAtStart && Math.abs(w.residual) < WALLET_RECON_TOLERANCE;
-    const others = Object.keys(w.otherAssets).length ? `; other assets: ${JSON.stringify(w.otherAssets)}` : "";
+    // USDT start (security review f29bcbb): the first equity snapshot is account equity, which can hold
+    // another asset's USD value. With per-asset balances a USDT-only start is recorded once; the equity
+    // snapshot stays the start only while it is provably USDT-only (no other asset held when the USDT
+    // start was recorded and no other-asset income before it), else the recorded USDT balance is used.
+    let usdtStart = await this.d.repo.getState<UsdtAnchor>(WALLET_USDT_STATE);
+    // Recorded only while flat (re-review f7bbdd9): no trade straddles the start (its entry fee before,
+    // its exit after) and no funding or commission can land between the clock read and the balance read.
+    // A position closed in this tick (after the balance read) also straddles: wait for a quieter tick.
+    if (!usdtStart && balance.assets && open.length === 0 && (await this.d.repo.listClosedSince(balanceAt - 60_000)).length === 0) {
+      usdtStart = { at: balanceAt, usdt: balance.assets.USDT ?? 0, otherHeld: Object.entries(balance.assets).some(([a, v]) => a !== "USDT" && v !== 0) };
+      await this.d.repo.setState(WALLET_USDT_STATE, usdtStart);
+    }
+    const legacyOk = !usdtStart || (!usdtStart.otherHeld && !rows.some((r) => r.asset !== "USDT" && r.time <= usdtStart!.at));
+    const start = legacyOk ? { time: anchor.time, wallet: anchor.equity } : { time: usdtStart!.at + 1, wallet: usdtStart!.usdt };
+    const heldAtStart = [...(await this.d.repo.listClosedSince(start.time)), ...open].some((p) => p.entryTime < start.time);
+    const w = reconcileWallet(rows, { since: start.time, until: balanceAt, walletStart: start.wallet, walletEnd: balance.wallet });
+    // Other assets (BNB commission) in their own units, between the previous balance snapshot and now
+    // (owner 2026-12-03: per-asset reconciliation, never converted into USDT).
+    const prev = await this.d.repo.getState<BalanceSnapshot>(WALLET_ASSETS_STATE);
+    const assetRecons = reconcileAssets(rows, { fetchedSince: anchor.time, until: balanceAt, prev, balances: balance.assets });
+    const assetsOk = assetRecons.every((r) => r.status === "reconciled" && Math.abs(r.residual) < ASSET_TOLERANCE);
+    const ok = !heldAtStart && Math.abs(w.residual) < WALLET_RECON_TOLERANCE && assetsOk;
+    const others = assetRecons.map((r) => `; ${r.asset}: ${r.status === "reconciled" ? `residual ${(Math.abs(r.residual) < 5e-9 ? 0 : r.residual).toFixed(8)} ${r.asset}` : r.status}`).join("");
     await this.event(ok ? "info" : "warn", "WALLET_RECON", null,
       `wallet ${w.walletStart.toFixed(2)} -> ${w.walletEnd.toFixed(2)} = realized ${w.realized.toFixed(4)} + funding ${w.funding.toFixed(4)} - fees ${w.fees.toFixed(4)} + deposits ${w.deposits.toFixed(2)} - withdrawals ${w.withdrawals.toFixed(2)} + other ${w.otherTotal.toFixed(4)}, residual ${w.residual.toFixed(4)}${heldAtStart ? " (NOT comparable: a position was open at the starting snapshot)" : ""}${others}`,
-      { ...w, openPositions: open.length, heldAtStart, incomeRows: rows.slice(-200) });
+      // All rows are kept (the report matches them one by one against the booked fills); a cut list is
+      // flagged and keeps the newest rows (the trades the report checks are the recent ones).
+      { ...w, assetRecons, usdtStart: legacyOk ? "first equity snapshot" : "USDT wallet balance", openPositions: open.length, heldAtStart, incomeRows: rows.slice(-INCOME_ROWS_KEPT), incomeRowsTruncated: rows.length > INCOME_ROWS_KEPT });
+    // The per-asset start moves on only after a clean interval, and only once the event is written
+    // (security review ab11979): an unexplained movement stays in every later interval until it is
+    // explained, never absorbed into the next starting balance. A first or unusable start is set.
+    const fresh = !prev || assetRecons.some((r) => r.status === "no starting balance");
+    if (balance.assets && (fresh ? assetRecons.every((r) => r.status !== "reconciled" || Math.abs(r.residual) < ASSET_TOLERANCE) : assetsOk)) {
+      await this.d.repo.setState(WALLET_ASSETS_STATE, { at: balanceAt, balances: balance.assets });
+    }
   }
 
   /**
@@ -721,6 +769,17 @@ export class Engine {
   private async applyApprovedCorrection(p: PositionRow, pnl: PositionPnl | null, evidence: Record<string, unknown> | null): Promise<void> {
     const approved = (this.d.approvedCorrections ?? APPROVED_PNL_CORRECTIONS).find((a) => a.positionId === p.id);
     if (!approved || p.realizedPnl === null) return;
+    // Written once, ever: the marker outlives the row, so a deleted correction is reported, never recreated.
+    const marker = `pnlCorrection:${p.id}:${PNL_CALC_VERSION}`;
+    const existing = (await this.d.repo.listPnlCorrections()).some((c) => c.positionId === p.id && c.calcVersion === PNL_CALC_VERSION);
+    if (existing) {
+      if (!(await this.d.repo.getState(marker))) await this.d.repo.setState(marker, { at: this.now() });
+      return;
+    }
+    if (await this.d.repo.getState(marker)) {
+      await this.event("warn", "PNL_CORRECTION_MISSING", p.symbol, `position ${p.id}: the correction written earlier (${PNL_CALC_VERSION}) is gone from pnl_corrections; not recreated, the booked number is used until the owner decides again`);
+      return;
+    }
     if (!pnl || pnl.net === null || !pnl.flat || pnl.ambiguous !== null || evidence?.verifiedEntryQty == null) {
       await this.event("warn", "PNL_CORRECTION_REFUSED", p.symbol, `position ${p.id}: approved correction not applied, the fills do not verify now (${pnl?.ambiguous ?? "pending"})`, evidence);
       return;
@@ -734,6 +793,7 @@ export class Engine {
       oldFees: p.fees, newFees: pnl.fees, evidence, approvedBy: approved.approvedBy, createdAt: this.now(),
     });
     if (written) {
+      await this.d.repo.setState(marker, { at: this.now() });
       await this.event("info", "PNL_CORRECTED", p.symbol, `position ${p.id}: ${p.realizedPnl} -> ${pnl.net} (${(pnl.net - p.realizedPnl).toFixed(8)}), ${PNL_CALC_VERSION}, ${approved.approvedBy}; booked row kept`, evidence);
     }
   }
@@ -766,12 +826,18 @@ export class Engine {
 
   async onCandle(symbol: string, balance: AccountBalance): Promise<void> {
     const { cfg, strategy, exchange: ex, repo } = this.d;
-    let candles = await ex.getClosedCandles(symbol, cfg.interval, STRATEGY_WINDOW);
+    const read = await ex.getClosedCandlesObserved(symbol, cfg.interval, STRATEGY_WINDOW);
+    let candles = read.candles;
     const last = candles.at(-1);
     if (!last) return;
     const lastKey = `lastProcessed:${symbol}`;
     const lastProcessed = (await repo.getState<number>(lastKey)) ?? 0;
     if (last.openTime <= lastProcessed) return;
+    // Final-candle rule (src/engine/candleConfirm.ts): no candle-driven decision (entry, strategy exit, trail,
+    // break-even, IN_POSITION record) before the candle is confirmed. lastProcessed is NOT advanced while it
+    // waits, so a provisional read can never be marked processed. Protection (reconcile, stops, obligations,
+    // reductions) ran before this and never waits for it.
+    if (!(await this.confirmCandle(symbol, last, read.observedFrom, read.observedTo))) return;
 
     if (strategy.needsFunding) {
       // Same attachment rule as the backtest: the last rate settled at or before each close.
@@ -875,6 +941,118 @@ export class Engine {
       return;
     }
     await repo.setState(lastKey, last.openTime);
+  }
+
+  /**
+   * One read of the newest closed candle through the confirmation rule; true when it is confirmed. The
+   * state is stored in bot_state (survives a restart, so a confirmed-but-not-yet-decided candle is not
+   * re-confirmed and a pending run continues). A failed state read/write throws: no decision this tick.
+   */
+  private async confirmCandle(symbol: string, last: Candle, from: number, to: number): Promise<boolean> {
+    const { cfg, repo } = this.d;
+    const key = `candleConfirm:${symbol}:${cfg.interval}`;
+    const stored = await repo.getState<unknown>(key);
+    const prev = validConfirmState(stored) ? stored : null;
+    if (stored !== null && !prev) await this.warnOnce(`${key}:bad-state`, "CANDLE_STATE_INVALID", symbol, "stored confirmation state is inconsistent; confirmation starts over");
+    const r = confirmStep(prev, symbol, cfg.interval, last, from, to);
+    const at = new Date(last.openTime).toISOString();
+    if (r.kind === "INVALID" || r.kind === "IGNORED_OLDER") {
+      // Once per candle and reason (review a33b443: no event every tick). A read that stays unusable past the
+      // stale limit is reported like any unconfirmed candle; the state is not changed.
+      if (r.kind === "INVALID") await this.warnOnce(`${key}:${last.openTime}:invalid:${r.reason.replace(/\[.*\]/, "")}`, "CANDLE_READ_INVALID", symbol, `candle ${at} not confirmable: ${r.reason}`);
+      else await this.warnOnce(`${key}:${last.openTime}:older`, "CANDLE_READ_OLDER", symbol, `read returned candle ${at}, older than the tracked ${new Date(prev!.openTime).toISOString()}; ignored`);
+      if (from - (last.closeTime + 1) > cfg.maxCandleDelayMs) await this.warnOnce(`${key}:${last.openTime}:unconfirmed`, "CANDLE_UNCONFIRMED", symbol, `candle ${at} not confirmed ${Math.round(cfg.maxCandleDelayMs / 60_000)} min after its close (unusable reads): no decision until it is; the exchange stop keeps protecting`);
+      return false;
+    }
+    let state = r.state;
+    if (r.kind === "STARTED" && r.superseded && r.superseded.confirmedAt === null) {
+      await this.audit(r.superseded, "SUPERSEDED");
+      await this.event("warn", "CANDLE_UNCONFIRMED", symbol, `candle ${new Date(r.superseded.openTime).toISOString()} superseded before confirmation (${r.superseded.reads} reads, ${r.superseded.changes} changes): no decision on it`);
+    }
+    if (r.kind === "REVISED") {
+      const msg = `candle ${new Date(last.openTime).toISOString()} changed at +${((from - state.boundary) / 1000).toFixed(1)}s (change ${state.changes})`;
+      await this.event(r.afterConfirm ? "error" : "info", r.afterConfirm ? "CANDLE_REVISED_AFTER_CONFIRM" : "CANDLE_REVISED", symbol, msg, { previous: r.previous, current: state.fingerprint });
+      if (r.afterConfirm) await this.audit(state, "REVISED_AFTER_CONFIRM");
+    }
+    const confirmed = r.kind === "CONFIRMED";
+    if (!confirmed && !state.unconfirmedLogged && from - state.boundary > cfg.maxCandleDelayMs) {
+      state = { ...state, unconfirmedLogged: true };
+      await this.audit(state, "UNCONFIRMED");
+      await this.event("warn", "CANDLE_UNCONFIRMED", symbol, `candle ${new Date(last.openTime).toISOString()} not confirmed ${Math.round(cfg.maxCandleDelayMs / 60_000)} min after its close (${state.reads} reads, ${state.changes} changes): no decision until it is; the exchange stop keeps protecting`);
+    }
+    // The CONFIRMED row is written before the state that records it and retried on every later confirmed read
+    // of the same candle (review a33b443). Fail-open by design: a failed audit write never blocks the decision.
+    // If the decision then completes (lastProcessed advances) the candle is not read again, so the row stays
+    // missing and CANDLE_AUDIT_FAILED is the record of that gap.
+    if (confirmed && !state.auditedConfirmed && (await this.audit(state, state.revisedAfterConfirm ? "RECONFIRMED" : "CONFIRMED"))) state = { ...state, auditedConfirmed: true };
+    await repo.setState(key, state);
+    await this.flushAuditStats(symbol);
+    return confirmed;
+  }
+
+  /**
+   * Cumulative count of confirmation-record writes and failures per symbol, persisted in bot_state
+   * `candleAuditStats:<symbol>:<interval>` (owner 2026-12-08: audit failures may not block, but their number and
+   * rate must be measured, never silently lost). Increments made while the database is unreachable stay in
+   * memory and are added on the next successful write; only a process exit before that loses them, and each
+   * failure is also written to stderr (container log).
+   */
+  private auditStats = new Map<string, { base: AuditStats | null; delta: AuditStats }>();
+  private statsFor(symbol: string) {
+    let s = this.auditStats.get(symbol);
+    if (!s) { s = { base: null, delta: { attempts: 0, failures: 0, lastFailureAt: null } }; this.auditStats.set(symbol, s); }
+    return s;
+  }
+  private async flushAuditStats(symbol: string): Promise<void> {
+    const s = this.statsFor(symbol);
+    if (s.delta.attempts === 0 && s.base !== null) return;
+    const key = `candleAuditStats:${symbol}:${this.d.cfg.interval}`;
+    try {
+      if (s.base === null) {
+        const stored = await this.d.repo.getState<unknown>(key);
+        s.base = validAuditStats(stored) ? stored : { attempts: 0, failures: 0, lastFailureAt: null };
+        if (stored !== null && !validAuditStats(stored)) await this.warnOnce(`${key}:bad`, "CANDLE_STATE_INVALID", symbol, "stored audit counters are inconsistent; counting restarts from 0");
+      }
+      const next: AuditStats = {
+        attempts: s.base.attempts + s.delta.attempts, failures: s.base.failures + s.delta.failures,
+        lastFailureAt: s.delta.lastFailureAt ?? s.base.lastFailureAt,
+      };
+      await this.d.repo.setState(key, next);
+      s.base = next;
+      s.delta = { attempts: 0, failures: 0, lastFailureAt: null };
+    } catch (e) {
+      if (s.delta.attempts > 0) console.error(JSON.stringify({ level: "error", msg: "candle audit counters not persisted (kept in memory)", symbol, pending: s.delta, error: errMsg(e) }));
+    }
+  }
+
+  /** In-memory dedupe of repeating diagnostics (a restart may repeat one once). */
+  private warned = new Set<string>();
+  private async warnOnce(dedupe: string, kind: string, symbol: string, message: string): Promise<void> {
+    if (this.warned.has(dedupe)) return;
+    if (this.warned.size > 1000) this.warned.clear();
+    this.warned.add(dedupe);
+    await this.event("warn", kind, symbol, message);
+  }
+
+  /** Diagnostics: never blocks the tick; a failure is recorded as an event. */
+  private async audit(s: ConfirmState, status: CandleConfirmationRow["status"]): Promise<boolean> {
+    const hash = (p: number[]) => createHash("sha256").update(p.map(String).join("|")).digest("hex");
+    try {
+      await this.d.repo.recordCandleConfirmation({
+        engine: this.d.strategy.name, symbol: s.symbol, interval: s.interval, candleOpenTime: s.openTime, status, method: CONFIRM_METHOD,
+        firstObservedAt: s.firstFrom, confirmedAt: s.confirmedAt, confirmDelayMs: s.confirmedAt === null ? null : s.confirmedAt - s.boundary,
+        firstPayload: s.firstPayload, firstPayloadHash: hash(s.firstPayload), lastPayload: s.payload, lastPayloadHash: hash(s.payload),
+        reads: s.reads, changes: s.changes, updatedAt: this.now(),
+      });
+      this.statsFor(s.symbol).delta.attempts++;
+      return true;
+    } catch (e) {
+      const st = this.statsFor(s.symbol).delta;
+      st.attempts++; st.failures++; st.lastFailureAt = this.now();
+      console.error(JSON.stringify({ level: "warn", msg: "CANDLE_AUDIT_FAILED", symbol: s.symbol, candleOpenTime: s.openTime, status, error: errMsg(e) }));
+      await this.event("warn", "CANDLE_AUDIT_FAILED", s.symbol, `confirmation record of ${new Date(s.openTime).toISOString()} (${status}) not written: ${errMsg(e)}`);
+      return false;
+    }
   }
 
   // ---------- orders ----------
@@ -1151,32 +1329,32 @@ export class Engine {
     const riskOf = () => pos.quantity * Math.max(0, pos.side === "LONG" ? pos.entryPrice - pos.stop : pos.stop - pos.entryPrice);
     if (riskOf() <= planned * RISK_TOLERANCE) return clear(`REDUCE: risk ${riskOf().toFixed(2)} within planned ${planned.toFixed(2)}`);
     const above = () => `risk ${riskOf().toFixed(2)} above planned ${planned.toFixed(2)}`;
-    // A newly closed candle is decided first (review 78a19c7 #2): a full strategy exit on it replaces the
-    // reduction. No order is sent here this tick, so the candle handler works on the exchange quantity.
-    const iv = this.d.cfg.intervalMs;
-    const latestClosed = Math.floor(this.now() / iv) * iv - iv;
-    // Bounded (review 6238360 SEC-01): if the candle handler has not processed it within REDUCE_DEFER_MS
-    // of its close (balance/candle failures, stale data, a throwing handler), reduce anyway.
-    if (latestClosed > ((await repo.getState<number>(`lastProcessed:${symbol}`)) ?? 0) && this.now() - (latestClosed + iv) <= REDUCE_DEFER_MS) {
-      return { issue: `${above()} (reduction resumes after this candle's decision)`, skipCandle: false };
-    }
+    // Never waits for a candle decision or the final-candle confirmation (owner 2026-12-08, review S1):
+    // risk reduction is protection, like stops. An unfinished reduction skips this tick's candle work
+    // (below), and a finished one updates the row first, so a strategy exit decided later in the same
+    // tick closes only the remaining quantity (reduce-only orders cannot over-close).
     pos.riskAmount = riskOf();
     const before = { ...pos };
     await this.capRisk(pos, { plannedRisk: planned } as PendingEntry);
     const patch: Partial<PositionRow> = pos.status === "CLOSED"
       ? { status: "CLOSED", exitPrice: pos.exitPrice, exitTime: pos.exitTime, exitReason: pos.exitReason, realizedPnl: pos.realizedPnl, fees: pos.fees }
       : { quantity: pos.quantity, riskAmount: pos.quantity * Math.abs(pos.entryPrice - pos.stop), stop: pos.stop, stopOrderId: pos.stopOrderId };
+    let unrecorded = false;
     if (pos.status === "CLOSED" || pos.quantity !== before.quantity || pos.stopOrderId !== before.stopOrderId) {
       try {
         await repo.updatePosition(pos.id, patch);
       } catch (e) {
+        unrecorded = true;
         await this.persistFailure(symbol, "risk reduction not recorded; reconcile adopts the exchange quantity", e);
       }
     }
-    if (pos.status === "CLOSED") { this.known.delete(symbol); return clear("REDUCE: position closed"); }
+    // The row lags the exchange (review SEC-S1-01): no candle work at a stale size this tick; the next
+    // reconcile adopts the exchange quantity first.
+    const after = async (why: string) => { await clear(why); return unrecorded ? { issue: this.issues.get(symbol) ?? why, skipCandle: true } : none; };
+    if (pos.status === "CLOSED") { this.known.delete(symbol); return after("REDUCE: position closed"); }
     if (riskOf() <= planned * RISK_TOLERANCE) {
       await this.event("info", "RISK_REDUCED", symbol, `reduced to risk ${riskOf().toFixed(2)} (planned ${planned.toFixed(2)})`);
-      return clear("REDUCE finished");
+      return after("REDUCE finished");
     }
     return { issue: `${above()} (reduction pending)`, skipCandle: true };
   }
@@ -1490,7 +1668,13 @@ const WALLET_RECON_EVERY_MS = 86_400_000;
 const INCOME_HISTORY_MS = 85 * 86_400_000;
 const WALLET_RECON_TOLERANCE = 0.01;
 const WALLET_RECON_BUDGET_MS = 20_000;
+const INCOME_ROWS_KEPT = 5000;
 const WALLET_RECON_STATE = "walletReconAt";
+/** Per-asset wallet balances at the last reconciliation: the start of the next per-asset interval. */
+const WALLET_ASSETS_STATE = "walletAssets";
+/** USDT wallet balance (USDT asset only) at the first reconciliation with per-asset balances. Never moved. */
+const WALLET_USDT_STATE = "walletUsdtStart";
+interface UsdtAnchor { at: number; usdt: number; otherHeld: boolean }
 const PNL_SWEEP_MS = 5 * 60_000;
 const PNL_RETRY_WINDOW_MS = 14 * 86_400_000;
 /**

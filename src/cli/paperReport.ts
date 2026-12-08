@@ -12,8 +12,10 @@ import { getStrategy } from "../strategy/registry.js";
 import { briefLines, type LatestDecision, type LiqSum } from "../report/brief.js";
 import { BinanceFutures } from "../exchange/binanceFutures.js";
 import { p3Report, pgP3Store } from "../report/p3Report.js";
-import { reconLines, type WalletRecon } from "../report/walletRecon.js";
+import { incomeCoverage, reconLines, type AssetRecon, type IncomeCoverage, type WalletRecon } from "../report/walletRecon.js";
+import type { IncomeRow } from "../exchange/types.js";
 import { evidenceLines, type TradeEvidence } from "../report/tradeEvidence.js";
+import { backupHealthLines, readBackupRuns } from "../report/backupHealth.js";
 
 /** Trades closed after the evidence release are printed with their raw exchange fills and funding (owner, 2026-12-02). */
 const EVIDENCE_SINCE = Date.UTC(2026, 11, 2, 22, 0);
@@ -37,6 +39,9 @@ for (const { bot, url } of dbs) {
     const closedRows = (await pool.query(`${CLOSED_EFFECTIVE_SQL} ORDER BY p.exit_time`)).rows
       .map((r) => ({ ...r, realized_pnl: r.effective_pnl, fees: r.effective_fees }));
     const corrections = (await pool.query(CORRECTIONS_SQL)).rows;
+    // A stale correction is never applied silently: the statistics use the booked number and say so.
+    const stale = closedRows.filter((r) => r.correction_stale === true);
+    if (stale.length) console.log(`CHECK: ${stale.length} PnL correction(s) STALE (booked row or correction record changed after it was written): ${stale.map((r) => String(r.id).slice(0, 8)).join(", ")}; the statistics below use the BOOKED number for them until the owner decides`);
     // A closed trade whose PnL is still pending (fills not attributable yet) is not a zero: it is left out
     // of the statistics and counted on its own (review 9d53654).
     const split = splitPending(closedRows.map((r) => ({ realizedPnl: r.realized_pnl === null ? null : Number(r.realized_pnl), riskAmount: Number(r.risk_amount ?? 0), fees: Number(r.fees ?? 0), exitTime: Number(r.exit_time ?? 0) })));
@@ -65,12 +70,26 @@ for (const { bot, url } of dbs) {
     }
     // Exchange ledger reconciliation (engine WALLET_RECON event, Binance income history): every wallet
     // movement by category, and the booked trades against the exchange's trade income.
-    const reconEv = (await pool.query("SELECT data FROM events WHERE kind = 'WALLET_RECON' ORDER BY created_at DESC LIMIT 1")).rows[0]?.data as (WalletRecon & { openPositions: number; heldAtStart: boolean }) | undefined;
+    const reconEv = (await pool.query("SELECT data FROM events WHERE kind = 'WALLET_RECON' ORDER BY created_at DESC LIMIT 1")).rows[0]?.data as
+      (WalletRecon & { assetRecons?: AssetRecon[]; openPositions: number; heldAtStart: boolean; incomeRows?: IncomeRow[]; incomeRowsTruncated?: boolean }) | undefined;
     if (reconEv) {
       const inWindow = closedRows.filter((r) => Number(r.exit_time) >= reconEv.since && Number(r.exit_time) <= reconEv.until);
       const pendingIn = inWindow.filter((r) => r.realized_pnl === null).length;
       const why = reconEv.heldAtStart ? "a position was open at the starting snapshot" : reconEv.openPositions ? `${reconEv.openPositions} position(s) open at the reconciliation` : pendingIn ? `${pendingIn} trade(s) pending` : null;
-      for (const l of reconLines(reconEv, { net: inWindow.reduce((a, r) => a + Number(r.realized_pnl ?? 0), 0), comparable: why === null, why })) console.log(l);
+      // The latest exchange evidence (fills with trade ids, funding tranIds) of each trade in the window.
+      const ids = inWindow.map((r) => String(r.id));
+      const evRows = ids.length ? (await pool.query(
+        `SELECT DISTINCT ON (data->>'position') data FROM events
+          WHERE kind IN ('PNL_FILLS','PNL_AUDIT','PNL_AMBIGUOUS') AND data->>'position' = ANY($1) AND jsonb_typeof(data->'fills') = 'array'
+          ORDER BY data->>'position', created_at DESC`, [ids])).rows.map((r) => r.data as TradeEvidence) : [];
+      let coverage: IncomeCoverage | null = null;
+      if (reconEv.incomeRows) {
+        const fills = evRows.flatMap((e) => e.fills.map((f) => ({ position: e.position, tradeId: f.tradeId, commission: f.commission, commissionAsset: f.commissionAsset, commissionAmount: f.commissionAmount, realizedPnl: f.realizedPnl })));
+        const funding = evRows.flatMap((e) => (e.fundingRows ?? []).map((x) => ({ position: e.position, id: x.id, amount: x.amount })));
+        coverage = incomeCoverage(reconEv.incomeRows, fills, funding);
+        for (const id of ids) if (!evRows.some((e) => e.position === id)) coverage.missing.push(`no fill evidence for trade ${id.slice(0, 8)}`);
+      }
+      for (const l of reconLines(reconEv, { bookedNet: inWindow.reduce((a, r) => a + Number(r.realized_pnl ?? 0), 0), notComparable: why, coverage, truncated: reconEv.incomeRowsTruncated === true, assetRecons: reconEv.assetRecons})) console.log(l);
     } else console.log("wallet reconciliation: no exchange income history (paper account, or not run yet)");
     for (const c of corrections) {
       console.log(`PnL correction ${String(c.position_id).slice(0, 8)} ${c.symbol ?? ""}: booked ${Number(c.old_pnl).toFixed(4)} -> ${Number(c.new_pnl).toFixed(4)} (${Number(c.delta) >= 0 ? "+" : ""}${Number(c.delta).toFixed(4)}) | ${c.calc_version} | ${new Date(Number(c.created_at)).toISOString()} | ${c.approved_by} | source ${c.source_hash ? String(c.source_hash).slice(0, 12) : "none"} ${c.valid ? "(booked row kept; statistics use the corrected number)" : "| CHECK: STALE, the booked row or the record changed after the correction; NOT applied, statistics use the booked number"}`);
@@ -159,6 +178,19 @@ if (process.env.REPORT_LIQ_DB) {
     await lp.end();
   }
 }
+// Database backup health (backup_runs in REPORT_LIQ_DB = the main database the backup service writes to).
+console.log("==================== database backup ====================");
+if (process.env.REPORT_LIQ_DB) {
+  const bp = new pg.Pool({ connectionString: process.env.REPORT_LIQ_DB, max: 1 });
+  bp.on("error", () => {});
+  try {
+    for (const line of backupHealthLines(await readBackupRuns(bp), new Date())) console.log(line);
+  } catch (e) {
+    console.log(`backup: CHECK: status query failed: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await bp.end();
+  }
+} else console.log("backup: CHECK NOT RUN (REPORT_LIQ_DB missing)");
 console.log("==================== market brief (report only, no trading effect) ====================");
 for (const line of briefLines(latest, liq, Date.now())) console.log(line);
 

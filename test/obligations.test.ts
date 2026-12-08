@@ -5,7 +5,7 @@ import { MemoryRepo } from "../src/db/repo.js";
 import { Engine, type EngineConfig, type Obligation } from "../src/engine/engine.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
 import type { Strategy } from "../src/strategy/types.js";
-import { candlesFromCloses, FakeExchange, H4, uptrend } from "./helpers.js";
+import { candlesFromCloses, FakeExchange, H4, uptrend, primed } from "./helpers.js";
 
 const cfg: EngineConfig = {
   symbols: ["BTCUSDT"], interval: "4h", intervalMs: H4, riskPerTrade: 0.01, maxLeverage: 3,
@@ -30,7 +30,7 @@ beforeEach(() => {
   repo = new MemoryRepo();
   exitOn = null;
   let n = 0;
-  engine = new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {} });
+  engine = primed(new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {} }));
 });
 
 describe("partly filled strategy exit (P1 #1)", () => {
@@ -137,23 +137,29 @@ describe("review 78a19c7", () => {
     expect(riskOf()).toBeGreaterThan(planned * 1.25);
     // Restart: a fresh engine on the same database and exchange.
     let n = 100;
-    const restarted = new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {} });
+    const restarted = primed(new Engine({ exchange: ex, repo, strategy, notifier: { send: async () => {} }, cfg, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {} }));
     ex.now += 60_000;
     const r = await restarted.tick();
     expect(riskOf()).toBeLessThanOrEqual(planned * 1.25 + 1e-9);
     expect(r.status).toBe("healthy");
   });
 
-  it("#2 a full exit on a new candle replaces a pending reduction (one order per tick)", async () => {
+  it("#2 superseded by S1 (2026-12-08): the reduction runs first, then a full exit on the new candle closes the rest", async () => {
     at(signalIdx);
     ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;
     ex.reduceFills = [0.1, 1];
     await engine.tick(); // reduction mostly unfilled
+    const q0 = ex.positions.BTCUSDT!.quantity;
     exitOn = allCandles[signalIdx + 1]!.openTime; // only this candle says exit
     at(signalIdx + 1);
-    const before = ex.calls.filter((c) => c.includes("reduce")).length;
+    const before = ex.calls.length;
     await engine.tick();
-    expect(ex.calls.filter((c) => c.includes("reduce")).length - before).toBe(1);
+    const orders = ex.calls.slice(before).filter((c) => c.startsWith("market"));
+    // Reduction (never waits for the candle decision) and then the exit on the updated quantity.
+    expect(orders).toHaveLength(2);
+    expect(orders.every((c) => c.includes(" reduce "))).toBe(true); // reduce-only: can never open or flip
+    const [reduceQty, exitQty] = orders.map((c) => Number(c.split(" ")[2]));
+    expect(reduceQty! + exitQty!).toBeCloseTo(q0, 9); // no over-close: exit sized from the reduced row
     expect(ex.positions.BTCUSDT).toBeUndefined(); // the whole position, not just the excess
     expect(repo.positions[0]!.status).toBe("CLOSED");
     expect(repo.positions[0]!.exitReason).toBe("STRATEGY_EXIT");
@@ -161,21 +167,48 @@ describe("review 78a19c7", () => {
 });
 
 describe("review 6238360 (security)", () => {
-  it("SEC-01 reduces anyway when the new candle is not processed within 5 minutes of its close", async () => {
+  it("SEC-01 / S1: reduces at once when a new candle closed but the candle handler cannot run (no deferral)", async () => {
     at(signalIdx);
     ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;
     ex.reduceFills = [0.1];
     await engine.tick();
     const planned = repo.positions[0]!.plannedRisk!;
     const riskOf = () => { const p = repo.positions[0]!; return p.quantity * Math.abs(p.entryPrice - p.stop); };
+    expect(riskOf()).toBeGreaterThan(planned * 1.25);
     // Next candle closed but the balance keeps failing: the candle handler never runs.
     at(signalIdx + 1);
     ex.failBalance = true;
     await engine.tick();
-    expect(riskOf()).toBeGreaterThan(planned * 1.25); // inside the 5-minute window: deferred
-    ex.now += 6 * 60_000;
+    expect(riskOf()).toBeLessThanOrEqual(planned * 1.25 + 1e-9); // the first tick after the close
+  });
+
+  it("SEC-S1-01: a reduction whose row write fails skips that tick's candle work (no exit at a stale size, no spurious kill switch)", async () => {
+    at(signalIdx);
+    ex.mark.BTCUSDT = allCandles[signalIdx]!.close * 1.03;
+    ex.reduceFills = [0.1, 1];
+    await engine.tick(); // reduction mostly unfilled
+    exitOn = allCandles[signalIdx + 1]!.openTime;
+    at(signalIdx + 1);
+    const update = repo.updatePosition.bind(repo);
+    let failNext = true;
+    repo.updatePosition = async (id, patch) => {
+      if (failNext && patch.quantity !== undefined) { failNext = false; throw new Error("db write failed"); }
+      return update(id, patch);
+    };
+    const before = ex.calls.length;
     await engine.tick();
-    expect(riskOf()).toBeLessThanOrEqual(planned * 1.25 + 1e-9);
+    const orders = ex.calls.slice(before).filter((c) => c.startsWith("market"));
+    expect(orders).toHaveLength(1); // the reduction only; no exit sized from the stale row
+    expect(repo.events.map((e) => e.kind)).toContain("DB_WRITE_FAILED");
+    expect((await repo.getState<{ on: boolean }>("killSwitch"))?.on ?? false).toBe(false);
+    expect(ex.positions.BTCUSDT).toBeDefined();
+    // Next tick: reconcile adopts the exchange quantity, then the exit on that candle closes the rest.
+    ex.now += 60_000;
+    await engine.tick();
+    expect(ex.positions.BTCUSDT).toBeUndefined();
+    expect(repo.positions[0]!.status).toBe("CLOSED");
+    expect(repo.positions[0]!.exitReason).toBe("STRATEGY_EXIT");
+    expect((await repo.getState<{ on: boolean }>("killSwitch"))?.on ?? false).toBe(false);
   });
 
   it("SEC-02 reduction and resized-stop client ids are deterministic per size", async () => {

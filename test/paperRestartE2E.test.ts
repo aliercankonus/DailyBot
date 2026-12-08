@@ -7,7 +7,7 @@ import { Engine, type EngineConfig } from "../src/engine/engine.js";
 import { newPaperState, PaperExchange, type MarketData, type PaperState } from "../src/exchange/paper.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
 import { repairFromFills } from "../src/report/repairTrades.js";
-import { candlesFromCloses, FILTERS, H4, uptrend } from "./helpers.js";
+import { candlesFromCloses, FILTERS, H4, uptrend, primed, withKlineFields } from "./helpers.js";
 
 const S = "BTCUSDT";
 const cfg: EngineConfig = {
@@ -32,6 +32,7 @@ describe("restart right after a partial close (engine + paper)", () => {
     const md: MarketData = {
       getServerTime: async () => clock.t,
       getClosedCandles: async (_s, _i, limit) => candles.filter((c) => c.closeTime < clock.t).slice(-limit),
+      getClosedCandlesObserved: async (_s, _i, limit) => ({ candles: candles.filter((c) => c.closeTime < clock.t).slice(-limit).map(withKlineFields), observedFrom: clock.t, observedTo: clock.t }),
       getFilters: async (s) => ({ ...FILTERS, symbol: s }),
       getMarkPrice: async () => mark.v,
       getKlinesSince: async () => [],
@@ -68,7 +69,7 @@ describe("restart right after a partial close (engine + paper)", () => {
     };
     const engine = (ex: PaperExchange) => {
       let n = 0;
-      return new Engine({ exchange: ex, repo: kill(db), strategy, notifier: { send: async () => {} }, cfg, now: () => clock.t, newId: () => `pos${++n}`, sleep: async () => {} });
+      return primed(new Engine({ exchange: ex, repo: kill(db), strategy, notifier: { send: async () => {} }, cfg, now: () => clock.t, newId: () => `pos${++n}`, sleep: async () => {} }));
     };
 
     // Tick 1: entry fills above plan; the reduction is rejected, so the position stays oversized.

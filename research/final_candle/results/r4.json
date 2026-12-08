@@ -1,0 +1,388 @@
+{
+ "oosFrom": "2025-01-01",
+ "data": "data.binance.vision to 2026-11-01",
+ "costs": {
+  "takerFee": 0.0005,
+  "slippage": 0.0005
+ },
+ "A": {
+  "strategy": "trendlvfcd+timestop+befee",
+  "interval": "4h",
+  "baseline": {
+   "full": {
+    "trades": 373,
+    "winRate": 0.46380697050938335,
+    "profitFactor": 1.8544783643828333,
+    "expectancyR": 0.4395609386272455,
+    "sharpe": 1.5045645148351015,
+    "maxDrawdownPct": 0.12345479991373018,
+    "netReturnPct": 3.0572636133521534,
+    "longs": 227,
+    "shorts": 146
+   },
+   "oos": {
+    "trades": 111,
+    "winRate": 0.40540540540540543,
+    "profitFactor": 1.5905644665733247,
+    "expectancyR": 0.34454898689131486,
+    "sharpe": 0.5869419398171091,
+    "maxDrawdownPct": 0.12345479838115193,
+    "netReturnPct": 0.3654565838146778,
+    "longs": 57,
+    "shorts": 54
+   },
+   "isTrades": {
+    "trades": 262,
+    "expectancyR": 0.47981409375200956,
+    "profitFactor": 2.1335032081059455
+   }
+  },
+  "delay60": {
+   "full": {
+    "trades": 376,
+    "winRate": 0.42819148936170215,
+    "profitFactor": 1.7143732938368406,
+    "expectancyR": 0.38363842173295987,
+    "sharpe": 1.3712237947372015,
+    "maxDrawdownPct": 0.12360816205924563,
+    "netReturnPct": 2.40395510682203,
+    "longs": 228,
+    "shorts": 148
+   },
+   "oos": {
+    "trades": 113,
+    "winRate": 0.37168141592920356,
+    "profitFactor": 1.4345079291557619,
+    "expectancyR": 0.26786480815935276,
+    "sharpe": 0.48331539663400697,
+    "maxDrawdownPct": 0.1236081609277198,
+    "netReturnPct": 0.27367517127059254,
+    "longs": 57,
+    "shorts": 56
+   },
+   "isTrades": {
+    "trades": 263,
+    "expectancyR": 0.43338145722276017,
+    "profitFactor": 1.994485921571624
+   }
+  },
+  "delay120": {
+   "full": {
+    "trades": 374,
+    "winRate": 0.45454545454545453,
+    "profitFactor": 1.7558569797362107,
+    "expectancyR": 0.3945727694765416,
+    "sharpe": 1.4016933744635236,
+    "maxDrawdownPct": 0.12432501663565912,
+    "netReturnPct": 2.540087976398202,
+    "longs": 227,
+    "shorts": 147
+   },
+   "oos": {
+    "trades": 112,
+    "winRate": 0.39285714285714285,
+    "profitFactor": 1.4645476984051327,
+    "expectancyR": 0.27784459925011706,
+    "sharpe": 0.5008592365661052,
+    "maxDrawdownPct": 0.12432501314178891,
+    "netReturnPct": 0.28504383587202775,
+    "longs": 57,
+    "shorts": 55
+   },
+   "isTrades": {
+    "trades": 262,
+    "expectancyR": 0.4444718346115012,
+    "profitFactor": 2.0506835852403063
+   }
+  },
+  "signalCheck": {
+   "delay60SameEntries": false,
+   "delay120SameEntries": false
+  },
+  "slippage": {
+   "delay60": {
+    "matched": 371,
+    "unmatched": 5,
+    "entryBpsAvg": 3.796500942955503,
+    "entryBpsMedian": 2.8209455204892357,
+    "signalExits": 61,
+    "exitBpsAvg": 0.09022710797618254,
+    "rPerTradeAvg": -0.038158731706203174
+   },
+   "delay120": {
+    "matched": 370,
+    "unmatched": 4,
+    "entryBpsAvg": 1.9743522481781015,
+    "entryBpsMedian": 2.6424625292673225,
+    "signalExits": 51,
+    "exitBpsAvg": 3.2802995350051503,
+    "rPerTradeAvg": -0.04276693723142305
+   }
+  },
+  "stopUpdateDelay": {
+   "delay60": {
+    "stopUpdates": 2481,
+    "crossedInDelayWindow": 13
+   },
+   "delay120": {
+    "stopUpdates": 2481,
+    "crossedInDelayWindow": 13
+   }
+  }
+ },
+ "GC": {
+  "strategy": "gcross1h+be2",
+  "interval": "1h",
+  "baseline": {
+   "full": {
+    "trades": 570,
+    "winRate": 0.30526315789473685,
+    "profitFactor": 1.4786756750205268,
+    "expectancyR": 0.4061417670505772,
+    "sharpe": 0.9265090624379623,
+    "maxDrawdownPct": 0.3119920742901357,
+    "netReturnPct": 4.201432587217737,
+    "longs": 283,
+    "shorts": 287
+   },
+   "oos": {
+    "trades": 164,
+    "winRate": 0.3048780487804878,
+    "profitFactor": 1.5400256417114362,
+    "expectancyR": 0.4342582376366115,
+    "sharpe": 0.5010264749983497,
+    "maxDrawdownPct": 0.2185757984251785,
+    "netReturnPct": 0.6208728543765184,
+    "longs": 80,
+    "shorts": 84
+   },
+   "isTrades": {
+    "trades": 408,
+    "expectancyR": 0.3926708652872113,
+    "profitFactor": 1.4335795014997528
+   }
+  },
+  "delay60": {
+   "full": {
+    "trades": 567,
+    "winRate": 0.30158730158730157,
+    "profitFactor": 1.4288327126214153,
+    "expectancyR": 0.3854391795981963,
+    "sharpe": 0.8799585917017777,
+    "maxDrawdownPct": 0.31706170001185013,
+    "netReturnPct": 3.688193208853931,
+    "longs": 284,
+    "shorts": 283
+   },
+   "oos": {
+    "trades": 164,
+    "winRate": 0.2926829268292683,
+    "profitFactor": 1.4581961176051887,
+    "expectancyR": 0.39491331710848365,
+    "sharpe": 0.44917402989777594,
+    "maxDrawdownPct": 0.21717530334255614,
+    "netReturnPct": 0.530500831202141,
+    "longs": 81,
+    "shorts": 83
+   },
+   "isTrades": {
+    "trades": 405,
+    "expectancyR": 0.3795176764800338,
+    "profitFactor": 1.4076482642742885
+   }
+  },
+  "delay120": {
+   "full": {
+    "trades": 566,
+    "winRate": 0.3003533568904594,
+    "profitFactor": 1.4457672562770476,
+    "expectancyR": 0.39335693818335754,
+    "sharpe": 0.9042001265588192,
+    "maxDrawdownPct": 0.26842310459094076,
+    "netReturnPct": 3.8894091456932736,
+    "longs": 283,
+    "shorts": 283
+   },
+   "oos": {
+    "trades": 163,
+    "winRate": 0.3006134969325153,
+    "profitFactor": 1.5056326490202256,
+    "expectancyR": 0.4208387735827934,
+    "sharpe": 0.47856253335748433,
+    "maxDrawdownPct": 0.21744925574878882,
+    "netReturnPct": 0.5797001224882082,
+    "longs": 81,
+    "shorts": 82
+   },
+   "isTrades": {
+    "trades": 405,
+    "expectancyR": 0.3801732681515572,
+    "profitFactor": 1.4041635426516206
+   }
+  },
+  "signalCheck": {
+   "delay60SameEntries": false,
+   "delay120SameEntries": false
+  },
+  "slippage": {
+   "delay60": {
+    "matched": 566,
+    "unmatched": 1,
+    "entryBpsAvg": 2.0285815887719068,
+    "entryBpsMedian": 1.0859138870305145,
+    "signalExits": 153,
+    "exitBpsAvg": 0.30763018865452385,
+    "rPerTradeAvg": -0.020243559679152805
+   },
+   "delay120": {
+    "matched": 561,
+    "unmatched": 5,
+    "entryBpsAvg": 3.2496938007762224,
+    "entryBpsMedian": 1.473898595777131,
+    "signalExits": 149,
+    "exitBpsAvg": -2.1997626616546255,
+    "rPerTradeAvg": -0.02635028733294
+   }
+  },
+  "stopUpdateDelay": {
+   "delay60": {
+    "stopUpdates": 217,
+    "crossedInDelayWindow": 0
+   },
+   "delay120": {
+    "stopUpdates": 217,
+    "crossedInDelayWindow": 0
+   }
+  }
+ },
+ "TS": {
+  "strategy": "tsmom4h",
+  "interval": "4h",
+  "baseline": {
+   "full": {
+    "trades": 267,
+    "winRate": 0.31086142322097376,
+    "profitFactor": 1.9025179049255732,
+    "expectancyR": 0.3582730643871847,
+    "sharpe": 0.9983058918601484,
+    "maxDrawdownPct": 0.15673280753269037,
+    "netReturnPct": 1.2617490694156048,
+    "longs": 267,
+    "shorts": 0
+   },
+   "oos": {
+    "trades": 73,
+    "winRate": 0.3013698630136986,
+    "profitFactor": 1.5791030179046475,
+    "expectancyR": 0.2205431395921831,
+    "sharpe": 0.38241847833195336,
+    "maxDrawdownPct": 0.10212099093267965,
+    "netReturnPct": 0.14389869711986103,
+    "longs": 73,
+    "shorts": 0
+   },
+   "isTrades": {
+    "trades": 194,
+    "expectancyR": 0.4100992732017986,
+    "profitFactor": 2.077762621362681
+   }
+  },
+  "delay60": {
+   "full": {
+    "trades": 267,
+    "winRate": 0.31086142322097376,
+    "profitFactor": 1.8492142738290367,
+    "expectancyR": 0.34178949120586066,
+    "sharpe": 0.9631639070917738,
+    "maxDrawdownPct": 0.16014453007101387,
+    "netReturnPct": 1.1760284255267215,
+    "longs": 267,
+    "shorts": 0
+   },
+   "oos": {
+    "trades": 73,
+    "winRate": 0.3013698630136986,
+    "profitFactor": 1.5314107027834671,
+    "expectancyR": 0.2060115684261419,
+    "sharpe": 0.3599873808087283,
+    "maxDrawdownPct": 0.10579564900330672,
+    "netReturnPct": 0.1332687924807915,
+    "longs": 73,
+    "shorts": 0
+   },
+   "isTrades": {
+    "trades": 194,
+    "expectancyR": 0.39288118379822884,
+    "profitFactor": 2.018630045764197
+   }
+  },
+  "delay120": {
+   "full": {
+    "trades": 267,
+    "winRate": 0.30711610486891383,
+    "profitFactor": 1.852083933365587,
+    "expectancyR": 0.3413439279956721,
+    "sharpe": 0.9663924241160513,
+    "maxDrawdownPct": 0.15718700332088426,
+    "netReturnPct": 1.1768501186923244,
+    "longs": 267,
+    "shorts": 0
+   },
+   "oos": {
+    "trades": 73,
+    "winRate": 0.2876712328767123,
+    "profitFactor": 1.536747427200471,
+    "expectancyR": 0.20777751586130896,
+    "sharpe": 0.3625959982143589,
+    "maxDrawdownPct": 0.10519023798722031,
+    "netReturnPct": 0.1346385103713199,
+    "longs": 73,
+    "shorts": 0
+   },
+   "isTrades": {
+    "trades": 194,
+    "expectancyR": 0.3916034542111797,
+    "profitFactor": 2.0207211119641038
+   }
+  },
+  "signalCheck": {
+   "delay60SameEntries": true,
+   "delay120SameEntries": true
+  },
+  "slippage": {
+   "delay60": {
+    "matched": 267,
+    "unmatched": 0,
+    "entryBpsAvg": 3.572663619617857,
+    "entryBpsMedian": 2.7382857102732143,
+    "signalExits": 249,
+    "exitBpsAvg": 2.6688947805385506,
+    "rPerTradeAvg": -0.016483573181324134
+   },
+   "delay120": {
+    "matched": 267,
+    "unmatched": 0,
+    "entryBpsAvg": 2.9019432291780487,
+    "entryBpsMedian": 1.3938634221047097,
+    "signalExits": 249,
+    "exitBpsAvg": 1.2386611074454716,
+    "rPerTradeAvg": -0.016929136391512792
+   }
+  },
+  "stopUpdateDelay": {
+   "delay60": {
+    "stopUpdates": 0,
+    "crossedInDelayWindow": 0
+   },
+   "delay120": {
+    "stopUpdates": 0,
+    "crossedInDelayWindow": 0
+   }
+  }
+ },
+ "dataStats": {
+  "missing1m": 0,
+  "clamped": 7,
+  "candles": 359424
+ }
+}

@@ -1,0 +1,231 @@
+{
+ "bot": "A",
+ "strategy": "trendlvfcd+timestop+befee",
+ "backtestTrades": 373,
+ "count": {
+  "reference": {
+   "ENTERED": 373
+  },
+  "primed": {
+   "ENTERED": 373
+  }
+ },
+ "sameClassRefVsPrimed": 373,
+ "tradeParityOk": 357,
+ "parityIssues": {
+  "ENGINE_NOT_CLOSED": 8,
+  "EXIT_CANDLE": 8
+ },
+ "sameParityRefVsPrimed": 373,
+ "parityRows": [
+  {
+   "symbol": "BTCUSDT",
+   "entry": "2020-02-11T20:00:00.000Z",
+   "side": "LONG",
+   "btExit": "SIGNAL",
+   "engineExit": null,
+   "issues": [
+    "ENGINE_NOT_CLOSED (backtest SIGNAL 2020-02-14T08:00:00.000Z)"
+   ],
+   "primedIssues": [
+    "ENGINE_NOT_CLOSED (backtest SIGNAL 2020-02-14T08:00:00.000Z)"
+   ]
+  },
+  {
+   "symbol": "ETHUSDT",
+   "entry": "2021-07-19T16:00:00.000Z",
+   "side": "SHORT",
+   "btExit": "STOP",
+   "engineExit": "STOP",
+   "issues": [
+    "EXIT_CANDLE engine 2021-07-20T16:00:00.000Z vs backtest 2021-07-21T04:00:00.000Z"
+   ],
+   "primedIssues": [
+    "EXIT_CANDLE engine 2021-07-20T16:00:00.000Z vs backtest 2021-07-21T04:00:00.000Z"
+   ]
+  },
+  {
+   "symbol": "ETHUSDT",
+   "entry": "2021-10-14T12:00:00.000Z",
+   "side": "LONG",
+   "btExit": "STOP",
+   "engineExit": null,
+   "issues": [
+    "ENGINE_NOT_CLOSED (backtest STOP 2021-10-17T12:00:00.000Z)"
+   ],
+   "primedIssues": [
+    "ENGINE_NOT_CLOSED (backtest STOP 2021-10-17T12:00:00.000Z)"
+   ]
+  },
+  {
+   "symbol": "BTCUSDT",
+   "entry": "2021-11-26T12:00:00.000Z",
+   "side": "SHORT",
+   "btExit": "SIGNAL",
+   "engineExit": null,
+   "issues": [
+    "ENGINE_NOT_CLOSED (backtest SIGNAL 2021-11-27T16:00:00.000Z)"
+   ],
+   "primedIssues": [
+    "ENGINE_NOT_CLOSED (backtest SIGNAL 2021-11-27T16:00:00.000Z)"
+   ]
+  },
+  {
+   "symbol": "ETHUSDT",
+   "entry": "2022-01-19T08:00:00.000Z",
+   "side": "SHORT",
+   "btExit": "SIGNAL",
+   "engineExit": null,
+   "issues": [
+    "ENGINE_NOT_CLOSED (backtest SIGNAL 2022-01-19T20:00:00.000Z)"
+   ],
+   "primedIssues": [
+    "ENGINE_NOT_CLOSED (backtest SIGNAL 2022-01-19T20:00:00.000Z)"
+   ]
+  },
+  {
+   "symbol": "BTCUSDT",
+   "entry": "2022-02-20T08:00:00.000Z",
+   "side": "SHORT",
+   "btExit": "STOP",
+   "engineExit": "STOP",
+   "issues": [
+    "EXIT_CANDLE engine 2022-02-21T12:00:00.000Z vs backtest 2022-02-21T16:00:00.000Z"
+   ],
+   "primedIssues": [
+    "EXIT_CANDLE engine 2022-02-21T12:00:00.000Z vs backtest 2022-02-21T16:00:00.000Z"
+   ]
+  },
+  {
+   "symbol": "BTCUSDT",
+   "entry": "2023-05-12T08:00:00.000Z",
+   "side": "SHORT",
+   "btExit": "SIGNAL",
+   "engineExit": "SIGNAL",
+   "issues": [
+    "EXIT_CANDLE engine 2023-05-13T12:00:00.000Z vs backtest 2023-05-13T08:00:00.000Z"
+   ],
+   "primedIssues": [
+    "EXIT_CANDLE engine 2023-05-13T12:00:00.000Z vs backtest 2023-05-13T08:00:00.000Z"
+   ]
+  },
+  {
+   "symbol": "BTCUSDT",
+   "entry": "2024-04-30T12:00:00.000Z",
+   "side": "SHORT",
+   "btExit": "STOP",
+   "engineExit": "STOP",
+   "issues": [
+    "EXIT_CANDLE engine 2024-04-30T20:00:00.000Z vs backtest 2024-05-03T12:00:00.000Z"
+   ],
+   "primedIssues": [
+    "EXIT_CANDLE engine 2024-04-30T20:00:00.000Z vs backtest 2024-05-03T12:00:00.000Z"
+   ]
+  },
+  {
+   "symbol": "BTCUSDT",
+   "entry": "2024-06-03T16:00:00.000Z",
+   "side": "LONG",
+   "btExit": "SIGNAL",
+   "engineExit": "SIGNAL",
+   "issues": [
+    "EXIT_CANDLE engine 2024-06-04T12:00:00.000Z vs backtest 2024-06-04T08:00:00.000Z"
+   ],
+   "primedIssues": [
+    "EXIT_CANDLE engine 2024-06-04T12:00:00.000Z vs backtest 2024-06-04T08:00:00.000Z"
+   ]
+  },
+  {
+   "symbol": "BTCUSDT",
+   "entry": "2024-10-06T16:00:00.000Z",
+   "side": "LONG",
+   "btExit": "STOP",
+   "engineExit": "STOP",
+   "issues": [
+    "EXIT_CANDLE engine 2024-10-07T08:00:00.000Z vs backtest 2024-10-07T16:00:00.000Z"
+   ],
+   "primedIssues": [
+    "EXIT_CANDLE engine 2024-10-07T08:00:00.000Z vs backtest 2024-10-07T16:00:00.000Z"
+   ]
+  },
+  {
+   "symbol": "ETHUSDT",
+   "entry": "2024-12-16T20:00:00.000Z",
+   "side": "LONG",
+   "btExit": "SIGNAL",
+   "engineExit": null,
+   "issues": [
+    "ENGINE_NOT_CLOSED (backtest SIGNAL 2024-12-17T08:00:00.000Z)"
+   ],
+   "primedIssues": [
+    "ENGINE_NOT_CLOSED (backtest SIGNAL 2024-12-17T08:00:00.000Z)"
+   ]
+  },
+  {
+   "symbol": "BTCUSDT",
+   "entry": "2025-07-09T20:00:00.000Z",
+   "side": "LONG",
+   "btExit": "SIGNAL",
+   "engineExit": null,
+   "issues": [
+    "ENGINE_NOT_CLOSED (backtest SIGNAL 2025-07-10T12:00:00.000Z)"
+   ],
+   "primedIssues": [
+    "ENGINE_NOT_CLOSED (backtest SIGNAL 2025-07-10T12:00:00.000Z)"
+   ]
+  },
+  {
+   "symbol": "BTCUSDT",
+   "entry": "2025-10-29T20:00:00.000Z",
+   "side": "SHORT",
+   "btExit": "STOP",
+   "engineExit": "STOP",
+   "issues": [
+    "EXIT_CANDLE engine 2025-10-30T08:00:00.000Z vs backtest 2025-10-31T08:00:00.000Z"
+   ],
+   "primedIssues": [
+    "EXIT_CANDLE engine 2025-10-30T08:00:00.000Z vs backtest 2025-10-31T08:00:00.000Z"
+   ]
+  },
+  {
+   "symbol": "BTCUSDT",
+   "entry": "2026-05-28T00:00:00.000Z",
+   "side": "SHORT",
+   "btExit": "STOP",
+   "engineExit": "STOP",
+   "issues": [
+    "EXIT_CANDLE engine 2026-05-29T16:00:00.000Z vs backtest 2026-05-29T12:00:00.000Z"
+   ],
+   "primedIssues": [
+    "EXIT_CANDLE engine 2026-05-29T16:00:00.000Z vs backtest 2026-05-29T12:00:00.000Z"
+   ]
+  },
+  {
+   "symbol": "BTCUSDT",
+   "entry": "2026-10-30T00:00:00.000Z",
+   "side": "SHORT",
+   "btExit": "END",
+   "engineExit": null,
+   "issues": [
+    "ENGINE_NOT_CLOSED (backtest END 2026-10-31T23:59:59.999Z)"
+   ],
+   "primedIssues": [
+    "ENGINE_NOT_CLOSED (backtest END 2026-10-31T23:59:59.999Z)"
+   ]
+  },
+  {
+   "symbol": "ETHUSDT",
+   "entry": "2026-10-30T00:00:00.000Z",
+   "side": "SHORT",
+   "btExit": "END",
+   "engineExit": null,
+   "issues": [
+    "ENGINE_NOT_CLOSED (backtest END 2026-10-31T23:59:59.999Z)"
+   ],
+   "primedIssues": [
+    "ENGINE_NOT_CLOSED (backtest END 2026-10-31T23:59:59.999Z)"
+   ]
+  }
+ ],
+ "notEntered": []
+}

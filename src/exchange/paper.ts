@@ -12,11 +12,12 @@
 import type { Candle } from "../core/types.js";
 import { floorToStep } from "../risk/precision.js";
 import { closingSide } from "./types.js";
-import type { AccountBalance, OrderRecord, Exchange, ExchangePosition, Fill, StopOrder, SymbolFilters, TradeFill, FundingPoint, FundingFee } from "./types.js";
+import type { AccountBalance, OrderRecord, Exchange, ExchangePosition, Fill, StopOrder, SymbolFilters, TradeFill, FundingPoint, FundingFee, ObservedCandles } from "./types.js";
 
 export interface MarketData {
   getServerTime(): Promise<number>;
   getClosedCandles(symbol: string, interval: string, limit: number): Promise<Candle[]>;
+  getClosedCandlesObserved(symbol: string, interval: string, limit: number): Promise<ObservedCandles>;
   getFilters(symbol: string): Promise<SymbolFilters>;
   getMarkPrice(symbol: string): Promise<number>;
   getKlinesSince(symbol: string, interval: string, startTime: number): Promise<Candle[]>;
@@ -258,6 +259,7 @@ export class PaperExchange implements Exchange {
   getOpenStops(symbol: string): Promise<StopOrder[]> { return this.tx(() => this._getOpenStops(symbol)); }
 
   getClosedCandles(symbol: string, interval: string, limit: number) { return this.md.getClosedCandles(symbol, interval, limit); }
+  getClosedCandlesObserved(symbol: string, interval: string, limit: number) { return this.md.getClosedCandlesObserved(symbol, interval, limit); }
   getFilters(symbol: string) { return this.md.getFilters(symbol); }
 
   /**

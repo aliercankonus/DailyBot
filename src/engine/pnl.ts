@@ -95,11 +95,13 @@ export interface PositionPnl {
   ambiguous: string | null;
   /** Sum of the exit fills' realized PnL (gross of fees and funding). */
   realized: number;
-  /** Commissions of every fill of the position (entry, reductions, exit). */
+  /** USDT commissions of every fill of the position (entry, reductions, exit). */
   fees: number;
+  /** Commissions paid in other assets (e.g. BNB), per asset, never converted: not part of `net`. */
+  feesOther: Record<string, number>;
   /** Funding received (+) or paid (-) between the entry and the exit; null when unknown. */
   funding: number | null;
-  /** realized - fees + funding; null unless flat, unambiguous and funding is known. */
+  /** realized - fees + funding in USDT; null unless flat, unambiguous and funding is known. */
   net: number | null;
 }
 
@@ -177,9 +179,17 @@ export function positionPnl(pos: Pick<PositionRow, "side" | "entryTime">, fills:
   const flat = flatAt > 0 && v !== null && same(entryQty, v) && same(exitQty, v);
   if (flatAt > 0 && v === null) ambiguous ??= "entry quantity not verified (no stored entry fill, entry order not found)";
   else if (flatAt > 0 && !same(entryQty, v!)) ambiguous ??= `entry fills ${entryQty} vs verified entry ${v}`;
-  // A commission paid in another asset (e.g. BNB) is not in `commission`: pending, never booked too high.
-  const foreignFee = used.find((f) => f.commissionAsset !== undefined && f.commissionAsset !== "USDT");
-  if (foreignFee) ambiguous ??= `commission paid in ${foreignFee.commissionAsset} (not valued in USDT)`;
+  // Owner 2026-12-03: a commission paid in another asset (e.g. BNB) is accounted in that asset, never
+  // converted into USDT and never in the USDT net. Its amount must be known: otherwise pending.
+  const feesOther: Record<string, number> = {};
+  for (const f of used) {
+    if (f.commissionAsset === undefined || f.commissionAsset === "USDT") continue;
+    if (f.commissionAmount === undefined || !Number.isFinite(f.commissionAmount) || f.commission !== 0) {
+      ambiguous ??= `commission paid in ${f.commissionAsset} without a readable amount`;
+      continue;
+    }
+    feesOther[f.commissionAsset] = (feesOther[f.commissionAsset] ?? 0) + f.commissionAmount;
+  }
   const exitTime = exits.length ? exits.at(-1)!.time : null;
   const realized = exits.reduce((a, f) => a + f.realizedPnl, 0);
   const fees = used.reduce((a, f) => a + f.commission, 0);
@@ -187,7 +197,7 @@ export function positionPnl(pos: Pick<PositionRow, "side" | "entryTime">, fills:
     : funding.filter((x) => x.time >= pos.entryTime && x.time <= exitTime).reduce((a, x) => a + x.amount, 0);
   return {
     fills: used, entryQty, exitQty, entryPrice: vwap(entries), exitPrice: vwap(exits), exitTime,
-    flat, ambiguous, realized, fees, funding: fund,
+    flat, ambiguous, realized, fees, feesOther, funding: fund,
     net: flat && ambiguous === null && fund !== null ? realized - fees + fund : null,
   };
 }

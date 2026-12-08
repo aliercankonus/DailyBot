@@ -9,7 +9,7 @@
 import { createHmac } from "node:crypto";
 import type { Candle } from "../core/types.js";
 import { ceilToStep, floorToStep, fmt } from "../risk/precision.js";
-import type { FundingFee, AccountBalance, Exchange, ExchangePosition, Fill, OrderRecord, StopOrder, StopRecord, SymbolFilters, TradeFill, FundingPoint, IncomeRow } from "./types.js";
+import type { FundingFee, AccountBalance, Exchange, ExchangePosition, Fill, OrderRecord, StopOrder, StopRecord, SymbolFilters, TradeFill, FundingPoint, IncomeRow, ObservedCandles } from "./types.js";
 
 export type StopOrderApi = "algo" | "legacy";
 
@@ -202,6 +202,21 @@ export class BinanceFutures implements Exchange {
     return rows.map(parseKline).filter((c) => c.closeTime < now).slice(-limit);
   }
 
+  /**
+   * Closed candles plus the server-time interval in which they were read (final-candle confirmation,
+   * src/engine/candleConfirm.ts). `observedFrom` is the server time read BEFORE the klines (also the
+   * closed/forming boundary, as in getClosedCandles); `observedTo` adds the locally measured duration of
+   * both requests, so the read happened inside [observedFrom, observedTo] in server time.
+   */
+  async getClosedCandlesObserved(symbol: string, interval: string, limit: number): Promise<ObservedCandles> {
+    if (limit > MAX_KLINES) throw new Error(`getClosedCandles: limit ${limit} > ${MAX_KLINES}`);
+    const t0 = performance.now();
+    const now = await this.getServerTime();
+    const rows = await this.request<any[][]>("GET", "/fapi/v1/klines", { symbol, interval, limit: limit + 1 });
+    const elapsed = Math.ceil(performance.now() - t0) + 1;
+    return { candles: rows.map(parseKline).filter((c) => c.closeTime < now).slice(-limit), observedFrom: now, observedTo: now + elapsed };
+  }
+
   async getMarkPrice(symbol: string): Promise<number> {
     const r = await this.request<{ markPrice: string }>("GET", "/fapi/v1/premiumIndex", { symbol });
     const mark = Number(r.markPrice);
@@ -274,8 +289,19 @@ export class BinanceFutures implements Exchange {
 
   async getBalance(): Promise<AccountBalance> {
     const a = await this.request<any>("GET", "/fapi/v2/account", {}, true);
-    const wallet = Number(a.totalWalletBalance);
-    return { equity: Number(a.totalMarginBalance), available: Number(a.availableBalance), ...(Number.isFinite(wallet) ? { wallet } : {}) };
+    // Per-asset wallet balances: a BNB balance is reconciled in BNB, never valued in USDT. The USDT
+    // wallet is the USDT asset's own balance (totalWalletBalance would include other assets' USD value).
+    const assets: Record<string, number> = {};
+    for (const x of Array.isArray(a.assets) ? a.assets : []) {
+      const b = Number(x?.walletBalance);
+      if (typeof x?.asset === "string" && Number.isFinite(b)) assets[x.asset] = b;
+    }
+    // With a per-asset list, no USDT entry means no USDT (never the all-asset total in its place).
+    const wallet = Object.keys(assets).length ? assets.USDT ?? 0 : Number(a.totalWalletBalance);
+    return {
+      equity: Number(a.totalMarginBalance), available: Number(a.availableBalance),
+      ...(Number.isFinite(wallet) ? { wallet } : {}), ...(Object.keys(assets).length ? { assets } : {}),
+    };
   }
 
   async getPosition(symbol: string): Promise<ExchangePosition | null> {
@@ -473,9 +499,7 @@ export class BinanceFutures implements Exchange {
    * Paginates: first page by startTime, then by fromId (Binance forbids combining them)
    * until a page has fewer than 1000 rows.
    *
-   * LIMITATIONS: commission is counted only when commissionAsset is USDT (or absent);
-   * commission paid in another asset (e.g. BNB fee discount) is ignored because TradeFill
-   * has no asset field, so net PnL is overstated by that fee. Binance may cap a
+   * Funding RATES only (no account fees). Binance may cap a
    * startTime-only query to a 7-day window; callers should not ask for older history.
    */
   async getFundingHistory(symbol: string, startTime: number): Promise<FundingPoint[]> {
@@ -544,7 +568,8 @@ export class BinanceFutures implements Exchange {
           out.push(row);
         }
         if (rows.length < 1000) break;
-        const last = Number(rows.at(-1).time);
+        // Page by the newest time in the page (not the last element): correct whatever order the rows come in.
+        const last = Math.max(...rows.map((x) => Number(x.time)));
         // Resume AT the last time (not +1): rows sharing that millisecond on the next page are kept, repeats skipped.
         if (last <= cursor) throw new Error("income history: a full page within one millisecond, cannot page further");
         cursor = last;
@@ -560,6 +585,7 @@ export class BinanceFutures implements Exchange {
     for (let i = 0; ; i++) {
       for (const x of page) {
         const asset = x.commissionAsset;
+        const amount = Number(x.commission);
         out.push({
           time: Number(x.time), price: Number(x.price), qty: Number(x.qty), side: x.side,
           realizedPnl: Number(x.realizedPnl),
@@ -567,6 +593,7 @@ export class BinanceFutures implements Exchange {
           ...(x.orderId !== undefined ? { orderId: String(x.orderId) } : {}),
           ...(x.id !== undefined ? { tradeId: String(x.id) } : {}),
           ...(asset !== undefined ? { commissionAsset: String(asset) } : {}),
+          ...(Number.isFinite(amount) ? { commissionAmount: amount } : {}),
         });
       }
       if (page.length < FILLS_PAGE) break;
@@ -725,6 +752,9 @@ export function parseKline(r: any[]): Candle {
     openTime: Number(r[0]), open: Number(r[1]), high: Number(r[2]), low: Number(r[3]),
     close: Number(r[4]), volume: Number(r[5]), closeTime: Number(r[6]),
     ...(r[9] !== undefined ? { takerBuyVolume: Number(r[9]) } : {}),
+    ...(r[7] !== undefined ? { quoteVolume: Number(r[7]) } : {}),
+    ...(r[8] !== undefined ? { trades: Number(r[8]) } : {}),
+    ...(r[10] !== undefined ? { takerBuyQuoteVolume: Number(r[10]) } : {}),
   };
 }
 

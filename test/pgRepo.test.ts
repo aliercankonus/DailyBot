@@ -14,7 +14,7 @@ describe.skipIf(!url)("PgRepo (postgres)", () => {
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url });
-    await pool.query("DROP TABLE IF EXISTS positions, signals, events, equity, bot_state, pnl_corrections");
+    await pool.query("DROP TABLE IF EXISTS positions, signals, events, equity, bot_state, pnl_corrections, candle_confirmations");
     const sql = await readFile(new URL("../src/db/schema.sql", import.meta.url), "utf8");
     await pool.query(sql);
     await pool.query(sql); // idempotent
@@ -34,6 +34,22 @@ describe.skipIf(!url)("PgRepo (postgres)", () => {
     const p = await repo.getOpenPosition("BTCUSDT");
     expect(p).toEqual(row("a"));
     expect(typeof p!.entryTime).toBe("number");
+  });
+
+  it("candle confirmations: one row per candle, upserted (final-candle audit)", async () => {
+    const base = {
+      engine: "t", symbol: "BTCUSDT", interval: "1h", candleOpenTime: 1_796_000_000_000, status: "UNCONFIRMED" as const, method: "REST_STABILITY_30_15",
+      firstObservedAt: 1_796_003_600_400, confirmedAt: null, confirmDelayMs: null, firstPayload: [1, 2, 3, 4, 5, 6, 7, 8, 9], firstPayloadHash: "a",
+      lastPayload: [1, 2, 3, 4, 5, 6, 7, 8, 9], lastPayloadHash: "a", reads: 3, changes: 1, updatedAt: 1,
+    };
+    await repo.recordCandleConfirmation(base);
+    await repo.recordCandleConfirmation({ ...base, status: "CONFIRMED", confirmedAt: 1_796_003_660_000, confirmDelayMs: 60_000, lastPayload: [1, 2, 3, 4, 5.5, 6, 7, 8, 9], lastPayloadHash: "b", reads: 4, updatedAt: 2 });
+    const r = await pool.query("SELECT * FROM candle_confirmations");
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0].status).toBe("CONFIRMED");
+    expect(Number(r.rows[0].confirm_delay_ms)).toBe(60_000);
+    expect(r.rows[0].last_payload).toEqual([1, 2, 3, 4, 5.5, 6, 7, 8, 9]);
+    expect(r.rows[0].reads).toBe(4);
   });
 
   it("enforces one open position per symbol", async () => {
@@ -133,6 +149,41 @@ describe.skipIf(!url)("PgRepo (postgres)", () => {
     expect(await valid("h1")).toBe(true);
     await pool.query(`UPDATE pnl_corrections SET evidence = jsonb_set(evidence, '{fills,0,price}', '110.2') WHERE position_id = 'h1'`);
     expect(await valid("h1")).toBe(false);
+  });
+
+  it("any single accounting field of the booked row changed later makes the correction stale (field by field)", async () => {
+    const base = { symbol: "F", side: "LONG" as const, status: "CLOSED" as const, quantity: 1, entryPrice: 100, entryTime: 1,
+      entryCandleOpenTime: 0, initialStop: 90, stop: 90, stopOrderId: null, leverage: 2, riskAmount: 10, exitPrice: 110, exitTime: 2,
+      exitReason: "X", realizedPnl: 10, fees: 0.5, strategy: "t", plannedRisk: null, entryQuantity: 1 };
+    const changes: Partial<PositionRow>[] = [
+      { symbol: "G" }, { side: "SHORT" }, { quantity: 1.0000001 }, { entryQuantity: 2 }, { entryPrice: 100.01 }, { entryTime: 3 },
+      { exitPrice: 110.5 }, { exitTime: 4 }, { exitReason: "Y" }, { realizedPnl: 10.0001 }, { fees: 0.6 }, { strategy: "u" },
+    ];
+    for (const [i, ch] of changes.entries()) {
+      const id = `ff${i}`;
+      await repo.insertPosition({ ...base, id });
+      expect(await repo.recordPnlCorrection({ positionId: id, calcVersion: "v", oldPnl: 10, newPnl: 9, delta: -1, oldFees: 0.5, newFees: 1, evidence: {}, approvedBy: "o", createdAt: 1 })).toBe(true);
+      await repo.updatePosition(id, ch);
+      const c = (await repo.listPnlCorrections()).find((x) => x.positionId === id)!;
+      expect([Object.keys(ch)[0], c.valid]).toEqual([Object.keys(ch)[0], false]);
+      const e = (await pool.query(`${CLOSED_EFFECTIVE_SQL} AND p.id = $1`, [id])).rows[0];
+      expect([e.correction_stale, e.pnl_corrected]).toEqual([true, false]);
+    }
+  });
+
+  it("two startups writing the same correction at the same moment store exactly one row", async () => {
+    const pools = [new pg.Pool({ connectionString: url }), new pg.Pool({ connectionString: url }), new pg.Pool({ connectionString: url })];
+    try {
+      await repo.insertPosition({ id: "cc1", symbol: "H", side: "LONG", status: "CLOSED", quantity: 1, entryPrice: 100, entryTime: 1, entryCandleOpenTime: 0,
+        initialStop: 90, stop: 90, stopOrderId: null, leverage: 2, riskAmount: 10, exitPrice: 110, exitTime: 2, exitReason: "X", realizedPnl: 10, fees: null,
+        strategy: "t", plannedRisk: null, entryQuantity: 1 });
+      const c = { positionId: "cc1", calcVersion: "v", oldPnl: 10, newPnl: 9, delta: -1, oldFees: null, newFees: 1, evidence: { n: 1 }, approvedBy: "o", createdAt: 1 };
+      const res = await Promise.all(pools.map((p) => new PgRepo(p).recordPnlCorrection(c)));
+      expect(res.filter(Boolean)).toHaveLength(1);
+      expect((await pool.query("SELECT count(*)::int AS n FROM pnl_corrections WHERE position_id = 'cc1'")).rows[0].n).toBe(1);
+    } finally {
+      await Promise.all(pools.map((p) => p.end()));
+    }
   });
 
   it("backfills the hashes of the two approved corrections written before them, nothing else", async () => {

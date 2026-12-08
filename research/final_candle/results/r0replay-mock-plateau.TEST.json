@@ -1,0 +1,100 @@
+{
+ "kind": "TEST (time-scaled mock, not R0)",
+ "timeScale": 7.5,
+ "rule": {
+  "settleMs": 30000,
+  "gapMs": 15000
+ },
+ "runId": "20261208T215910Z-94274d90",
+ "rawSha256": "2035f87cf2453baef64a7a025e1ff24fdbf973ebc7a5fa6ae172aaf99cce3698",
+ "extractionStats": {
+  "candles": 2,
+  "no_reference": 0,
+  "insufficient": 0,
+  "changed": 2,
+  "close_changed": 2,
+  "pairs": 4,
+  "pairs_false": 4,
+  "comparable": 2
+ },
+ "comparableCandles": 2,
+ "candlesWithAChange": 2,
+ "fieldsChangedInCandles": {
+  "close": 2,
+  "trades": 2
+ },
+ "stringOnlyDifferences": 0,
+ "notComparable": [],
+ "modeA_R0Reads": {
+  "confirmed": 2,
+  "neverConfirmed": 0,
+  "confirmedWrong": 2,
+  "wrongByField": {
+   "close": 2,
+   "trades": 2
+  },
+  "revisedAfterConfirm": 2,
+  "confirmDelayS": {
+   "median": 30.003,
+   "p90": 30.003,
+   "max": 30.003
+  },
+  "examples": [
+   "BTCUSDT 1h 2026-12-08T21:00:00.000Z: close,trades",
+   "ETHUSDT 1h 2026-12-08T21:00:00.000Z: close,trades"
+  ]
+ },
+ "modeB_EngineCadence": {
+  "runs": 120,
+  "confirmed": 16,
+  "confirmedWrong": 0,
+  "candlesWithWrong": [],
+  "wrongByField": {},
+  "revisedAfterConfirm": 0,
+  "confirmDelayS": {
+   "median": 102,
+   "p90": 105,
+   "max": 105
+  }
+ },
+ "verdict": "FAIL: at least one confirmation differs from the reference",
+ "note": "The reference is R0's +600 s read; it is not proof of finality. Versions between R0's read slots are not visible.",
+ "perCandle": [
+  {
+   "candle": "BTCUSDT 1h 2026-12-08T21:00:00.000Z",
+   "reads": 9,
+   "fieldsThatChanged": [
+    "close",
+    "trades"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [
+     "close",
+     "trades"
+    ],
+    "delayS": 30.001,
+    "revisedAfterConfirm": 1,
+    "invalid": 0
+   }
+  },
+  {
+   "candle": "ETHUSDT 1h 2026-12-08T21:00:00.000Z",
+   "reads": 9,
+   "fieldsThatChanged": [
+    "close",
+    "trades"
+   ],
+   "modeA": {
+    "confirmed": true,
+    "wrong": [
+     "close",
+     "trades"
+    ],
+    "delayS": 30.003,
+    "revisedAfterConfirm": 1,
+    "invalid": 0
+   }
+  }
+ ]
+}

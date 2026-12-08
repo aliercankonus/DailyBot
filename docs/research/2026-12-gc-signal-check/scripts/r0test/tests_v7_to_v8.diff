@@ -1,0 +1,119 @@
+diff --git a/docs/research/2026-12-gc-signal-check/scripts/r0test/runtests.sh b/docs/research/2026-12-gc-signal-check/scripts/r0test/runtests.sh
+index e807b1c..aa2a6e0 100755
+--- a/docs/research/2026-12-gc-signal-check/scripts/r0test/runtests.sh
++++ b/docs/research/2026-12-gc-signal-check/scripts/r0test/runtests.sh
+@@ -1,5 +1,5 @@
+ #!/bin/bash
+-# r0_probe.py v7 test runner. CLI only, against mock.py (a local fapi imitation); no real Binance. Scaled schedule:
++# r0_probe.py v8 test runner. CLI only, against mock.py (a local fapi imitation); no real Binance. Scaled schedule:
+ # offsets 0..10 s, reference +10 s, near +8 s; two-read rule later >= 4 s, gap >= 2 s (run arguments, fixed in the
+ # manifest). EVERY scenario asserts its expected exit codes, INTEGRITY status and a message. The script exits 1 if
+ # any assertion fails, 0 only if all pass. Run: ./runtests.sh > RESULTS.txt; echo $?
+@@ -123,15 +123,27 @@ tr_ raw_send_nan             "$T out/raw_send_nan raw_set send_ms NaN"
+ tr_ raw_mono_backwards       "$T out/raw_mono_backwards raw_set mono_recv_ms 0"       2 FAILED "monotonic clock runs backwards"
+ tr_ raw_kind_unknown         "$T out/raw_kind_unknown raw_set kind '\"other\"'"       2 FAILED "unknown kind"
+ echo "    Binance kline body schema (file AND seal rewritten, so only the body check can catch it)"
+-for op in not_array element_not_array row11 row13 close_nan price_text price_number trades_float trades_text closetime_wrong target_twice; do
++for op in not_array element_not_array row11 row13 close_nan price_text price_number trades_float trades_text closetime_wrong target_twice \
++          close_underscore close_space close_unicode_digit ignore_object; do
+   tr_ body_$op "$T out/body_$op raw_body $op" 2 FAILED "fail the Binance kline schema \(BAD_RESPONSE"; done
+ echo "    unreadable files (a directory in place of the file; runs as root, so permission bits cannot be tested here)"
+ t   unreadable_manifest      "rm out/unreadable_manifest/manifest.json; mkdir out/unreadable_manifest/manifest.json" 2 FAILED "not readable: manifest.json not a regular file"
+ t   unreadable_raw           "rm out/unreadable_raw/raw.jsonl; mkdir out/unreadable_raw/raw.jsonl" 2 FAILED "not readable: raw.jsonl not a regular file"
+ t   unreadable_exinfo        "rm out/unreadable_exinfo/exchangeinfo-raw.json; mkdir out/unreadable_exinfo/exchangeinfo-raw.json" 2 FAILED "exchangeinfo-raw.json not a regular file"
+ t   unreadable_completed     "rm out/unreadable_completed/COMPLETED; mkdir out/unreadable_completed/COMPLETED" 2 FAILED "COMPLETED not a regular file"
++echo "    STOPPED unreadable: the failure report itself must not crash (fail_now reads STOPPED)"
++t   stopped_is_dir           "mkdir out/stopped_is_dir/STOPPED" 2 FAILED "STOPPED not a regular file"
++has stopped_is_dir out/stopped_is_dir.analysis "STOPPED: \(present but not readable: not a regular file\)"
++t   stopped_broken_symlink   "ln -s /nonexistent out/stopped_broken_symlink/STOPPED" 2 FAILED "STOPPED not a regular file"
++t   stopped_not_utf8         "printf '\\xff\\xfe' > out/stopped_not_utf8/STOPPED" 2 FAILED "STOPPED unreadable: UnicodeDecodeError"
++t   stopped_dir_plus_missing "mkdir out/stopped_dir_plus_missing/STOPPED; rm out/stopped_dir_plus_missing/raw.jsonl" 2 FAILED "STOPPED: \(present but not readable"
++for n in stopped_is_dir stopped_broken_symlink stopped_not_utf8 stopped_dir_plus_missing; do
++  ok $n "$(grep -c Traceback out/$n.analysis)" 0 no_traceback; done
+ t   raw_broken_symlink       "rm out/raw_broken_symlink/raw.jsonl; ln -s /nonexistent out/raw_broken_symlink/raw.jsonl" 2 FAILED "raw.jsonl not a regular file"
+ t   raw_not_utf8             "printf '\\xff\\xfe\\n' >> out/raw_not_utf8/raw.jsonl; python3 -I tamper.py out/raw_not_utf8 reseal" 2 FAILED "raw.jsonl not readable during the analysis"
++echo "    found by the fuzz run: a forged huge seq once built range(1, seq) and exhausted memory; huge closes overflowed"
++tr_ raw_seq_huge             "$T out/raw_seq_huge raw_set seq 9223372036854775808"      2 FAILED "missing sequence numbers"
++tr_ manifest_close_huge      "$T out/manifest_close_huge manifest_json planned_closes '[9223372036854775807]'" 2 FAILED "planned_closes not hourly closes"
+ tr_ raw_wall_step            "$T out/raw_wall_step raw_shift_wall 1000"               1 INCOMPLETE "CLOCK_STEP"
+ echo "  documented limit: a forger who rewrites a file AND its seal passes the local check; only the independently recorded hash shows it"
+ tr_ forged_resealed          "$T out/forged_resealed raw_close 99999"                 0 PASS ""
+@@ -139,6 +151,10 @@ h1=$(sha256sum out/forged_resealed/raw.jsonl | cut -c1-64); h0=$(sha256sum out/o
+ ok forged_resealed "$([ "$h1" != "$h0" ] && echo differs || echo same)" differs vs_recorded_hash; echo "    forged ${h1:0:16}... vs independently recorded ${h0:0:16}..."
+ python3 -I $P analyze --out out/does_not_exist > out/does_not_exist.analysis 2>&1; AR=$?; expect does_not_exist - 2 FAILED "does not exist"
+ 
++echo "=== fuzz: 600 random mutations of copies of out/ok (resealed), memory capped at 3 GB: analyze must never crash"
++(ulimit -v 3000000; timeout 600 python3 -I fuzz_analyze.py $P out/ok 600 7) > out/fuzz.txt 2>&1; FZ=$?
++sed 's/^/    /' out/fuzz.txt | head -3; ok fuzz $FZ 0 rc
++
+ echo
+ echo "TOTAL: $N assertions, $F failed"
+ [ $F -eq 0 ]
+diff --git a/docs/research/2026-12-gc-signal-check/scripts/r0test/tamper.py b/docs/research/2026-12-gc-signal-check/scripts/r0test/tamper.py
+index 0a40763..1b334f8 100644
+--- a/docs/research/2026-12-gc-signal-check/scripts/r0test/tamper.py
++++ b/docs/research/2026-12-gc-signal-check/scripts/r0test/tamper.py
+@@ -12,7 +12,7 @@
+ #   DIR raw_shift_wall MS          shift one kline record's wall send/recv by MS, monotonic untouched
+ #   DIR raw_body OP                break one kline response body: not_array, element_not_array, row11, row13,
+ #                                  close_nan, price_text, price_number, trades_float, trades_text, closetime_wrong,
+-#                                  target_twice
++#                                  target_twice, close_underscore, close_space, close_unicode_digit, ignore_object
+ #   DIR strip_seal                 remove the seal tokens from COMPLETED
+ #   DIR reseal                     recompute the seal in COMPLETED
+ import hashlib, json, os, sys
+@@ -75,6 +75,10 @@ elif what == "raw_body":
+     elif op == "trades_text": tgt[8] = "10"
+     elif op == "closetime_wrong": tgt[6] = tgt[6] + 1
+     elif op == "target_twice": body = [tgt, list(tgt)] + body[1:]
++    elif op == "close_underscore": tgt[4] = "1_0"
++    elif op == "close_space": tgt[4] = " " + tgt[4]
++    elif op == "close_unicode_digit": tgt[4] = "\u0661\u0660\u0660"
++    elif op == "ignore_object": tgt[11] = {"x": 1}
+     else: sys.exit("unknown raw_body op " + op)
+     L[i]["body"] = json.dumps(body); write_raw(L)
+ elif what == "strip_seal":
+diff --git a/docs/research/2026-12-gc-signal-check/scripts/r0test/test_classify.py b/docs/research/2026-12-gc-signal-check/scripts/r0test/test_classify.py
+index ee8e930..9e56653 100644
+--- a/docs/research/2026-12-gc-signal-check/scripts/r0test/test_classify.py
++++ b/docs/research/2026-12-gc-signal-check/scripts/r0test/test_classify.py
+@@ -76,9 +76,11 @@ sc = [("valid kline record", good, None), ("a list", [], "not an object"), ("a n
+ for name, rec, exp in sc:
+     got = r0.record_error(rec); ok = (got is None) if exp is None else (got is not None and exp in got); bad += not ok
+     print("%-4s record_error %-28s -> %s" % ("ok" if ok else "FAIL", name, got))
+-gm = {"run_id": "R", "offsets": [0, 1], "planned_closes": [3600000], "symbols": ["BTCUSDT"], "exchange_info": {}}
++gm = {"run_id": "R", "offsets": [0, 1], "planned_closes": [1796547600000], "symbols": ["BTCUSDT"], "exchange_info": {}}
+ ms = [("valid manifest", gm, None), ("a list", [], "not an object"), ("exchange_info text", {**gm, "exchange_info": "x"}, "exchange_info"),
+-      ("planned_closes floats", {**gm, "planned_closes": [1.5]}, "planned_closes"), ("symbols empty", {**gm, "symbols": []}, "symbols")]
++      ("planned_closes floats", {**gm, "planned_closes": [1.5]}, "planned_closes"), ("symbols empty", {**gm, "symbols": []}, "symbols"),
++      ("close in 1970", {**gm, "planned_closes": [3600000]}, "hourly closes"), ("close 2**63", {**gm, "planned_closes": [2**63 - 1]}, "hourly closes"),
++      ("close not on the hour", {**gm, "planned_closes": [1796547600001]}, "hourly closes")]
+ for name, m, exp in ms:
+     got = r0.manifest_error(m); ok = (got is None) if exp is None else (got is not None and exp in got); bad += not ok
+     print("%-4s manifest_error %-26s -> %s" % ("ok" if ok else "FAIL", name, got))
+@@ -99,11 +101,21 @@ row = lambda **kw: [kw.get("ot", OT), kw.get("o", "100.5"), kw.get("h", "101"),
+ kr = [("valid 1h row", row(), None), ("11 fields", row()[:11], "12 fields"), ("13 fields", row() + ["x"], "12 fields"),
+       ("not a list", "abc", "12 fields"), ("open time text", row(ot=str(OT)), "open time"),
+       ("close time wrong", row(ct=OT + H), "close time"), ("close time float", row(ct=float(OT + H - 1)), "close time"),
+-      ("close NaN", row(c="NaN"), "out of range"), ("high Infinity", row(h="Infinity"), "out of range"),
+-      ("price zero", row(l="0"), "out of range"), ("volume negative", row(v="-1"), "out of range"),
+-      ("price text", row(o="abc"), "not a number"), ("price as number", row(c=100.7), "not a decimal string"),
++      ("close NaN", row(c="NaN"), "plain decimal"), ("high Infinity", row(h="Infinity"), "plain decimal"),
++      ("price zero", row(l="0"), "out of range"), ("volume negative", row(v="-1"), "plain decimal"),
++      ("price text", row(o="abc"), "plain decimal"), ("price as number", row(c=100.7), "plain decimal"),
++      ("underscore 1_0", row(c="1_0"), "plain decimal"), ("leading space", row(c=" 1"), "plain decimal"),
++      ("trailing newline", row(c="1.0\n"), "plain decimal"), ("Arabic-Indic digit", row(c="\u0661"), "plain decimal"),
++      ("full-width digit", row(v="\uff11"), "plain decimal"), ("exponent 1e3", row(c="1e3"), "plain decimal"),
++      ("plus sign", row(c="+1"), "plain decimal"), ("trailing dot 1.", row(c="1."), "plain decimal"),
++      ("leading dot .5", row(c=".5"), "plain decimal"), ("two dots", row(c="1.2.3"), "plain decimal"),
++      ("empty string", row(v=""), "plain decimal"), ("ignore as object", row()[:11] + [{}], "ignore"),
++      ("ignore as number", row()[:11] + [0], "ignore"), ("ignore text", row()[:11] + ["x"], "ignore"),
+       ("trades float", row(n=10.5), "trades"), ("trades text", row(n="10"), "trades"), ("trades negative", row(n=-1), "trades"),
+-      ("trades bool", row(n=True), "trades"), ("volume zero allowed", row(v="0"), None)]
++      ("trades bool", row(n=True), "trades"), ("volume zero allowed", row(v="0"), None),
++      ("real Binance BTCUSDT 1h row", [OT, "56094.10", "56210.00", "55980.30", "56120.70", "1532.417", OT + H - 1,
++                                      "85980611.12350", 24871, "781.213", "43832012.45810", "0"], None),
++      ("zeros with decimals", row(v="0.000", qv="0.00000", tb="0.000", tq="0.00000"), None)]
+ for name, rw, exp in kr:
+     got = r0.kline_row_error(rw, OT, H); ok = (got is None) if exp is None else (got is not None and exp in got); bad += not ok
+     print("%-4s kline_row_error %-24s -> %s" % ("ok" if ok else "FAIL", name, got))

@@ -1,0 +1,87 @@
+long fuzz runs, 2026-12-06 19:03 UTC, script sha256 133afac48d5d2da63a2b60655e3a421c2ee753a37af64768fedbf4bbde71c146
+--- analyze fuzz, 3000 cases, seed 1
+fuzz: 3000 cases, analyze return codes {0: 95, 1: 39, 2: 2866}, crashes 0
+mutations that still gave PASS (all must be fields the analysis does not use, or values that stay valid):
+    11  manifest started_utc
+    10  manifest script_sha256
+     8  del kline.hdr
+     8  manifest base
+     7  manifest start_server_ms
+     6  del time.hdr
+     5  field time.path
+     5  manifest weight_stop_fraction
+     4  del time.lag_ms
+     3  308
+     3  body row[1]='100.5'
+     3  del time.planned_ms
+     3  field kline.path
+     3  del kline.slot_offset_ms
+     2  manifest rule_settle_s=1.5
+     2  field kline.lag_ms
+     2  body row[7]='100.5'
+     2  body row[5]='100.5'
+     2  field time.lag_ms
+     2  del kline.planned_ms
+     2  del kline.lag_ms
+     2  body row[4]='100.5'
+     1  body row[9]='0'
+     1  body row[2]='100.5'
+     1  field time.planned_ms
+     1  field kline.slot_offset_ms
+     1  body row[8]=0
+     1  body row[8]=9223372036854775808
+     1  body row[5]='0'
+     1  body row[10]='0'
+     1  body row[11]='100.5'
+     1  body row[11]='0'
+     1  body row[9]='100.5'
+     1  del exchangeInfo.lag_ms
+exit 0
+--- analyze fuzz, 3000 cases, seed 2
+fuzz: 3000 cases, analyze return codes {0: 104, 1: 34, 2: 2862}, crashes 0
+mutations that still gave PASS (all must be fields the analysis does not use, or values that stay valid):
+    10  manifest script_sha256
+     9  manifest base
+     8  manifest weight_stop_fraction
+     8  del kline.hdr
+     7  manifest start_server_ms
+     6  manifest started_utc
+     6  del kline.planned_ms
+     4  body row[11]='100.5'
+     4  field kline.planned_ms
+     4  field time.path
+     4  del kline.slot_offset_ms
+     3  del time.hdr
+     3  del time.lag_ms
+     3  body row[7]='100.5'
+     2  body row[11]='0'
+     2  field time.hdr
+     2  body row[9]='0'
+     2  del time.planned_ms
+     2  del time.offset_s
+     2  body row[5]='0'
+     2  body row[1]='100.5'
+     2  del exchangeInfo.status
+     2  body row[8]=9223372036854775808
+     1  field time.lag_ms
+     1  field time.mono_recv_unc_ms
+     1  manifest hours
+     1  body row[4]='100.5'
+     1  del exchangeInfo.hdr
+     1  del exchangeInfo.lag_ms
+     1  field kline.lag_ms
+     1  body row[7]='0'
+     1  field kline.slot_offset_ms
+     1  manifest window_s=1.5
+     1  field time.planned_ms
+     1  body row[8]=0
+     1  del kline.lag_ms
+     1  del exchangeInfo.planned_ms
+     1  field kline.path
+     1  body row[10]='0'
+     1  field time.body
+     1  308
+exit 0
+--- run-parameter fuzz, 2000 cases, seed 11
+fuzz_run: 2000 cases, exit codes {1: 1430, 2: 531, 3: 39} (1 = rejected by the checks, 2 = not a number for argparse, 3 = accepted and stopped at the closed port), problems 0
+exit 0

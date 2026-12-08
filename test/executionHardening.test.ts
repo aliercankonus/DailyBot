@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { MemoryRepo, type PositionRow } from "../src/db/repo.js";
 import { clientId, Engine, type EngineConfig, type KillSwitch } from "../src/engine/engine.js";
 import { createTrendBreakout } from "../src/strategy/trendBreakout.js";
-import { candlesFromCloses, FakeExchange, H4, uptrend } from "./helpers.js";
+import { candlesFromCloses, FakeExchange, H4, uptrend, primed } from "./helpers.js";
 
 const cfg: EngineConfig = {
   symbols: ["BTCUSDT"], interval: "4h", intervalMs: H4, riskPerTrade: 0.01, maxLeverage: 3,
@@ -25,10 +25,10 @@ let repo: MemoryRepo;
 let sent: string[];
 let n = 0;
 const DB_MS = 30;
-const mk = (c: EngineConfig = cfg) => new Engine({
+const mk = (c: EngineConfig = cfg) => primed(new Engine({
   exchange: ex, repo, strategy, cfg: c, now: () => ex.now, newId: () => `pos${++n}`, sleep: async () => {}, dbTimeoutMs: DB_MS,
   notifier: { send: async (_l, t) => void sent.push(t) },
-});
+}));
 let engine: Engine;
 function at(i: number) {
   ex.now = allCandles[i]!.closeTime + 60_000;
