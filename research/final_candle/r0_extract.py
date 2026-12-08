@@ -19,7 +19,7 @@ The run directory is only read: the output may not be written inside it, and the
 re-checked after the extraction (unchanged originals).
 
 Usage: python3 -I research/final_candle/r0_extract.py --dir RUN_DIR --out FILE --expect-raw-sha HEX \
-         --expect-manifest-sha HEX [--expect "comparable=118,changed=116,close_changed=110,pairs=99565,pairs_false=0"]
+         --expect-manifest-sha HEX [--verify-only] [--expect "comparable=118,changed=116,close_changed=110,pairs=99565,pairs_false=0"]
 """
 import argparse
 import hashlib
@@ -194,6 +194,7 @@ def main(argv=None):
     a.add_argument("--expect-raw-sha", required=True)
     a.add_argument("--expect-manifest-sha", required=True)
     a.add_argument("--expect", help="comma list key=value that the extraction must reproduce")
+    a.add_argument("--verify-only", action="store_true", help="integrity check of the uploaded files only; no extraction")
     a = a.parse_args(argv)
     if os.path.commonpath([os.path.abspath(a.out), os.path.abspath(a.dir)]) == os.path.abspath(a.dir):
         print("FAILED: --out may not be inside the run directory (originals are read-only)")
@@ -202,7 +203,15 @@ def main(argv=None):
     bad = verify_run(a.dir, a.expect_raw_sha, a.expect_manifest_sha)
     if bad:
         print("FAILED: run not verified, no replay: " + "; ".join(bad))
+        print("INTEGRITY (uploaded files vs sealed R0 hashes): FAIL")
         return 2
+    print("INTEGRITY (uploaded files vs sealed R0 hashes): PASS")
+    if a.verify_only:  # owner 2026-12-08: first only the integrity check
+        if dir_hashes(a.dir) != before:
+            print("FAILED: a file in the run directory changed during the check")
+            return 2
+        print("verify-only: nothing extracted, nothing written")
+        return 0
     got_sha = before["raw.jsonl"]
     meta, stats, cands = extract(load_probe(), a.dir)
     print("extraction: %s" % json.dumps(stats, sort_keys=True))

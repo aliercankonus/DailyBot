@@ -55,8 +55,13 @@ Options:
 2. A Hostinger read-only file operation: none exists in the available tools.
 3. Starting a container or a one-off command to print the file: **not proposed** (owner forbade it).
 
-Command once the file is here:
+Commands once the files are here. **Step 1 runs alone first; step 2 only if step 1 printed INTEGRITY: PASS.**
 ```
+# step 1: integrity only (nothing extracted or written)
+python3 -I research/final_candle/r0_extract.py --dir RUN_DIR --out r0obs.json --verify-only \
+  --expect-raw-sha a546487023682cccc6e654010ce26ba7ffcd41bdbcd8f47b7667ca95095cd62b \
+  --expect-manifest-sha dad198de07b2056b6e52f777ded066689881c7fd2df95aeeb9342a242ff8d7ec
+# step 2: extraction (re-verifies) + replay
 python3 -I research/final_candle/r0_extract.py --dir RUN_DIR --out r0obs.json \
   --expect-raw-sha a546487023682cccc6e654010ce26ba7ffcd41bdbcd8f47b7667ca95095cd62b \
   --expect-manifest-sha dad198de07b2056b6e52f777ded066689881c7fd2df95aeeb9342a242ff8d7ec \
@@ -93,3 +98,8 @@ Until this has run and passed, the R0 replay scope is **OPEN**.
   6. A paper deploy.
   7. Live delay cost evaluated on real data.
 - **A PASS does not mean FINALITY is proven and is not a real-money approval.**
+- Reporting (owner 2026-12-08): three separate results, never mixed. The replay output prints them separately.
+  - **INTEGRITY:** PASS / FAIL. The uploaded files are checked against the sealed hashes, the COMPLETED seal and the counts.
+  - **REPLAY:** PASS / FAIL. Any wrong confirmation in any of the nine fields means FAIL.
+  - **FINALITY:** NOT PROVEN, always.
+  - R0's own analysis status stays INCOMPLETE (2 candles without a reference) and is reported next to these three, not merged into them.

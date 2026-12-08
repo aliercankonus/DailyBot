@@ -23,7 +23,7 @@ const FIELDS = ["open", "high", "low", "close", "volume", "quoteVolume", "trades
 
 interface Read { o: number; lo: number; hi: number; mid: number; fp: (string | number)[] }
 interface Cand { symbol: string; interval: string; openTime: number; closeMs: number; status: string; reads: Read[]; reference?: (string | number)[] }
-const ex = JSON.parse(readFileSync(values.in, "utf8")) as { meta: { ref_o: number; near_o: number; run_id: string }; stats: Record<string, number>; rawSha256: string; candles: Cand[] };
+const ex = JSON.parse(readFileSync(values.in, "utf8")) as { manifestSha256?: string; meta: { ref_o: number; near_o: number; run_id: string }; stats: Record<string, number>; rawSha256: string; candles: Cand[] };
 
 // R0 fp = kline fields 1..10: open, high, low, close, volume, closeTime, quoteVol, trades, takerBase, takerQuote.
 function candleOf(c: Cand, fp: (string | number)[]): Candle {
@@ -103,10 +103,15 @@ const report = {
     confirmDelayS: { median: q(A.delays, 0.5), p90: q(A.delays, 0.9), max: q(A.delays, 1) }, examples: A.examples },
   modeB_EngineCadence: { runs: B.runs, confirmed: B.confirmed, confirmedWrong: B.wrong, candlesWithWrong: [...B.candlesWithWrong], wrongByField: B.wrongFields,
     revisedAfterConfirm: B.revisedAfterConfirm, confirmDelayS: { median: q(B.delays, 0.5), p90: q(B.delays, 0.9), max: q(B.delays, 1) } },
-  verdict: pass ? "PASS: no confirmation differs from the reference in any of the nine fields" : "FAIL: at least one confirmation differs from the reference",
+  // Three separate results (owner 2026-12-08: never mixed).
+  INTEGRITY: ex.manifestSha256 ? "PASS (uploaded files matched the sealed hashes, COMPLETED seal and counts; checked by r0_extract.py before extraction)" : "UNKNOWN (extract has no verification record)",
+  REPLAY: pass ? "PASS: no confirmation differs from the reference in any of the nine fields" : "FAIL: at least one confirmation differs from the reference",
+  FINALITY: "NOT PROVEN (the reference is R0's +600 s read; nothing after it is visible; a replay PASS does not change this)",
+  r0AnalysisIntegrity: "unchanged from the sealed R0 analysis: INCOMPLETE (2 candles without a valid +600 s reference, not comparable)",
   note: "The reference is R0's +600 s read; it is not proof of finality. Versions between R0's read slots are not visible.",
   perCandle,
 };
 writeFileSync(values.out, JSON.stringify(report, null, 1));
 console.log(JSON.stringify({ ...report, perCandle: undefined }, null, 1));
+console.log(`\nINTEGRITY: ${report.INTEGRITY.split(" ")[0]}\nREPLAY: ${pass ? "PASS" : "FAIL"}\nFINALITY: NOT PROVEN`);
 process.exitCode = pass ? 0 : 1;
