@@ -17,7 +17,8 @@ CONSTRAINTS (verbatim / binding):
 - Reply in Turkish, short and plain. Branch `claude/handoff-continuation-4dg4ec` only. No model IDs in commits. Trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` + `Claude-Session: https://claude.ai/code/session_01RG8CDuBMqgAZoTr52bLSbw`.
 - Owner granted `mcp__hostinger__execute` (read-only VPS checks are fine; mutations still need per-action approval).
 
-## Latest (2026-12-09 ~09:45 UTC)
+## Latest (2026-12-09 ~10:15 UTC)
+- 2026-12-09: backup fixes MERGED (main a5f43a5, CI green, image digest sha256:5b826f9a…). backup-once.sh pinned to it, sha256 4ba6577b…690d. Waiting for B2 + Object Lock; preflight, first backup and restore each need their own owner approval. No VPS action.
 - 2026-12-09: owner's 3 backup checks done (b6b10fd script+tests; c613be4 withDb fix found by the CI e2e + review fixes). Fixes NOT in 8eff1df: needs owner merge approval, then set backup-once.sh IMAGE to the new main sha. Then wait for B2 + secrets + operation approval. Do NOT run anything on the VPS; restore needs separate approval. No restorable backup yet.
 - 2026-12-09: B-1 (a) approved; one-shot backup runbook = docker run of 8eff1df (BACKUP_RESTORE_TEST_PLAN §3). Waiting for owner B2 setup + run.
 - 2026-12-09: GC compose + login MERGED (main 8eff1df, CI green, image sha256:ba42372…). Candidate GC_IMAGE_TAG = 8eff1df60862a3c53c853a077b2a16ca9a39e446. Not deployed. Rule: push only after a separately checked green local suite (Postgres must be running: `service postgresql start`).

@@ -69,7 +69,7 @@ describe("deploy/backup-once.sh", () => {
     const vol = r.log.match(/work volume (dailybot-backup-once-\S+)\)/)![1];
     expect(r.calls).toContain(`docker volume rm ${vol}`);
     expect(r.calls).toMatch(/docker run --rm --network dailybot_default --read-only/);
-    expect(r.calls).toContain("ghcr.io/aliercankonus/dailybot:8eff1df60862a3c53c853a077b2a16ca9a39e446 node dist/cli/backup.js --once");
+    expect(r.calls).toContain("ghcr.io/aliercankonus/dailybot:a5f43a502944460ef007c35f92f36c75a7751df6@sha256:5b826f9a96fea8e9252f7c97af915cbfd9bea52d9503b6f358ff53747d30b8fc node dist/cli/backup.js --once");
     expect(r.calls).toMatch(/-v dailybot-backup-once-\S+:\/data/);
     expect(r.calls.match(/envfile-mode (\d+)/g)!.every((m) => m.endsWith("600"))).toBe(true); // URL file is root-only
     expect(r.dbenvLeft).toBe(false);
