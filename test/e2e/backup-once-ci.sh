@@ -24,6 +24,17 @@ docker run -d --name bk-bad --env-file "$W/bad.env" dailybot:ci sleep 900 >/dev/
 ( umask 077; printf 'BACKUP_S3_URL=http://AK:SK@127.0.0.1:9001/bucket?prefix=once\nBACKUP_KEY=%s\n' "$KEY" >"$W/dailybot-backup.env" )
 export BK_DIR=$W IMAGE=dailybot:ci NET=host
 
+echo "== 0. --preflight-only (real password, no backup)"
+SRC=bk-src bash deploy/backup-once.sh --preflight-only || fail "preflight-only exited $?"
+L=$(ls -t "$W"/backup-once-*.log | head -1)
+grep -q '^PREFLIGHT OK (user bk_ro)' "$L" || fail "no preflight ok"
+grep -q '^RESULT: PREFLIGHT OK; --preflight-only' "$L" || fail "no preflight-only result"
+grep -q 'BACKUP' "$L" && fail "preflight-only started a backup"
+[ "$(vols)" = 0 ] || fail "preflight-only created a volume"
+[ ! -e "$W/dailybot-db.env" ] || fail "database URL file left"
+sleep 1 # new stamp
+echo "ok: preflight-only (no backup, no volume)"
+
 echo "== 1. success"
 SRC=bk-src bash deploy/backup-once.sh || fail "backup-once exited $?"
 L=$(ls -t "$W"/backup-once-*.log | head -1)

@@ -57,7 +57,9 @@ live URL without re-encoding, cleanup split by outcome):
 install -m 600 /dev/null /root/dailybot-backup.env && nano /root/dailybot-backup.env
 # b) the script, from the reviewed commit (or pasted with nano), checked against the sha256 the agent reports
 sha256sum /root/backup-once.sh
-# c) run it
+# c) [separate approval] read-only preflight only: connects with the real password, schema-only dump to /dev/null, stops
+bash /root/backup-once.sh --preflight-only; echo "exit=$?"
+# d) [separate approval] the backup (runs the preflight again first)
 bash /root/backup-once.sh; echo "exit=$?"
 ```
 What the script does, in order. Every check that fails stops it before any container runs (exit 2):
