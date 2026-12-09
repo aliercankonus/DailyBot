@@ -77,4 +77,10 @@ describe("VPS compose image tags (review D1, owner D-1/D-2)", () => {
     expect(env.DASHBOARD_PASSWORD).toBe("p".repeat(20));
     expect(env.DASHBOARD_USER).toBe("admin");
   });
+
+  it.skipIf(!hasCompose)("the dashboard is healthy only when / refuses an anonymous request (SEC-DASH-01)", () => {
+    const hc = (config(both).services.dashboard as unknown as { healthcheck: { test: string[] } }).healthcheck.test.join(" ");
+    expect(hc).toContain("http://127.0.0.1:8080/'");
+    expect(hc).toContain("r.status===401");
+  });
 });

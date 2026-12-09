@@ -257,6 +257,14 @@ services:
   dashboard:
     <<: [*node_gc, *api_common]
     command: ["node", "dist/cli/dashboard.js"]
+    # Healthy only when / ANSWERS 401 (security review SEC-DASH-01): an image without the login (any
+    # GC_IMAGE_TAG older than the login commit, e.g. 57591eb) answers 200, goes unhealthy, and traefik
+    # stops routing to it, so a wrong tag cannot publish an open dashboard.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/').then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     environment:
       DASHBOARD_USER: ${DASHBOARD_USER:-admin}
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}

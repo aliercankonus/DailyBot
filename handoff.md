@@ -18,6 +18,7 @@ CONSTRAINTS (verbatim / binding):
 - Owner granted `mcp__hostinger__execute` (read-only VPS checks are fine; mutations still need per-action approval).
 
 ## Latest (2026-12-09 ~07:45 UTC)
+- 2026-12-09: D4 MERGED (main 5fb4356, CI green, image sha256:0531356d…). Branch: GC_IMAGE_TAG compose + dashboard login + 401 healthcheck, security-reviewed, NOT merged. Waiting for owner merge approval. No VPS/compose/Hostinger action; IMAGE_TAG on the VPS still 57591eb (owner to verify).
 - 2026-12-09: D4 fixed + security follow-ups (835745a, c52c7f3) on branch; GC paper plan in docs/GC_PAPER_DEPLOYMENT_PLAN.md. Waiting for owner: D4 main merge approval, decisions D-1/D-2/D-3, dashboard check (P5). No deploy, no VPS/compose/Hostinger action.
 - D3 fix merged: main 724978d, CI green, image :main/:724978d = sha256:9b2c09b4...a72. :main is NEW code now; VPS compose still defaults to :main: NO Update/recreate. Live 57591eb. Next: GC paper plan (plan only; D4 before deploy).
 - Main CI on 3ad2a45: image build FAILED (D3). Fix ready on the branch (82a332d + 91cb1c3, branch CI green). Waiting for the owner's approval to merge the fix to main. GC paper plan only after main CI is green.
