@@ -7,6 +7,7 @@ import { join } from "node:path";
 import pg from "pg";
 import { decryptFile, sha256File, verifyManifest } from "./crypto.js";
 import type { Manifest, SignedManifest } from "./run.js";
+import { parse as parseConnectionString } from "pg-connection-string";
 import { countTables, DB_NAME, lockWorkDir, pgEnv, run, sweepWorkDir, withDb } from "./run.js";
 import { appSmoke, compareFacts, fixFormats, healthChecks, readFacts } from "./verify.js";
 import type { S3 } from "./s3.js";
@@ -25,12 +26,13 @@ export const RESTORE_CHECKS = [
 
 /** Refuses a target that could be the live database server (by name; restoreAll also checks its contents). */
 export function assertIsolatedTarget(url: string, liveUrl?: string): void {
-  const t = new URL(url);
-  const h = t.hostname.replace(/\.$/, "").toLowerCase();
+  // Read host/port with node-postgres's parser, as pg and pgEnv do (it lets ?host= / ?port= override the authority).
+  const hostOf = (u: string) => (parseConnectionString(u).host ?? "").replace(/\.$/, "").toLowerCase();
+  const portOf = (u: string) => String(parseConnectionString(u).port || "5432");
+  const h = hostOf(url);
   if (h === "db" || h.startsWith("db.")) throw new Error("refusing to restore into host 'db' (the live database); use a separate PostgreSQL");
   if (liveUrl) {
-    const l = new URL(liveUrl);
-    if (l.hostname.replace(/\.$/, "").toLowerCase() === h && (l.port || "5432") === (t.port || "5432")) {
+    if (hostOf(liveUrl) === h && portOf(liveUrl) === portOf(url)) {
       throw new Error("refusing to restore into the server in DATABASE_URL (the live database)");
     }
   }

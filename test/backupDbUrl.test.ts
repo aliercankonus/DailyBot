@@ -14,6 +14,7 @@ const ROLE = "bk_url_test_ro";
 const PASSWORDS = [
   "p@ss:w0rd", "two@at@signs", "a+b=c&d!e~f*", "with space", "quote'and\"dq", "back\\slash", "unicodé-ß",
   "dollar$var", "semi;colon", "pct%41literal", "pct%zz", "has#hash", "has/slash", "has?query", "brackets[]{}",
+  "Pa@ss:w0rd+=&!~*$x pct%zz", // combined: raw '%zz' plus characters new URL() would re-encode (CI found withDb broke this)
 ];
 
 async function reach(u: string): Promise<boolean> {
@@ -73,7 +74,7 @@ describe.skipIf(!url)("backup database URL with special characters (postgres)", 
       outcome[pw] = a ? "ok" : "refused";
     }
     // Characters that are safe raw (the live engines would fail with the others, so the live URL can't hold them).
-    for (const pw of ["p@ss:w0rd", "two@at@signs", "a+b=c&d!e~f*", "dollar$var", "semi;colon", "pct%zz", "with space"]) expect(outcome[pw], pw).toBe("ok");
+    for (const pw of ["p@ss:w0rd", "two@at@signs", "a+b=c&d!e~f*", "dollar$var", "semi;colon", "pct%zz", "with space", "Pa@ss:w0rd+=&!~*$x pct%zz"]) expect(outcome[pw], pw).toBe("ok");
     for (const pw of ["has#hash", "has/slash", "has?query", "pct%41literal"]) expect(outcome[pw], pw).toBe("refused");
   }, 60_000);
 

@@ -161,6 +161,16 @@ describe("S3 client against a signature-checking fake", () => {
     expect(() => assertIsolatedTarget("postgres://u:x@10.0.0.5/r", "postgres://t:y@10.0.0.5:5432/trader")).toThrow(/DATABASE_URL/);
     expect(() => assertIsolatedTarget("postgres://u:x@restoredb:5432/r", "postgres://t:y@db:5432/trader")).not.toThrow();
     expect(() => assertIsolatedTarget("postgres://trader:x@localhost:55432/trader")).not.toThrow();
+    // ?host= / ?port= override the authority in node-postgres and pgEnv, so the guard must read them too
+    expect(() => assertIsolatedTarget("postgres://u:x@restoredb:5432/r?host=db")).toThrow(/host 'db'/);
+    expect(() => assertIsolatedTarget("postgres://u:x@restoredb/r?host=10.0.0.5&port=5432", "postgres://t:y@10.0.0.5:5432/trader")).toThrow(/DATABASE_URL/);
+  });
+
+  it("the app and node-postgres load the same pg-connection-string (one parser, no disagreement)", async () => {
+    const { createRequire } = await import("node:module");
+    const app = createRequire(import.meta.url).resolve("pg-connection-string");
+    const fromPg = createRequire(createRequire(import.meta.url).resolve("pg")).resolve("pg-connection-string");
+    expect(fromPg).toBe(app);
   });
 
   it("refuses a pg_restore newer than the target server", () => {

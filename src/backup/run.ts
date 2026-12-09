@@ -41,10 +41,13 @@ export function pgEnv(url: string, database?: string): NodeJS.ProcessEnv {
   return env;
 }
 
+/** Same URL with another database. Only the path is replaced: the authority (user, password, host)
+ *  is kept byte for byte, because re-serializing it (new URL) re-encodes a raw password and, with a raw
+ *  '%' that is not an escape, node-postgres then reads a different password (CI found this). */
 export function withDb(url: string, database: string): string {
-  const u = new URL(url);
-  u.pathname = `/${database}`;
-  return u.toString();
+  const m = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)(?:\/[^?#]*)?(.*)$/is.exec(url);
+  if (!m) throw new Error("withDb: not a postgres URL");
+  return `${m[1]}/${encodeURIComponent(database)}${m[2]}`;
 }
 
 /** Runs a client tool; rejects with its exit code and the last stderr lines (stderr carries no secrets: they are in env). */
