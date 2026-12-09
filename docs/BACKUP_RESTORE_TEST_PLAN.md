@@ -44,6 +44,11 @@ writes nothing to the live database. The one exception is the status row in `bac
 table does not exist yet on the 57591eb schema, so the run logs `backup status not recorded` and
 still succeeds (the error is caught). It uploads encrypted dumps to B2, nothing else.
 
+**3.0 Before the run (mandatory):**
+- [agent, read-only] `vps_docker_list` snapshot: the 13 dailybot containers' ids, status, up time, image (9 running healthy, 4 exited one-shots), plus the last engine ticks in the logs.
+- [OWNER] B2 panel: bucket Object Lock **enabled** with default retention 35 days (mode recorded); the application key's capabilities are list/read/write files and **no deleteFiles**; two independent off-VPS copies of `BACKUP_KEY` exist.
+- Timing: not at minutes :58–:05 of an hour (GC acts at each 1h close, A/TS at 4h closes), not near 02:17 UTC.
+
 **[OWNER] VPS terminal (hPanel browser terminal or SSH), as root. Values are never shown or sent to the agent:**
 ```sh
 # a) the two backup values in a root-only file (BACKUP_S3_URL=..., BACKUP_KEY=... ; docs/BACKUP.md Storage)
@@ -68,11 +73,25 @@ echo "exit=${PIPESTATUS[0]}"
 rm -f /root/dailybot-db.env && docker volume rm dailybot-backup-once
 ```
 
+**What "BACKUP OK" proves (code: src/backup/run.ts `backupLocked`; any failed check throws, nothing later runs and no manifest is written):**
+| Check | How |
+|---|---|
+| pg_dump succeeded | client tools run through `run()`, which rejects on a non-zero exit code |
+| dump is readable | `pg_restore --list` on the dump (exit code checked) |
+| encryption correct | AES-256-GCM, then a full decrypt pass must give back the dump's sha256 |
+| upload intact | the PUT is signed with the file's SHA-256 (`x-amz-content-sha256`) and sends `Content-MD5`; the server refuses a body that does not match; HTTP 200 required |
+| object landed | `HEAD` size must equal the encrypted size |
+| set complete | the HMAC-signed `manifest.json` is written last, only after every database passed |
+| plaintext gone | the plain dump is deleted right after encryption; the run directory is removed in `finally`, also on failure; step e removes the volume (covers a killed run) |
+
+The full read-back of the remote objects (download, sha256, decrypt, restore, compare) is the restore test, step 4. Until it passes, the backup counts as written but not proven restorable.
+
 **Evidence:**
 - `exit=0`, and the last line of `/root/backup-once.log` is `BACKUP OK`. That JSON holds the stamp, database names, bytes, rows and times, never a secret: the code never echoes the URL or the key, and errors are redacted. The owner pastes that line and any `error`/`warn` lines. `backup status not recorded` is expected (see above).
 - Every database is listed (trader, trader_a, trader_a_testnet, trader_gc, trader_ts, dash_*, …).
 - [agent, read-only] before/after: `vps_docker_list` shows the dailybot containers unchanged (same ids, up times, images, healthy). The engines keep ticking (logs). No `DATA_STALE`.
-- [OWNER] in the B2 panel: objects under `<prefix>/<stamp>/`, with `manifest.json` written last.
+- [OWNER] in the B2 panel: objects under `<prefix>/<stamp>/` (one `.dump.enc` per database and `manifest.json`), and on one of them the Object Lock retention date (about 35 days ahead).
+- [agent, read-only] the 3.0 snapshot again: same container ids, up times growing, nothing restarted, recreated or stopped.
 
 Option (b) (a `backup-once` compose service with `COMPOSE_PROFILES`) is dropped: it needs a compose change on the VPS.
 
