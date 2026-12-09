@@ -18,6 +18,9 @@ CONSTRAINTS (verbatim / binding):
 - Owner granted `mcp__hostinger__execute` (read-only VPS checks are fine; mutations still need per-action approval).
 
 ## Latest (2026-12-09 ~07:45 UTC)
+- 2026-12-09: B-1 (a) approved; one-shot backup runbook = docker run of 8eff1df (BACKUP_RESTORE_TEST_PLAN §3). Waiting for owner B2 setup + run.
+- 2026-12-09: GC compose + login MERGED (main 8eff1df, CI green, image sha256:ba42372…). Candidate GC_IMAGE_TAG = 8eff1df60862a3c53c853a077b2a16ca9a39e446. Not deployed. Rule: push only after a separately checked green local suite (Postgres must be running: `service postgresql start`).
+- 2026-12-09 08:43 daily report: TAMAM, no new closes, recon residual 0; VPS traefik is `traefik:latest` (GC plan P7).
 - 2026-12-09: final review fixes 1e6f039, CI green (traefik e2e passed). Branch ready for owner merge approval; NOT merged, no VPS action.
 - 2026-12-09: dashboard/traefik e2e in CI green on 379e143 (real traefik, old image never routed); restore-test compose fixed + isolation test; docs/BACKUP_RESTORE_TEST_PLAN.md. Final security review running. NOT merged; no VPS action.
 - 2026-12-09: D4 MERGED (main 5fb4356, CI green, image sha256:0531356d…). Branch: GC_IMAGE_TAG compose + dashboard login + 401 healthcheck, security-reviewed, NOT merged. Waiting for owner merge approval. No VPS/compose/Hostinger action; IMAGE_TAG on the VPS still 57591eb (owner to verify).

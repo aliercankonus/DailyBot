@@ -6,6 +6,7 @@
 //   5. upload, then HEAD proves the object landed whole.
 // A signed manifest (sha256 of plain and encrypted files, sizes, row counts) is uploaded last, so a
 // manifest only exists for a complete set. Credentials go to child processes through PG* env, never argv.
+import { parse as parseConnectionString } from "pg-connection-string";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -30,18 +31,23 @@ export interface SignedManifest { body: string; sig: string }
 
 /** PG* environment for pg_dump / pg_restore / psql from a connection URL (the password never appears in argv). */
 export function pgEnv(url: string, database?: string): NodeJS.ProcessEnv {
-  const u = new URL(url);
-  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, PGHOST: u.hostname, PGPORT: u.port || "5432", PGUSER: decodeURIComponent(u.username), PGDATABASE: database ?? decodeURIComponent(u.pathname.slice(1)) };
-  if (u.password) env.PGPASSWORD = decodeURIComponent(u.password);
-  const ssl = u.searchParams.get("sslmode");
+  // node-postgres's own parser, so pg_dump/pg_restore always get exactly the credentials the
+  // node-postgres connections of the same run use (a raw "%" in a password once differed, 2026-12-09).
+  const c = parseConnectionString(url);
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, PGHOST: c.host ?? "localhost", PGPORT: c.port || "5432", PGUSER: c.user ?? "", PGDATABASE: database ?? c.database ?? "" };
+  if (c.password) env.PGPASSWORD = c.password;
+  const ssl = (c as { sslmode?: string }).sslmode;
   if (ssl) env.PGSSLMODE = ssl;
   return env;
 }
 
+/** Same URL with another database. Only the path is replaced: the authority (user, password, host)
+ *  is kept byte for byte, because re-serializing it (new URL) re-encodes a raw password and, with a raw
+ *  '%' that is not an escape, node-postgres then reads a different password (CI found this). */
 export function withDb(url: string, database: string): string {
-  const u = new URL(url);
-  u.pathname = `/${database}`;
-  return u.toString();
+  const m = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)(?:\/[^?#]*)?(.*)$/is.exec(url);
+  if (!m) throw new Error("withDb: not a postgres URL");
+  return `${m[1]}/${encodeURIComponent(database)}${m[2]}`;
 }
 
 /** Runs a client tool; rejects with its exit code and the last stderr lines (stderr carries no secrets: they are in env). */

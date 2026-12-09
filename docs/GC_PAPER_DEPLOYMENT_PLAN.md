@@ -20,6 +20,7 @@ change on the VPS, or deploy.
 | P4 | Owner decisions D-1, D-2, D-3 below are made | **DONE** (2026-12-09) |
 | P5 | Dashboard login restored and tested | Done on branch (2702ccb), security review pending; not merged |
 | P6 | `DASHBOARD_PASSWORD` in the hPanel env is ≥ 16 random characters | Owner check (it was left in the env on 12-06; length unknown to the agent) |
+| P7 | VPS traefik: the `traefik` project runs `traefik:latest` (unpinned; seen read-only 2026-12-09). The SEC-DASH-01 guard relies on its docker provider skipping unhealthy containers (default in v2/v3; CI proves it on v3.1.2). Owner checks the running version in hPanel; pinning traefik is a separate VPS change (approval) | Open |
 
 ## 1. Current image and rollback point
 
