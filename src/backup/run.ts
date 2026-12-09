@@ -86,9 +86,11 @@ export interface WorkLock { release(): Promise<void> }
  * fails at once instead of deleting the first run's files. A PostgreSQL session lock is released
  * by the server when the holder dies, so a crash never leaves a stale lock behind.
  */
-export async function lockWorkDir(url: string, workDir: string): Promise<WorkLock> {
-  const c = new pg.Client({ connectionString: url });
-  c.on("error", () => {}); // a dropped connection releases the lock; the run's own steps then fail on their own connections
+export async function lockWorkDir(url: string, workDir: string, log: (msg: string, data?: object) => void = () => {}): Promise<WorkLock> {
+  const c = new pg.Client({ connectionString: url, keepAlive: true }); // idle for the whole run: keep the socket alive
+  // A dropped connection releases the lock; the run's own steps then fail on their own connections.
+  // Say so, so a later ENOENT from a second run's sweep is not a mystery (review D4 S1-03).
+  c.on("error", (e) => log("work-directory lock connection lost; the lock is no longer held", { workDir: resolve(workDir), error: String(e) }));
   await c.connect();
   const args = [WORK_LOCK_CLASS, workLockKey(workDir)];
   try {
@@ -140,7 +142,7 @@ export async function backupAll(o: BackupOpts): Promise<Manifest> {
   const stamp = stampOf(now);
   const bin = o.bin ?? { pgDump: "pg_dump", pgRestore: "pg_restore" };
   const log = o.log ?? (() => {});
-  const lock = await lockWorkDir(o.databaseUrl, o.workDir);
+  const lock = await lockWorkDir(o.databaseUrl, o.workDir, log);
   try {
     return await backupLocked(o, stamp, now, bin, log);
   } finally {

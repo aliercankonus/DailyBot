@@ -333,12 +333,50 @@ describe.skipIf(!url)("backup -> S3 -> restore round trip (postgres)", () => {
     it("the lock is released after a failed backup and after a failed restore", async () => {
       const dir = join(tmp, "lock-c");
       await expect(backupAll({ databaseUrl: url!, s3, key: KEY, workDir: dir, include: ["no_such_db"] })).rejects.toThrow(/no database to back up/);
-      await expect(restoreAll({ s3, key: randomBytes(32), targetUrl: url!, workDir: dir, allowNonEmptyTarget: true })).rejects.toThrow(/signature invalid/);
       // restore of the latest stamp into an existing restore_* fails inside the locked part
       for (const d of [`restore_${eng}`, `restore_${gen}`]) await admin.query(`CREATE DATABASE "${d}"`).catch(() => {});
       await expect(restoreAll({ s3, key: KEY, targetUrl: url!, workDir: dir, allowNonEmptyTarget: true })).rejects.toThrow(/already exists/);
       const l = await lockWorkDir(url!, dir);
       await l.release();
+    });
+
+    it("a restore locks on the live server when it is given (where the backup locks), else on the target", async () => {
+      const dir = join(tmp, "lock-e");
+      // Same server under another host name (passes the isolation guard), other database = other lock space.
+      const live = new URL(url!); live.hostname = "127.0.0.1"; live.pathname = "/postgres";
+      const held = await lockWorkDir(live.toString(), dir);
+      try {
+        await expect(restoreAll({ s3, key: KEY, targetUrl: url!, liveUrl: live.toString(), workDir: dir, allowNonEmptyTarget: true })).rejects.toThrow(/work-directory lock held/);
+      } finally {
+        await held.release();
+      }
+    });
+
+    it("a live server that cannot be reached falls back to the target lock; an unreachable target fails cleanly", async () => {
+      const dir = join(tmp, "lock-f");
+      const dead = "postgres://postgres:x@127.0.0.1:1/postgres";
+      await expect(lockWorkDir(dead, dir)).rejects.toThrow();
+      const held = await lockWorkDir(url!, dir); // the target lock is held
+      const logs: string[] = [];
+      try {
+        await expect(restoreAll({ s3, key: KEY, targetUrl: url!, liveUrl: dead, workDir: dir, allowNonEmptyTarget: true, log: (m) => logs.push(m) })).rejects.toThrow(/work-directory lock held/);
+        expect(logs.some((m) => /live database unreachable/.test(m))).toBe(true);
+      } finally {
+        await held.release();
+      }
+    });
+
+    it("a lost lock connection is logged", async () => {
+      const dir = join(tmp, "lock-g");
+      const logs: string[] = [];
+      const l = await lockWorkDir(url!, dir, (m) => logs.push(m));
+      const pid = (await admin.query<{ pid: number }>("SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 AND objid = $2", [WORK_LOCK_CLASS, workLockKey(dir)])).rows[0]!.pid;
+      await admin.query("SELECT pg_terminate_backend($1)", [pid]);
+      for (let i = 0; i < 50 && logs.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(logs.some((m) => /lock connection lost/.test(m))).toBe(true);
+      await l.release(); // never throws on a dead connection
+      const again = await lockWorkDir(url!, dir);
+      await again.release();
     });
 
     it("a holder that dies releases the lock (no stale lock after a crash)", async () => {

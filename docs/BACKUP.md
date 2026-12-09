@@ -210,6 +210,17 @@ container while the daily backup is mid-dump) fails at once with "work-directory
 the first run's files alone; the daily service retries in an hour. The server drops the lock when the
 holder's connection or process dies, so a crash never leaves a stale lock.
 
+Limits (security review of D4, all minor):
+- The lock lives on one PostgreSQL server and is keyed on the path string. A restore that shares the
+  backup's volume must keep `DATABASE_URL` set (as `docker exec backup ... --restore` does) and use the
+  same mount path (`/data`). The restore-test project has its own volume, so it is not affected.
+- If the live server is unreachable during a restore, the lock is taken on the restore target instead
+  (no backup can run against a dead live server). The disaster restore on a new server does not set
+  `DATABASE_URL` and locks on the target anyway.
+- If the lock connection drops mid-run, the run logs "work-directory lock connection lost" and carries
+  on. The worst case is that a second run sweeps the first one's files: the first run then fails
+  (nothing half-made is uploaded, because the signed manifest is written last) and retries in an hour.
+
 ## Verification so far
 
 Local tests, 2026-12-03, on PostgreSQL 16: `test/backup.test.ts` has 14 tests and the full suite passes (573 tests). They cover:
