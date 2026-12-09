@@ -49,29 +49,54 @@ still succeeds (the error is caught). It uploads encrypted dumps to B2, nothing 
 - [OWNER] B2 panel: bucket Object Lock **enabled** with default retention 35 days (mode recorded); the application key's capabilities are list/read/write files and **no deleteFiles**; two independent off-VPS copies of `BACKUP_KEY` exist.
 - Timing: not at minutes :58–:05 of an hour (GC acts at each 1h close, A/TS at 4h closes), not near 02:17 UTC.
 
-**[OWNER] VPS terminal (hPanel browser terminal or SSH), as root. Values are never shown or sent to the agent:**
+**[OWNER] VPS terminal, as root, after the owner's operation approval.** The steps are one tested
+script, `deploy/backup-once.sh` (owner review 2026-12-09: pipefail and an explicit exit code, the
+live URL without re-encoding, cleanup split by outcome):
 ```sh
 # a) the two backup values in a root-only file (BACKUP_S3_URL=..., BACKUP_KEY=... ; docs/BACKUP.md Storage)
 install -m 600 /dev/null /root/dailybot-backup.env && nano /root/dailybot-backup.env
-# b) the live project's network and env file exist (names only, no values)
-docker network ls --format '{{.Name}}' | grep -x dailybot_default
-ls /docker/dailybot/.env
-# c) DATABASE_URL in a second root-only file, built from the project env (not on the command line)
-( umask 077; printf 'DATABASE_URL=postgres://trader:%s@db:5432/trader\n' \
-    "$(grep -m1 '^POSTGRES_PASSWORD=' /docker/dailybot/.env | cut -d= -f2-)" > /root/dailybot-db.env )
-#    (if the value in .env is wrapped in quotes, remove them in /root/dailybot-db.env)
-# d) the one-shot backup with the merged, CI-tested image
-docker run --rm --name dailybot-backup-once \
-  --network dailybot_default --read-only --tmpfs /tmp --memory 256m \
-  --cap-drop ALL --security-opt no-new-privileges:true \
-  -v dailybot-backup-once:/data \
-  --env-file /root/dailybot-db.env --env-file /root/dailybot-backup.env \
-  ghcr.io/aliercankonus/dailybot:8eff1df60862a3c53c853a077b2a16ca9a39e446 \
-  node dist/cli/backup.js --once 2>&1 | tee /root/backup-once.log
-echo "exit=${PIPESTATUS[0]}"
-# e) clean up: the DB file and the temporary work volume (the backup env file is kept for step 4)
-rm -f /root/dailybot-db.env && docker volume rm dailybot-backup-once
+# b) the script, from the reviewed commit (or pasted with nano), checked against the sha256 the agent reports
+sha256sum /root/backup-once.sh
+# c) run it
+bash /root/backup-once.sh; echo "exit=$?"
 ```
+What the script does, in order. Every check that fails stops it before any container runs (exit 2):
+1. `/root/dailybot-backup.env` exists, is mode 600 and has both lines; the `dailybot_default` network exists.
+2. **Database URL:** taken with `docker inspect` from the running `dailybot-engine-st-1` (its
+   `REGISTRY_DATABASE_URL`). That is exactly the string production connects with today, so the
+   password is not re-encoded or re-parsed from `.env`. It is written to a mode-600 file and removed on exit (trap).
+3. **Preflight, read-only:** one container connects with node-postgres and runs `pg_dump --schema-only` to
+   `/dev/null` through `pgEnv`, the same two code paths the backup uses. This is the check with the real production
+   password, on the VPS, before anything else. On failure: exit 1, no volume, no backup.
+4. **Backup:** `backup.js --once` with a new work volume `dailybot-backup-once-<time>`. The exit code is taken with
+   `pipefail` (tee cannot hide it) and written to the log.
+5. **Cleanup by outcome:**
+   - exit 0 **and** a `BACKUP OK` line: the volume is removed;
+   - anything else (including `BACKUP OK` with a non-zero exit): the volume and the log are **kept** for inspection,
+     and the script prints both names. The volume can hold an unencrypted partial dump: remove it after inspection.
+   - The database-URL file is removed in every case.
+6. Nothing secret is printed or put on a command line: values travel only in `--env-file` files.
+
+**Tests of the script** (the same file the owner runs):
+- `test/backupOnce.test.ts`: a stubbed `docker` covers success, backup failure, `BACKUP OK` with a non-zero exit,
+  exit 0 without `BACKUP OK`, preflight failure and four bad inputs. No secret appears in argv or the log.
+  7 deliberate breakages of the script (pipefail, trap, exit-code check, cleanup, umask, mode check) are all caught.
+- CI image-check `test/e2e/backup-once-ci.sh`: the real script, the image built from the commit, a real
+  PostgreSQL and a fake S3. The URL is written raw, as compose does, for a **read-only role**
+  (`pg_read_all_data`), with the password `Pa@ss:w0rd+=&!~*$x pct%zz`. It covers success (status row not
+  recorded, because the role cannot write), backup failure (evidence kept) and a wrong password (preflight stops it).
+- `test/backupDbUrl.test.ts` (PostgreSQL): 15 passwords with `@ : + = & ! $ ; space ' " \ % # / ? [] {}` and
+  Unicode. node-postgres, pg_dump and the per-database URLs never disagree, and a percent-encoded URL always
+  works. **Found and fixed:** a raw `%` not followed by two hex digits let node-postgres connect while pg_dump
+  failed. `pgEnv` now uses node-postgres's own parser (`pg-connection-string`, the same version, now a pinned
+  direct dependency). That fix is **not in image 8eff1df**. With 8eff1df such a password would stop at the
+  preflight, so nothing breaks, but the backup could not run. Recommended: merge the fix and set `IMAGE` in the
+  script to the new main sha (needs a merge approval).
+
+**Read-only database user (recommended, separate approval):** the backup only needs to read. A
+dedicated role (`CREATE ROLE ... LOGIN; GRANT pg_read_all_data`) would take the write privilege away from the
+backup. The CI run proves that such a role works. Creating it on the live server is a production change, so
+the first run uses the existing `trader` URL.
 
 **What "BACKUP OK" proves (code: src/backup/run.ts `backupLocked`; any failed check throws, nothing later runs and no manifest is written):**
 | Check | How |
@@ -87,7 +112,7 @@ rm -f /root/dailybot-db.env && docker volume rm dailybot-backup-once
 The full read-back of the remote objects (download, sha256, decrypt, restore, compare) is the restore test, step 4. Until it passes, the backup counts as written but not proven restorable.
 
 **Evidence:**
-- `exit=0`, and the last line of `/root/backup-once.log` is `BACKUP OK`. That JSON holds the stamp, database names, bytes, rows and times, never a secret: the code never echoes the URL or the key, and errors are redacted. The owner pastes that line and any `error`/`warn` lines. `backup status not recorded` is expected (see above).
+- `exit=0`, and the log `/root/backup-once-<time>.log` ends with `RESULT: BACKUP OK`, after a `BACKUP OK` JSON line. That JSON holds the stamp, database names, bytes, rows and times, never a secret: the code never echoes the URL or the key, and errors are redacted. The owner pastes that line and any `error`/`warn` lines. `backup status not recorded` is expected (see above).
 - Every database is listed (trader, trader_a, trader_a_testnet, trader_gc, trader_ts, dash_*, …).
 - [agent, read-only] before/after: `vps_docker_list` shows the dailybot containers unchanged (same ids, up times, images, healthy). The engines keep ticking (logs). No `DATA_STALE`.
 - [OWNER] in the B2 panel: objects under `<prefix>/<stamp>/` (one `.dump.enc` per database and `manifest.json`), and on one of them the Object Lock retention date (about 35 days ahead).
