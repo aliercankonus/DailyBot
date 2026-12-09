@@ -89,9 +89,11 @@ What the script does, in order. Every check that fails stops it before any conta
   Unicode. node-postgres, pg_dump and the per-database URLs never disagree, and a percent-encoded URL always
   works. **Found and fixed:** a raw `%` not followed by two hex digits let node-postgres connect while pg_dump
   failed. `pgEnv` now uses node-postgres's own parser (`pg-connection-string`, the same version, now a pinned
-  direct dependency). That fix is **not in image 8eff1df**. With 8eff1df such a password would stop at the
-  preflight, so nothing breaks, but the backup could not run. Recommended: merge the fix and set `IMAGE` in the
-  script to the new main sha (needs a merge approval).
+  direct dependency). CI then found a second case: `withDb` re-serialized the URL and changed a raw password holding
+  `%zz` together with `: = space`; it now replaces only the path (`test/backupWithDb.test.ts`). Both fixes are
+  in main **a5f43a5** (owner merge approval 2026-12-09, main CI green). **Image for the backup:**
+  `ghcr.io/aliercankonus/dailybot:a5f43a502944460ef007c35f92f36c75a7751df6@sha256:5b826f9a96fea8e9252f7c97af915cbfd9bea52d9503b6f358ff53747d30b8fc`
+  (pinned by digest in the script). **Do not use 8eff1df for the backup:** it lacks both fixes.
 
 **Read-only database user (recommended, separate approval):** the backup only needs to read. A
 dedicated role (`CREATE ROLE ... LOGIN; GRANT pg_read_all_data`) would take the write privilege away from the
@@ -123,7 +125,7 @@ Option (b) (a `backup-once` compose service with `COMPOSE_PROFILES`) is dropped:
 ## 4. Isolated restore test [APPROVAL]
 
 [OWNER] A separate hPanel Docker project `dailybot-restore-test` from `docker-compose.restore-test.yml` (main), with:
-- `IMAGE_TAG` = the same sha as the backup image;
+- `IMAGE_TAG` = the same sha as the backup image (a5f43a502944460ef007c35f92f36c75a7751df6);
 - `BACKUP_S3_URL`;
 - `BACKUP_KEY` **taken from the password-manager copy, not from the VPS**. This proves that the stored key is the right one.
 

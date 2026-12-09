@@ -15,7 +15,8 @@
 # - Prints no secret: values travel only in root-only env files (--env-file), never in argv.
 set -u -o pipefail
 
-IMAGE=${IMAGE:-ghcr.io/aliercankonus/dailybot:8eff1df60862a3c53c853a077b2a16ca9a39e446}
+# Image: main a5f43a5 (backup fixes merged 2026-12-09), pinned by digest so a re-pushed tag cannot change it.
+IMAGE=${IMAGE:-ghcr.io/aliercankonus/dailybot:a5f43a502944460ef007c35f92f36c75a7751df6@sha256:5b826f9a96fea8e9252f7c97af915cbfd9bea52d9503b6f358ff53747d30b8fc}
 NET=${NET:-dailybot_default}
 SRC=${SRC:-dailybot-engine-st-1} # running GC engine: REGISTRY_DATABASE_URL = live main-database URL
 DIR=${BK_DIR:-/root}
