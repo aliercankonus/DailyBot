@@ -13,7 +13,7 @@ import { decryptFile, encryptFile, hashFile, MAGIC, parseKey, sha256File } from 
 import { assertIsolatedTarget, checkRestoreClient, latestStamp, parseManifest, restoreAll } from "../src/backup/restore.js";
 import { compareFacts, fixFormats, healthChecks, readFacts } from "../src/backup/verify.js";
 import { signManifest } from "../src/backup/crypto.js";
-import { backupAll, msUntil, pgEnv, withDb } from "../src/backup/run.js";
+import { backupAll, lockWorkDir, msUntil, pgEnv, WORK_LOCK_CLASS, withDb, workLockKey } from "../src/backup/run.js";
 import { parseS3Url, S3, signV4 } from "../src/backup/s3.js";
 
 const KEY = randomBytes(32);
@@ -300,5 +300,108 @@ describe.skipIf(!url)("backup -> S3 -> restore round trip (postgres)", () => {
     objects.set(mkey, Buffer.from(latest));
 
     await expect(restoreAll({ s3, key: randomBytes(32), targetUrl: url!, workDir: work(), allowNonEmptyTarget: true })).rejects.toThrow(/signature invalid/);
+  });
+  describe("work-directory lock (review D4)", () => {
+    const plant = async (dir: string) => {
+      await mkdir(join(dir, "run-inflight"), { recursive: true });
+      await writeFile(join(dir, "run-inflight", "x.dump"), "another run's file");
+      return join(dir, "run-inflight", "x.dump");
+    };
+
+    it("a second run on the same directory fails at once and never deletes the first run's files", async () => {
+      const dir = join(tmp, "lock-a");
+      const held = await lockWorkDir(url!, dir);
+      try {
+        const file = await plant(dir);
+        await expect(lockWorkDir(url!, dir)).rejects.toThrow(/work-directory lock held/);
+        await expect(backupAll({ databaseUrl: url!, s3, key: KEY, workDir: dir, include: [eng] })).rejects.toThrow(/work-directory lock held/);
+        await expect(restoreAll({ s3, key: KEY, targetUrl: url!, workDir: dir, allowNonEmptyTarget: true })).rejects.toThrow(/work-directory lock held/);
+        expect(await readFile(file, "utf8")).toBe("another run's file"); // nothing swept
+        expect(existsSync(join(dir, "run-inflight"))).toBe(true);
+        // A different directory is a different lock.
+        const other = await lockWorkDir(url!, join(tmp, "lock-b"));
+        await other.release();
+      } finally {
+        await held.release();
+      }
+      // Released: the next run gets the lock and sweeps the leftover.
+      const m = await backupAll({ databaseUrl: url!, s3, key: KEY, workDir: dir, include: [gen] });
+      expect(m.databases.map((d) => d.name)).toEqual([gen]);
+      expect(existsSync(join(dir, "run-inflight"))).toBe(false);
+    });
+
+    it("the lock is released after a failed backup and after a failed restore", async () => {
+      const dir = join(tmp, "lock-c");
+      await expect(backupAll({ databaseUrl: url!, s3, key: KEY, workDir: dir, include: ["no_such_db"] })).rejects.toThrow(/no database to back up/);
+      // restore of the latest stamp into an existing restore_* fails inside the locked part
+      for (const d of [`restore_${eng}`, `restore_${gen}`]) await admin.query(`CREATE DATABASE "${d}"`).catch(() => {});
+      await expect(restoreAll({ s3, key: KEY, targetUrl: url!, workDir: dir, allowNonEmptyTarget: true })).rejects.toThrow(/already exists/);
+      const l = await lockWorkDir(url!, dir);
+      await l.release();
+    });
+
+    it("a restore locks on the live server when it is given (where the backup locks), else on the target", async () => {
+      const dir = join(tmp, "lock-e");
+      // Same server under another host name (passes the isolation guard), other database = other lock space.
+      const live = new URL(url!); live.hostname = "127.0.0.1"; live.pathname = "/postgres";
+      const held = await lockWorkDir(live.toString(), dir);
+      try {
+        await expect(restoreAll({ s3, key: KEY, targetUrl: url!, liveUrl: live.toString(), workDir: dir, allowNonEmptyTarget: true })).rejects.toThrow(/work-directory lock held/);
+      } finally {
+        await held.release();
+      }
+    });
+
+    it("a live server that cannot be reached falls back to the target lock; an unreachable target fails cleanly", async () => {
+      const dir = join(tmp, "lock-f");
+      const dead = "postgres://postgres:x@127.0.0.1:1/postgres";
+      await expect(lockWorkDir(dead, dir)).rejects.toThrow();
+      const held = await lockWorkDir(url!, dir); // the target lock is held
+      const logs: string[] = [];
+      try {
+        await expect(restoreAll({ s3, key: KEY, targetUrl: url!, liveUrl: dead, workDir: dir, allowNonEmptyTarget: true, log: (m) => logs.push(m) })).rejects.toThrow(/work-directory lock held/);
+        expect(logs.some((m) => /live database unreachable/.test(m))).toBe(true);
+      } finally {
+        await held.release();
+      }
+    });
+
+    it("a lost lock connection is logged", async () => {
+      const dir = join(tmp, "lock-g");
+      const logs: string[] = [];
+      const l = await lockWorkDir(url!, dir, (m) => logs.push(m));
+      const pid = (await admin.query<{ pid: number }>("SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 AND objid = $2", [WORK_LOCK_CLASS, workLockKey(dir)])).rows[0]!.pid;
+      await admin.query("SELECT pg_terminate_backend($1)", [pid]);
+      for (let i = 0; i < 50 && logs.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(logs.some((m) => /lock connection lost/.test(m))).toBe(true);
+      await l.release(); // never throws on a dead connection
+      const again = await lockWorkDir(url!, dir);
+      await again.release();
+    });
+
+    it("a holder that dies releases the lock (no stale lock after a crash)", async () => {
+      const dir = join(tmp, "lock-d");
+      const holder = new pg.Client({ connectionString: url });
+      holder.on("error", () => {});
+      await holder.connect();
+      await holder.query("SELECT pg_advisory_lock($1, $2)", [WORK_LOCK_CLASS, workLockKey(dir)]);
+      const pid = (await holder.query<{ p: number }>("SELECT pg_backend_pid() AS p")).rows[0]!.p;
+      await expect(lockWorkDir(url!, dir)).rejects.toThrow(/work-directory lock held/);
+      await admin.query("SELECT pg_terminate_backend($1)", [pid]); // the process holding it is killed
+      await holder.end().catch(() => {});
+      for (let i = 0; i < 50; i++) {
+        if ((await admin.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1", [pid])).rowCount === 0) break;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const l = await lockWorkDir(url!, dir);
+      await l.release();
+    });
+
+    it("the lock key is per directory and stable", () => {
+      expect(workLockKey("/data")).toBe(workLockKey("/data/"));
+      expect(workLockKey("/data")).not.toBe(workLockKey("/data2"));
+      expect(workLockKey("/data")).toBeGreaterThanOrEqual(0);
+      expect(workLockKey("/data")).toBeLessThanOrEqual(0x7fffffff);
+    });
   });
 });

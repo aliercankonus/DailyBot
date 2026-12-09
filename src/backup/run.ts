@@ -7,8 +7,9 @@
 // A signed manifest (sha256 of plain and encrypted files, sizes, row counts) is uploaded last, so a
 // manifest only exists for a complete set. Credentials go to child processes through PG* env, never argv.
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import pg from "pg";
 import { decryptFile, encryptFile, hashFile, signManifest } from "./crypto.js";
 import { type DbFacts, fixFormats, readFacts } from "./verify.js";
@@ -69,7 +70,48 @@ export async function listDatabases(client: pg.ClientBase): Promise<string[]> {
   return names;
 }
 
-/** Removes work directories a killed run left behind (they can hold unencrypted dumps). */
+/** Advisory-lock class of the work-directory lock (the engine single-instance lock is 727_001). */
+export const WORK_LOCK_CLASS = 727_101;
+/** Second advisory-lock key: a stable 31-bit hash of the work directory path (one lock per directory). */
+export function workLockKey(workDir: string): number {
+  return createHash("sha256").update(resolve(workDir)).digest().readUInt32BE(0) & 0x7fffffff;
+}
+
+export interface WorkLock { release(): Promise<void> }
+
+/**
+ * Exclusive lock on a work directory (review D4), held on its own connection for a whole backup or
+ * restore, and taken BEFORE the directory is swept: a second run on the same directory (a manual
+ * `--once`/`--restore` while the daily backup is mid-dump, another container on the same volume)
+ * fails at once instead of deleting the first run's files. A PostgreSQL session lock is released
+ * by the server when the holder dies, so a crash never leaves a stale lock behind.
+ */
+export async function lockWorkDir(url: string, workDir: string, log: (msg: string, data?: object) => void = () => {}): Promise<WorkLock> {
+  const c = new pg.Client({ connectionString: url, keepAlive: true }); // idle for the whole run: keep the socket alive
+  // A dropped connection releases the lock; the run's own steps then fail on their own connections.
+  // Say so, so a later ENOENT from a second run's sweep is not a mystery (review D4 S1-03).
+  c.on("error", (e) => log("work-directory lock connection lost; the lock is no longer held", { workDir: resolve(workDir), error: String(e) }));
+  await c.connect();
+  const args = [WORK_LOCK_CLASS, workLockKey(workDir)];
+  try {
+    const ok = (await c.query<{ ok: boolean }>("SELECT pg_try_advisory_lock($1, $2) AS ok", args)).rows[0]!.ok;
+    if (!ok) throw new Error(`another backup or restore is using ${resolve(workDir)} (work-directory lock held); its files were not touched`);
+  } catch (e) {
+    await c.end().catch(() => {});
+    throw e;
+  }
+  return {
+    release: async () => {
+      await c.query("SELECT pg_advisory_unlock($1, $2)", args).catch(() => {});
+      await c.end().catch(() => {});
+    },
+  };
+}
+
+/**
+ * Removes work directories a killed run left behind (they can hold unencrypted dumps). Call it only
+ * while holding lockWorkDir for the same directory.
+ */
 export async function sweepWorkDir(workDir: string): Promise<void> {
   await mkdir(workDir, { recursive: true, mode: 0o700 });
   for (const e of await readdir(workDir)) if (/^(run|restore)-/.test(e)) await rm(join(workDir, e), { recursive: true, force: true });
@@ -100,6 +142,15 @@ export async function backupAll(o: BackupOpts): Promise<Manifest> {
   const stamp = stampOf(now);
   const bin = o.bin ?? { pgDump: "pg_dump", pgRestore: "pg_restore" };
   const log = o.log ?? (() => {});
+  const lock = await lockWorkDir(o.databaseUrl, o.workDir, log);
+  try {
+    return await backupLocked(o, stamp, now, bin, log);
+  } finally {
+    await lock.release();
+  }
+}
+
+async function backupLocked(o: BackupOpts, stamp: string, now: Date, bin: { pgDump: string; pgRestore: string }, log: (msg: string, data?: object) => void): Promise<Manifest> {
   await sweepWorkDir(o.workDir);
   const dir = await mkdtemp(join(o.workDir, "run-"));
   const admin = new pg.Client({ connectionString: o.databaseUrl });
