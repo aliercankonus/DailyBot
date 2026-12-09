@@ -17,7 +17,8 @@ CONSTRAINTS (verbatim / binding):
 - Reply in Turkish, short and plain. Branch `claude/handoff-continuation-4dg4ec` only. No model IDs in commits. Trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` + `Claude-Session: https://claude.ai/code/session_01RG8CDuBMqgAZoTr52bLSbw`.
 - Owner granted `mcp__hostinger__execute` (read-only VPS checks are fine; mutations still need per-action approval).
 
-## Latest (2026-12-08 ~23:10 UTC CI)
+## Latest (2026-12-09 ~07:45 UTC)
+- D3 fix merged: main 724978d, CI green, image :main/:724978d = sha256:9b2c09b4...a72. :main is NEW code now; VPS compose still defaults to :main: NO Update/recreate. Live 57591eb. Next: GC paper plan (plan only; D4 before deploy).
 - Main CI on 3ad2a45: image build FAILED (D3). Fix ready on the branch (82a332d + 91cb1c3, branch CI green). Waiting for the owner's approval to merge the fix to main. GC paper plan only after main CI is green.
 - MERGED to main: 3ad2a451dbb0991503ef1e290af8299d429bd129 (owner approval). Main tests: 676 passed + 3 expected fail, typecheck clean. NOT deployed; live on 57591eb. Next: GC paper deployment evaluation (separate approval). D4 must be fixed before any deploy that includes the backup service.
 - D1 closed in the repo (b4a4b5d, IMAGE_TAG required). Live containers verified on :57591ebd... (read-only). Merge prepared, NOT done; waiting for the owner's final merge approval. Plan: merge --no-ff into main, typecheck and tests on main, record the merge SHA. Post-merge CI pushes ghcr :main/:sha (not a deploy). r0-export and r0-probe untouched.
