@@ -12,7 +12,8 @@ const hasCompose = (() => {
 })();
 type Svc = { image: string; environment?: Record<string, string>; volumes?: { type: string; source?: string; target: string }[]; ports?: unknown[]; networks?: Record<string, unknown>; network_mode?: string; tmpfs?: string[] };
 function config(env: Record<string, string>) {
-  const r = spawnSync("docker", ["compose", "-p", "dailybot-restore-test", "-f", FILE, "config", "--format", "json"], {
+  // No -p: the file itself must fix the project name (SEC-FIN-04).
+  const r = spawnSync("docker", ["compose", "-f", FILE, "config", "--format", "json"], {
     env: { PATH: process.env.PATH ?? "", ...env }, encoding: "utf8",
   });
   return { status: r.status, err: r.stderr, cfg: r.status === 0 ? JSON.parse(r.stdout) as { services: Record<string, Svc>; volumes?: Record<string, { external?: boolean; name?: string }>; networks?: Record<string, { external?: boolean; name?: string }> } : undefined };
@@ -27,6 +28,7 @@ describe("isolated restore-test compose", () => {
     expect(text).not.toMatch(/^\s*DATABASE_URL:/m);
     expect(text).not.toMatch(/external:\s*true/);
     expect(text).not.toMatch(/network_mode/);
+    expect(text).toMatch(/^name: dailybot-restore-test$/m); // never the live "dailybot" project, whatever the folder
   });
 
   it.skipIf(!hasCompose)("refuses to start without IMAGE_TAG, BACKUP_S3_URL or BACKUP_KEY", () => {

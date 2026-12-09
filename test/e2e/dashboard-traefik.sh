@@ -13,13 +13,18 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 OLD=57591ebd940b0f2bd24e06b3abda80963b2af68b
-TRAEFIK=traefik:v3.1.2
-CURL=curlimages/curl:8.10.1
+# Third-party images pinned by digest (final review SEC-FIN-01): traefik gets the docker socket.
+TRAEFIK=traefik:v3.1.2@sha256:3f92eba47bd4bfda91d47b72d16fef2d7ae15db61a92b2057cf0cb389f8938f6
+CURL=curlimages/curl:8.10.1@sha256:d9b4541e214bcd85196d6e92e2753ac6d0ea699f0af5741f8c6cccbfcf00ef4b
 PW=$(openssl rand -hex 12) # 24 characters
+[ -n "${GITHUB_ACTIONS:-}" ] && echo "::add-mask::$PW"
 export POSTGRES_PASSWORD=ci API_TOKEN=ci DASHBOARD_HOST=dash.ci.test DASHBOARD_PASSWORD="$PW" IMAGE_TAG="$OLD"
 C="docker compose -p dailybot -f docker-compose.vps.yml"
 URL=https://dash.ci.test:8443
 docker tag dailybot:ci ghcr.io/aliercankonus/dailybot:ci-new
+# Pull the old image first, then drop the registry login before any third-party container runs (SEC-FIN-01).
+docker pull -q "ghcr.io/aliercankonus/dailybot:$OLD"
+docker logout ghcr.io >/dev/null 2>&1 || true
 
 code() { curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve dash.ci.test:8443:127.0.0.1 "$@" || true; }
 ctr() { $C ps -aq dashboard; }
@@ -66,7 +71,12 @@ for _ in $(seq 10); do
   got=$(code "$URL/"); [ "$got" = 200 ] && expect "not 200" 200 "short password: page must never be served"
   sleep 3
 done
-$C logs dashboard | grep -q "refusing to start without login" || expect "refusal logged" "no refusal" "short password"
+# The process itself must have exited (not merely enforced a login), SEC-FIN-03.
+for _ in $(seq 20); do st=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$(ctr)"); [ "${st%% *}" != running ] && break; sleep 0.5; done
+case "$st" in "exited 1"|"restarting 1"|"restarting "*) ;; *) expect "exited 1 / restarting" "$st" "short password: dashboard process";; esac
+expect 1 "$(docker inspect -f '{{.State.ExitCode}}' "$(ctr)")" "short password: exit code"
+[ "$(code -u "admin:$SHORT" "$URL/")" != 200 ] || expect "not 200" 200 "short password as credential"
+$C logs --since 2m dashboard | grep -q "refusing to start without login" || expect "refusal logged" "no refusal" "short password"
 if $C logs dashboard | grep -q "$SHORT"; then expect "not logged" "logged" "password value in the logs"; fi
 echo "ok: short password refused, never served, value not logged"
 
