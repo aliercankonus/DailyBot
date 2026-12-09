@@ -46,7 +46,7 @@ still succeeds (the error is caught). It uploads encrypted dumps to B2, nothing 
 
 **3.0 Before the run (mandatory):**
 - [agent, read-only] `vps_docker_list` snapshot: the 13 dailybot containers' ids, status, up time, image (9 running healthy, 4 exited one-shots), plus the last engine ticks in the logs.
-- [OWNER] B2 panel: private bucket; Object Lock **enabled** with default retention 35 days (mode recorded: governance can be lifted by an account with bypass rights, compliance by nobody until the date; storage of each object is paid for the 35 days either way); the application key's capabilities are list/read/write files and **no deleteFiles**; two independent off-VPS copies of `BACKUP_KEY` exist.
+- [OWNER] B2 panel: private bucket; Object Lock **enabled** with default retention 35 days (**owner decision 2026-12-09: compliance mode**; governance can be lifted by an account with bypass rights, compliance by nobody until the date; storage of each object is paid for the 35 days either way); the application key's capabilities are list/read/write files and **no deleteFiles**; two independent off-VPS copies of `BACKUP_KEY` exist.
 - Timing: not at minutes :58–:05 of an hour (GC acts at each 1h close, A/TS at 4h closes), not near 02:17 UTC.
 
 **[OWNER] VPS terminal, as root, after the owner's operation approval.** The steps are one tested
