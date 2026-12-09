@@ -200,6 +200,16 @@ Check in the provider's panel that the chosen one offers the protection in step 
 4. With the engines stopped, rename each `restore_<db>` to `<db>`.
 5. Run migrate, start the engines, and check the reconciliation events.
 
+## One run per work directory (review D4, 2026-12-09)
+
+A backup or restore takes an exclusive lock on its work directory before it touches it: a PostgreSQL
+session advisory lock (class 727101, key = hash of the directory path) on the live server, or on the
+isolated target for a restore without `DATABASE_URL`. Only then are leftovers of killed runs swept. A
+second run on the same directory (for example a manual `--once` or `--restore` inside the backup
+container while the daily backup is mid-dump) fails at once with "work-directory lock held" and leaves
+the first run's files alone; the daily service retries in an hour. The server drops the lock when the
+holder's connection or process dies, so a crash never leaves a stale lock.
+
 ## Verification so far
 
 Local tests, 2026-12-03, on PostgreSQL 16: `test/backup.test.ts` has 14 tests and the full suite passes (573 tests). They cover:

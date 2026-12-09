@@ -7,7 +7,7 @@ import { join } from "node:path";
 import pg from "pg";
 import { decryptFile, sha256File, verifyManifest } from "./crypto.js";
 import type { Manifest, SignedManifest } from "./run.js";
-import { countTables, DB_NAME, pgEnv, run, sweepWorkDir, withDb } from "./run.js";
+import { countTables, DB_NAME, lockWorkDir, pgEnv, run, sweepWorkDir, withDb } from "./run.js";
 import { appSmoke, compareFacts, fixFormats, healthChecks, readFacts } from "./verify.js";
 import type { S3 } from "./s3.js";
 
@@ -79,6 +79,17 @@ export async function restoreAll(o: RestoreOpts): Promise<RestoreResult> {
   const t0 = clock();
   const log = o.log ?? (() => {});
   const m = parseManifest(await o.s3.getText(o.s3.key(`${o.stamp ?? (await latestStamp(o.s3))}/manifest.json`)), o.key, { now: o.now, requireFresh: !o.stamp });
+  // Work-directory lock (review D4) on the live server when known (the backup service shares the
+  // directory with it), else on the isolated target; taken before anything in the directory is touched.
+  const lock = await lockWorkDir(o.liveUrl ?? o.targetUrl, o.workDir);
+  try {
+    return await restoreLocked(o, m, clock, t0, log);
+  } finally {
+    await lock.release();
+  }
+}
+
+async function restoreLocked(o: RestoreOpts, m: Manifest, clock: () => number, t0: number, log: (msg: string, data?: object) => void): Promise<RestoreResult> {
   await sweepWorkDir(o.workDir);
   const dir = await mkdtemp(join(o.workDir, "restore-"));
   const admin = new pg.Client({ connectionString: o.targetUrl });
