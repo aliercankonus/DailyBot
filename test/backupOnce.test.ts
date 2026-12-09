@@ -40,8 +40,8 @@ function setup(opts: { mode?: number; bkenv?: string; env?: string } = {}) {
   return { dir, bin, envFile, stubLog: join(dir, "stub.log") };
 }
 
-function runScript(s: ReturnType<typeof setup>, env: Record<string, string> = {}) {
-  const r = spawnSync("bash", [SCRIPT], {
+function runScript(s: ReturnType<typeof setup>, env: Record<string, string> = {}, args: string[] = []) {
+  const r = spawnSync("bash", [SCRIPT, ...args], {
     encoding: "utf8",
     env: { PATH: `${s.bin}:${process.env.PATH}`, BK_DIR: s.dir, STUB_LOG: s.stubLog, STUB_ENV: s.envFile,
       STUB_PRE_OUT: "PREFLIGHT OK (user trader)\\n", STUB_BACKUP_OUT: '{"level":"info","msg":"BACKUP OK","stamp":"x"}\\n{"level":"error","msg":"backup status not recorded"}\\n', ...env },
@@ -74,6 +74,27 @@ describe("deploy/backup-once.sh", () => {
     expect(r.calls.match(/envfile-mode (\d+)/g)!.every((m) => m.endsWith("600"))).toBe(true); // URL file is root-only
     expect(r.dbenvLeft).toBe(false);
     noSecrets(r);
+  });
+
+  it("--preflight-only: preflight runs, no backup container, no volume, exit 0, URL file removed", () => {
+    const s = setup();
+    const r = runScript(s, {}, ["--preflight-only"]);
+    expect(r.status).toBe(0);
+    expect(r.log).toMatch(/PREFLIGHT OK \(user trader\)/);
+    expect(r.log).toMatch(/RESULT: PREFLIGHT OK; --preflight-only: no backup was started/);
+    expect(r.calls).not.toContain("backup.js");
+    expect(r.calls).not.toMatch(/-v dailybot-backup-once/);
+    expect(r.calls).not.toContain("docker volume");
+    expect(r.dbenvLeft).toBe(false);
+    noSecrets(r);
+  });
+
+  it("--preflight-only with a failing preflight: exit 1, no backup", () => {
+    const s = setup();
+    const r = runScript(s, { STUB_PRE_RC: "1", STUB_PRE_OUT: "PREFLIGHT FAILED: password authentication failed\\n" }, ["--preflight-only"]);
+    expect(r.status).toBe(1);
+    expect(r.log).toMatch(/RESULT: PREFLIGHT FAILED/);
+    expect(r.calls).not.toContain("backup.js");
   });
 
   it("backup fails (exit 1 through the tee pipeline): exit 1, volume and log KEPT, URL file removed", () => {

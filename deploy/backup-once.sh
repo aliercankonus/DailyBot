@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One-shot first backup (docs/BACKUP_RESTORE_TEST_PLAN.md §3; owner decision B-1 (a), 2026-12-09).
 # Run as root on the VPS, only with the owner's operation approval:  bash backup-once.sh
+#   bash backup-once.sh --preflight-only   runs only the read-only preflight (separate owner approval) and stops.
 #
 # - Touches no compose service: nothing is created, recreated, restarted or stopped in the
 #   dailybot project. It reads the live main-database URL from `docker inspect` of a running
@@ -65,6 +66,11 @@ rc=$?
 if [ "$rc" -ne 0 ] || ! grep -q '^PREFLIGHT OK' "$LOG"; then
   say "RESULT: PREFLIGHT FAILED (exit $rc); no backup was started, nothing to clean up; log $LOG"
   exit 1
+fi
+
+if [ "${1:-}" = "--preflight-only" ]; then
+  say "RESULT: PREFLIGHT OK; --preflight-only: no backup was started, nothing to clean up; log $LOG"
+  exit 0
 fi
 
 say "== backup --once (work volume $VOL)"
