@@ -17,7 +17,9 @@ CONSTRAINTS (verbatim / binding):
 - Reply in Turkish, short and plain. Branch `claude/handoff-continuation-4dg4ec` only. No model IDs in commits. Trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` + `Claude-Session: https://claude.ai/code/session_01RG8CDuBMqgAZoTr52bLSbw`.
 - Owner granted `mcp__hostinger__execute` (read-only VPS checks are fine; mutations still need per-action approval).
 
-## Latest (2026-12-08 ~23:30 UTC)
+## Latest (2026-12-08 ~23:10 UTC CI)
+- Main CI on 3ad2a45: image build FAILED (D3). Fix ready on the branch (82a332d + 91cb1c3, branch CI green). Waiting for the owner's approval to merge the fix to main. GC paper plan only after main CI is green.
+- MERGED to main: 3ad2a451dbb0991503ef1e290af8299d429bd129 (owner approval). Main tests: 676 passed + 3 expected fail, typecheck clean. NOT deployed; live on 57591eb. Next: GC paper deployment evaluation (separate approval). D4 must be fixed before any deploy that includes the backup service.
 - D1 closed in the repo (b4a4b5d, IMAGE_TAG required). Live containers verified on :57591ebd... (read-only). Merge prepared, NOT done; waiting for the owner's final merge approval. Plan: merge --no-ff into main, typecheck and tests on main, record the merge SHA. Post-merge CI pushes ghcr :main/:sha (not a deploy). r0-export and r0-probe untouched.
 - NOT merged: the owner asked to review the 169 earlier commits first; done (PROGRESS top entry). Manager APPROVE; waiting for the renewed merge approval and the D1 decision (IMAGE_TAG pin check / fail-closed default).
 - Controlled revision T1/T2/T3/S1 done (+ SEC-S1-01). See the PROGRESS.md top entry. Next: the owner's merge decision. NO merge, NO deploy.
