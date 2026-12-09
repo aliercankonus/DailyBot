@@ -35,7 +35,8 @@ wait_health() {
 }
 
 echo "== 1. new image (login)"
-GC_IMAGE_TAG=ci-new $C up -d dashboard
+export GC_IMAGE_TAG=ci-new
+$C up -d dashboard
 docker run -d --name traefik --network dailybot_default -p 8443:443 -v /var/run/docker.sock:/var/run/docker.sock:ro "$TRAEFIK" \
   --providers.docker=true --providers.docker.exposedbydefault=false --entrypoints.websecure.address=:443 --log.level=INFO
 wait_health healthy
@@ -60,7 +61,7 @@ expect 200 "$(code -u "admin:$PW" "$URL/")" "restart clears the in-memory lockou
 
 echo "== 2. password shorter than 16 characters"
 SHORT=tooShortPw1
-DASHBOARD_PASSWORD=$SHORT GC_IMAGE_TAG=ci-new $C up -d dashboard
+DASHBOARD_PASSWORD=$SHORT $C up -d dashboard
 for _ in $(seq 10); do
   got=$(code "$URL/"); [ "$got" = 200 ] && expect "not 200" 200 "short password: page must never be served"
   sleep 3
@@ -70,7 +71,8 @@ if $C logs dashboard | grep -q "$SHORT"; then expect "not logged" "logged" "pass
 echo "ok: short password refused, never served, value not logged"
 
 echo "== 3. old login-less image $OLD"
-GC_IMAGE_TAG=$OLD $C up -d dashboard
+export GC_IMAGE_TAG=$OLD
+$C up -d dashboard
 for _ in $(seq 40); do [ "$(health)" = starting ] && break; sleep 1; done
 for _ in $(seq 20); do
   open=$(docker exec "$(ctr)" node -e "fetch('http://127.0.0.1:8080/').then(r=>console.log(r.status)).catch(()=>console.log(0))" || true)
