@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { thin, markPriceFeed } from "../src/dashboard/data.js";
 import { buildDashboard } from "../src/dashboard/server.js";
@@ -43,6 +44,22 @@ describe("dashboard server", () => {
       expect((await a.inject({ method, url: "/api/overview", headers: { authorization: basic("admin", "correct-horse-battery") } })).statusCode).toBe(404);
     }
   });
+  it("HEAD, OPTIONS and unknown methods need the login too", async () => {
+    const a = app();
+    for (const method of ["HEAD", "OPTIONS", "POST", "DELETE"] as const) {
+      expect((await a.inject({ method, url: "/" })).statusCode, method).toBe(401);
+    }
+  });
+  it("the dashboard process refuses to start with a missing or short password and never logs it", () => {
+    for (const pw of [undefined, "", "tooShortPw1", "a".repeat(15)]) {
+      const env: Record<string, string> = { PATH: process.env.PATH ?? "", DASH_DB_A: "postgres://x@127.0.0.1:1/x" };
+      if (pw !== undefined) env.DASHBOARD_PASSWORD = pw;
+      const r = spawnSync("npx", ["tsx", "src/cli/dashboard.ts"], { env, encoding: "utf8", timeout: 30_000 });
+      expect(r.status, String(pw)).toBe(1);
+      expect(r.stderr).toMatch(/refusing to start without login/);
+      if (pw) expect(r.stdout + r.stderr).not.toContain(pw);
+    }
+  }, 60_000);
   it("login restored (owner 2026-12-09): no page or API route is open without it", async () => {
     const a = app();
     for (const url of ["/", "/api/overview", "/index.html", "/api/overview?x=1", "/healthz", "/health/../"]) {
