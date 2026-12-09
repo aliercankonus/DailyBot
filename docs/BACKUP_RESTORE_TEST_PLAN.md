@@ -46,7 +46,7 @@ still succeeds (the error is caught). It uploads encrypted dumps to B2, nothing 
 
 **3.0 Before the run (mandatory):**
 - [agent, read-only] `vps_docker_list` snapshot: the 13 dailybot containers' ids, status, up time, image (9 running healthy, 4 exited one-shots), plus the last engine ticks in the logs.
-- [OWNER] B2 panel: bucket Object Lock **enabled** with default retention 35 days (mode recorded); the application key's capabilities are list/read/write files and **no deleteFiles**; two independent off-VPS copies of `BACKUP_KEY` exist.
+- [OWNER] B2 panel: private bucket; Object Lock **enabled** with default retention 35 days (mode recorded: governance can be lifted by an account with bypass rights, compliance by nobody until the date; storage of each object is paid for the 35 days either way); the application key's capabilities are list/read/write files and **no deleteFiles**; two independent off-VPS copies of `BACKUP_KEY` exist.
 - Timing: not at minutes :58–:05 of an hour (GC acts at each 1h close, A/TS at 4h closes), not near 02:17 UTC.
 
 **[OWNER] VPS terminal, as root, after the owner's operation approval.** The steps are one tested
@@ -117,7 +117,9 @@ The full read-back of the remote objects (download, sha256, decrypt, restore, co
 - `exit=0`, and the log `/root/backup-once-<time>.log` ends with `RESULT: BACKUP OK`, after a `BACKUP OK` JSON line. That JSON holds the stamp, database names, bytes, rows and times, never a secret: the code never echoes the URL or the key, and errors are redacted. The owner pastes that line and any `error`/`warn` lines. `backup status not recorded` is expected (see above).
 - Every database is listed (trader, trader_a, trader_a_testnet, trader_gc, trader_ts, dash_*, …).
 - [agent, read-only] before/after: `vps_docker_list` shows the dailybot containers unchanged (same ids, up times, images, healthy). The engines keep ticking (logs). No `DATA_STALE`.
-- [OWNER] in the B2 panel: objects under `<prefix>/<stamp>/` (one `.dump.enc` per database and `manifest.json`), and on one of them the Object Lock retention date (about 35 days ahead).
+- [OWNER] in the B2 panel: objects under `<prefix>/<stamp>/` (one `.dump.enc` per database and `manifest.json`).
+- [OWNER] **Retention on the uploaded objects, not only on the bucket** (owner, 2026-12-09). The backup code does not set or read retention: it relies on the bucket default, so this is checked by hand. For **every** object of the stamp (each `.dump.enc` and `manifest.json`): File Info shows Object Lock **on**, the expected mode, and a retain-until date about 35 days after the upload time. One object without retention = the backup is not protected: report it, do not delete anything, and fix the bucket default before the next run. Record the mode and dates in the evidence.
+- [OWNER, optional, recommended] negative check on one object: in the B2 panel try "Delete" on that file version. Expected: refused while retention runs. In governance mode an account with bypass rights can still delete, so the refusal proves the lock only for the backup key (it has no deleteFiles anyway); compliance mode refuses everyone, including the owner, until the date.
 - [agent, read-only] the 3.0 snapshot again: same container ids, up times growing, nothing restarted, recreated or stopped.
 
 Option (b) (a `backup-once` compose service with `COMPOSE_PROFILES`) is dropped: it needs a compose change on the VPS.
