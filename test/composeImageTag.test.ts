@@ -1,5 +1,6 @@
 // Review D1 (owner 2026-12-08): the VPS compose must never fall back to the :main image tag that CI
-// pushes on every merge. Without IMAGE_TAG, compose refuses to start; with it, every app service uses it.
+// pushes on every merge. Without IMAGE_TAG or GC_IMAGE_TAG, compose refuses to start.
+// D-1/D-2 (owner 2026-12-09): GC can be updated alone; the backup job is not started yet.
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -12,46 +13,68 @@ const hasCompose = (() => {
   try { execFileSync("docker", ["compose", "version"], { stdio: "ignore" }); return true; } catch { return false; }
 })();
 
-/** `docker compose config --images` with only the given variables (no .env, no host environment). */
-function images(env: Record<string, string>) {
-  const r = spawnSync("docker", ["compose", "-p", "dailybot", "-f", FILE, "config", "--images"], {
+/** `docker compose config` as JSON with only the given variables (no .env, no host environment). */
+function config(env: Record<string, string>, extra: string[] = []) {
+  const r = spawnSync("docker", ["compose", "-p", "dailybot", "-f", FILE, ...extra, "config", "--format", "json"], {
     env: { PATH: process.env.PATH ?? "", ...env }, encoding: "utf8",
   });
-  return { status: r.status, out: r.stdout, err: r.stderr };
+  const services = r.status === 0 ? (JSON.parse(r.stdout).services as Record<string, { image: string; environment?: Record<string, string> }>) : {};
+  return { status: r.status, err: r.stderr, out: r.stdout, services };
 }
 const secrets = { POSTGRES_PASSWORD: "x", API_TOKEN: "y" };
+const A_SHA = "57591ebd940b0f2bd24e06b3abda80963b2af68b";
+const GC_SHA = "5fb43563c3e55c63e980fec052be19e270c206ca";
+const both = { ...secrets, IMAGE_TAG: A_SHA, GC_IMAGE_TAG: GC_SHA };
+// D-1 (owner 2026-12-09): only GC (engine-st, api-st, migrate), the dashboard (login) and the
+// backup job (profile, not started) run GC_IMAGE_TAG; A, TS and the rest stay on IMAGE_TAG.
+const GC_SERVICES = ["api-st", "dashboard", "engine-st", "migrate"];
+const OTHER_SERVICES = ["api", "api-gls", "engine", "engine-gls", "liquidations", "repair", "report"];
 
-describe("VPS compose image tag (review D1)", () => {
-  it("every app image is the dailybot image with a REQUIRED IMAGE_TAG, never a default", () => {
+describe("VPS compose image tags (review D1, owner D-1/D-2)", () => {
+  it("every app image is the dailybot image with a REQUIRED IMAGE_TAG or GC_IMAGE_TAG, never a default", () => {
     const refs = text.match(/image:[^\n]+/g)!.map((l) => l.replace(/image:\s*/, "").trim());
     const app = refs.filter((r) => r.startsWith(IMAGE));
-    expect(app.length).toBeGreaterThan(0);
-    for (const r of app) expect(r).toMatch(/^ghcr\.io\/aliercankonus\/dailybot:\$\{IMAGE_TAG:\?[^}]+\}$/);
+    expect(app.length).toBe(2);
+    for (const r of app) expect(r).toMatch(/^ghcr\.io\/aliercankonus\/dailybot:\$\{(GC_)?IMAGE_TAG:\?[^}]+\}$/);
     expect(text).not.toMatch(/IMAGE_TAG:-/);
     expect(text).not.toMatch(/dailybot:main\b/);
   });
 
-  it.skipIf(!hasCompose)("compose refuses to start when IMAGE_TAG is unset", () => {
-    const r = images(secrets);
-    expect(r.status).not.toBe(0);
-    expect(r.err).toMatch(/IMAGE_TAG/);
-    expect(r.out).not.toMatch(/dailybot:main/);
-  });
+  for (const [name, env] of [
+    ["IMAGE_TAG is unset", { ...secrets, GC_IMAGE_TAG: GC_SHA }],
+    ["IMAGE_TAG is empty", { ...secrets, IMAGE_TAG: "", GC_IMAGE_TAG: GC_SHA }],
+    ["GC_IMAGE_TAG is unset", { ...secrets, IMAGE_TAG: A_SHA }],
+    ["GC_IMAGE_TAG is empty", { ...secrets, IMAGE_TAG: A_SHA, GC_IMAGE_TAG: "" }],
+  ] as const) {
+    it.skipIf(!hasCompose)(`compose refuses to start when ${name}`, () => {
+      const r = config(env);
+      expect(r.status).not.toBe(0);
+      expect(r.err).toMatch(name.startsWith("GC") ? /GC_IMAGE_TAG/ : /IMAGE_TAG/);
+      expect(r.out).not.toMatch(/dailybot:main/);
+    });
+  }
 
-  it.skipIf(!hasCompose)("compose refuses to start when IMAGE_TAG is empty", () => {
-    const r = images({ ...secrets, IMAGE_TAG: "" });
-    expect(r.status).not.toBe(0);
-    expect(r.err).toMatch(/IMAGE_TAG/);
-  });
-
-  it.skipIf(!hasCompose)("with IMAGE_TAG set, every app service runs exactly that tag (postgres unchanged)", () => {
-    const sha = "57591ebd940b0f2bd24e06b3abda80963b2af68b";
-    const r = images({ ...secrets, IMAGE_TAG: sha });
+  it.skipIf(!hasCompose)("GC services and the dashboard run GC_IMAGE_TAG; A, TS and the rest keep IMAGE_TAG", () => {
+    const r = config(both);
     expect(r.status).toBe(0);
-    const list = r.out.trim().split("\n");
-    const app = list.filter((i) => i.startsWith(IMAGE));
-    expect(app.length).toBe(12);
-    expect(new Set(app)).toEqual(new Set([`${IMAGE}${sha}`]));
-    expect(list.filter((i) => !i.startsWith(IMAGE)).every((i) => i === "postgres:16-alpine")).toBe(true);
+    const img = Object.fromEntries(Object.entries(r.services).map(([k, v]) => [k, v.image]));
+    for (const s of GC_SERVICES) expect(img[s], s).toBe(`${IMAGE}${GC_SHA}`);
+    for (const s of OTHER_SERVICES) expect(img[s], s).toBe(`${IMAGE}${A_SHA}`);
+    expect(Object.keys(img).sort()).toEqual([...GC_SERVICES, ...OTHER_SERVICES, "db", "release"].sort());
+    expect(img.db).toBe("postgres:16-alpine");
+    expect(img.release).toBe("postgres:16-alpine");
+  });
+
+  it.skipIf(!hasCompose)("the backup job is not started by default (profile backup), and runs GC_IMAGE_TAG when enabled", () => {
+    expect(config(both).services.backup).toBeUndefined();
+    const r = config(both, ["--profile", "backup"]);
+    expect(r.status).toBe(0);
+    expect(r.services.backup!.image).toBe(`${IMAGE}${GC_SHA}`);
+  });
+
+  it.skipIf(!hasCompose)("the dashboard gets the login variables (login restored, owner 2026-12-09)", () => {
+    const env = config({ ...both, DASHBOARD_PASSWORD: "p".repeat(20) }).services.dashboard!.environment!;
+    expect(env.DASHBOARD_PASSWORD).toBe("p".repeat(20));
+    expect(env.DASHBOARD_USER).toBe("admin");
   });
 });
