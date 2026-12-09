@@ -4,6 +4,11 @@
 # (MODE=paper: live public market data, simulated account, no API keys).
 # IMAGE_TAG is REQUIRED (owner 2026-12-08, review D1): a full commit sha tag. Compose refuses to start
 # without it, so an Update or recreate can never silently follow the :main tag CI pushes on every merge.
+# GC_IMAGE_TAG is REQUIRED too (owner 2026-12-09, D-1): engine-st, api-st and migrate (GC), the
+# dashboard (login restored) and the backup job run it, so GC can be updated alone while A, TS and
+# everything else stay on IMAGE_TAG. Set both to the same sha when every engine runs the same code.
+# The backup job is under the compose profile "backup" and is NOT started (owner 2026-12-09, D-2)
+# until the B2 keys are set, a real backup is taken and an isolated restore test has passed.
 #
 # Port 8080 on this VPS belongs to signal-desk; this project's APIs use 127.0.0.1:8081 (engine A),
 # 8082 (engine-st = GC) and 8083 (engine-gls = TS).
@@ -23,6 +28,11 @@ x-node: &node
   logging:
     driver: json-file
     options: { max-size: "10m", max-file: "3" }
+
+# Same settings, GC image (D-1).
+x-node-gc: &node_gc
+  <<: *node
+  image: ghcr.io/aliercankonus/dailybot:${GC_IMAGE_TAG:?GC_IMAGE_TAG must be set to a commit sha (no :main fallback)}
 
 x-db-url: &dburl postgres://trader:${POSTGRES_PASSWORD:?}@db:5432/trader
 # A_DB: engine A database (set A_DB=trader_a_testnet for testnet so paper state such as the equity peak does not carry over).
@@ -88,7 +98,7 @@ services:
       retries: 20
 
   migrate:
-    <<: *node
+    <<: *node_gc
     command: ["node", "dist/cli/migrate.js"]
     environment:
       MODE: ${MODE:-paper}
@@ -127,7 +137,7 @@ services:
 
   # GC: golden cross (EMA50/200) on 1h candles; stop moves to entry once the trade reaches 2R (be2).
   engine-st:
-    <<: [*node, *engine_common]
+    <<: [*node_gc, *engine_common]
     environment:
       <<: *engine_env
       BOT_NAME: GC
@@ -172,7 +182,7 @@ services:
 
   # One API per engine database: status, equity and the kill switch of each engine.
   api-st:
-    <<: [*node, *api_common]
+    <<: [*node_gc, *api_common]
     environment:
       MODE: ${MODE:-paper}
       API_TOKEN: ${API_TOKEN:?set API_TOKEN}
@@ -241,12 +251,23 @@ services:
       retries: 3
       start_period: 3m
 
-  # Operations dashboard (read-only, no login: owner decision 2026-12-06) for all engines, served over HTTPS by the
+  # Operations dashboard (read-only; HTTP Basic auth restored, owner 2026-12-09: DASHBOARD_PASSWORD >= 16 chars is
+  # mandatory, the container exits without it; nothing else stops) for all engines, served over HTTPS by the
   # traefik project (Let's Encrypt) at DASHBOARD_HOST; also on 127.0.0.1:8090 for an SSH tunnel.
   dashboard:
-    <<: [*node, *api_common]
+    <<: [*node_gc, *api_common]
     command: ["node", "dist/cli/dashboard.js"]
+    # Healthy only when / ANSWERS 401 (security review SEC-DASH-01): an image without the login (any
+    # GC_IMAGE_TAG older than the login commit, e.g. 57591eb) answers 200, goes unhealthy, and traefik
+    # stops routing to it, so a wrong tag cannot publish an open dashboard.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/').then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     environment:
+      DASHBOARD_USER: ${DASHBOARD_USER:-admin}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
       DASH_DB_A: *db_a
       DASH_DB_GC: *db_gc
       DASH_DB_TS: *db_ts
@@ -293,7 +314,8 @@ services:
 
   # Off-host encrypted DB backup (docs/BACKUP.md): daily at BACKUP_AT UTC, unhealthy after 26 h without success.
   backup:
-    <<: *node
+    <<: *node_gc
+    profiles: [backup] # not started by `up`/Update (D-2)
     command: ["node", "dist/cli/backup.js"]
     environment:
       DATABASE_URL: *dburl

@@ -47,6 +47,9 @@ jobs:
     needs: test
     if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04 # pinned like the test job (review D3: ubuntu-latest moved to 26.04)
+    permissions:
+      contents: read
+      packages: read # pull the old 57591eb image for the dashboard/traefik check
     services:
       postgres:
         image: postgres:16-alpine
@@ -86,6 +89,16 @@ jobs:
           grep -q '"msg":"RESTORE TEST PASSED"' restore.log
           # the live server is refused as a restore target
           ! $RUN sh -c 'RESTORE_DATABASE_URL=postgres://trader:trader@localhost:5432/x node dist/cli/backup.js --restore'
+      # No registry token for pull requests from forks (final review SEC-FIN-02).
+      - if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        name: dashboard behind traefik with the VPS compose (SEC-DASH-01)
+        run: test/e2e/dashboard-traefik.sh
 
   image:
     needs: test

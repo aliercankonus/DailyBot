@@ -1,20 +1,44 @@
-// Operations dashboard: one read-only page over all engine databases. No login (owner decision
-// 2026-12-06: the page is open to anyone who has the URL); no write endpoints (the kill switch
-// stays on the per-engine API, which keeps its token).
+// Operations dashboard: one read-only page over all engine databases. HTTP Basic auth on every
+// route except /health; a password of at least 16 characters is mandatory (no open mode);
+// no write endpoints (the kill switch stays on the per-engine API).
+import { timingSafeEqual } from "node:crypto";
 import Fastify from "fastify";
+import { authFailureLimiter } from "../api/server.js";
 import { engineSnapshot, type EngineSource } from "./data.js";
 import { DASHBOARD_HTML } from "./page.js";
 
 export interface DashboardOptions {
   engines: EngineSource[];
+  user: string;
+  password: string;
   prices: (now: number) => Promise<Record<string, number>>;
   now?: () => number;
 }
 
-export function buildDashboard(opts: DashboardOptions) {
-  const now = opts.now ?? Date.now;
-  const app = Fastify({ logger: false, trustProxy: (_addr: string, hop: number) => hop < 1 });
+const safeEqual = (a: string, b: string) => {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+};
 
+export function buildDashboard(opts: DashboardOptions) {
+  // The dashboard is reachable from the internet (traefik): login is mandatory, no open mode.
+  if (!opts.password) throw new Error("DASHBOARD_PASSWORD is required (the dashboard never runs without login)");
+  if (opts.password.length < 16) throw new Error("DASHBOARD_PASSWORD must be at least 16 characters (use a random one)");
+  const now = opts.now ?? Date.now;
+  // One trusted hop (traefik): req.ip is the address traefik appended, not a client-supplied
+  // X-Forwarded-For entry, so the failed-auth lockout cannot be dodged by spoofing the header.
+  const app = Fastify({ logger: false, trustProxy: (_addr: string, hop: number) => hop < 1 });
+  const limiter = authFailureLimiter(now);
+  const expected = `Basic ${Buffer.from(`${opts.user}:${opts.password}`).toString("base64")}`;
+
+  app.addHook("onRequest", async (req, reply) => {
+    if (req.url.split("?")[0] === "/health") return;
+    if (limiter.blocked(req.ip)) return reply.code(429).send({ error: "too many failed attempts" });
+    if (!safeEqual(req.headers.authorization ?? "", expected)) {
+      if (req.headers.authorization) limiter.fail(req.ip);
+      return reply.code(401).header("WWW-Authenticate", 'Basic realm="DailyBot", charset="UTF-8"').send({ error: "unauthorized" });
+    }
+  });
   app.addHook("onSend", async (_req, reply) => {
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("X-Robots-Tag", "noindex, nofollow");

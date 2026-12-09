@@ -4,15 +4,22 @@ Status: **PLAN ONLY, 2026-12-09.** Nothing in this document has been done on the
 marked [OWNER] or [APPROVAL] needs the owner's separate explicit approval (CLAUDE.md → Authority).
 Order stays GC → TS → A. TS and A are out of scope until GC paper results have been evaluated.
 
+**Owner decisions 2026-12-09:** D4 merge APPROVED (done: main 5fb4356). D-1 per-service
+`GC_IMAGE_TAG` APPROVED (design). D-2 backup NOT started in the first GC deploy (APPROVED). D-3 the
+owner pastes the compose into hPanel (APPROVED). Dashboard: no open external access; **login is
+restored** (not localhost-only, not risk acceptance). Still NOT approved: any VPS Update, compose
+change on the VPS, or deploy.
+
 ## 0. Preconditions (all must be true before step 3)
 
 | # | Precondition | State today |
 |---|---|---|
-| P1 | D4 (backup work-directory lock) merged to main | Fixed on branch `claude/final-candle-confirm` (835745a + c52c7f3), security-reviewed, **not merged**. Needs a main-merge approval. |
-| P2 | Main CI green (test + image) on the commit to deploy, image published as `:<sha>` | Green for 724978d. Must be re-checked for the D4 merge commit. |
+| P1 | D4 (backup work-directory lock) merged to main | **DONE**: merge 5fb43563c3e55c63e980fec052be19e270c206ca; main tests 684 passed + 3 expected fail; main CI test + image green; image `:5fb4356…` = sha256:0531356dd56a61b044b8a9e0311e26cb8138c033834fa0bfd9348ccc1cf2617b. |
+| P2 | Main CI green (test + image) on the commit to deploy, image published as `:<sha>` | The GC image must also contain the dashboard login, so `GC_IMAGE_TAG` = the main merge commit of 2702ccb (compose + login), after its CI is green. Needs a separate merge approval. |
 | P3 | Owner has confirmed in hPanel that the project env has `IMAGE_TAG=57591ebd940b0f2bd24e06b3abda80963b2af68b` | Not verified (agent may not read the env). |
-| P4 | Owner decisions D-1, D-2, D-3 below are made | Open |
-| P5 | Dashboard external exposure checked (section 9) | Open |
+| P4 | Owner decisions D-1, D-2, D-3 below are made | **DONE** (2026-12-09) |
+| P5 | Dashboard login restored and tested | Done on branch (2702ccb), security review pending; not merged |
+| P6 | `DASHBOARD_PASSWORD` in the hPanel env is ≥ 16 random characters | Owner check (it was left in the env on 12-06; length unknown to the agent) |
 
 ## 1. Current image and rollback point
 
@@ -114,11 +121,17 @@ The 30/15 rule (≥30 s after close, ≥15 s between the two identical reads) is
 GC OOS expectancy: 0.434R base, 0.395R at +60 s, 0.421R at +120 s (PF 1.54 / 1.46 / 1.51). Paper must
 show the real delay distribution. A p95 above 120 s is a finding to investigate. It is not an automatic rollback.
 
-## 9. Dashboard exposure
+## 9. Dashboard exposure (owner: login restored)
 
 The dashboard is public through traefik (`DASHBOARD_HOST`, Let's Encrypt) and has had no login since the
-12-06 deploy. This deploy does not change it, but it must be **checked before deploy** (P5). Options for the owner:
-restore the login, bind it to 127.0.0.1 only, or accept and record the risk.
+12-06 deploy. Owner decision 2026-12-09: open external access is not accepted; HTTP Basic auth is
+restored (2702ccb, reverse of the removal commit fce67e7). `DASHBOARD_PASSWORD` must be ≥ 16
+characters, otherwise only the dashboard container exits (fail closed, nothing else stops). Every
+route except `/health` needs the login; 10 failed attempts lock the IP; no write endpoints. The
+dashboard therefore runs `GC_IMAGE_TAG` (57591eb has no login code), and **`GC_IMAGE_TAG` must be
+the login commit or later**. Guard (security review SEC-DASH-01): the dashboard healthcheck passes
+only when `/` answers 401. An image without the login answers 200 and becomes unhealthy, and traefik
+does not route to unhealthy containers. After Update, `curl -I https://<DASHBOARD_HOST>/` must return 401. The old 127.0.0.1:8090 port stays for an SSH tunnel.
 
 ## 10. Kill switch and stop protection
 
@@ -153,11 +166,53 @@ The rollback itself is a VPS action and needs owner approval (or the owner does 
   with zero rollback criteria hit. PF from 20 trades is noise. The review checks process health and
   backtest agreement, not profitability.
 
-## 13. Step order (each [APPROVAL] separate)
+## 13. hPanel change list and checklists (D-3: the owner pastes, the agent prepares and watches)
 
-1. [APPROVAL] Merge D4 to main → CI green → image `:<sha>` published (P1, P2).
-2. Owner decisions D-1, D-2, D-3, P5. The agent writes and tests the compose change on the branch → [APPROVAL] merge.
-3. [OWNER] Verify `IMAGE_TAG` in hPanel (P3). The agent records the baseline (`/status`, `vps_docker_list`).
-4. [OWNER]/[APPROVAL] Deploy per D-3.
+**File to paste:** `docker-compose.vps.yml` from main at the approved merge commit (never from a branch).
+
+**Env changes in hPanel (owner; values never sent to the agent):**
+| Variable | Value |
+|---|---|
+| `IMAGE_TAG` | unchanged: `57591ebd940b0f2bd24e06b3abda80963b2af68b` (verify) |
+| `GC_IMAGE_TAG` | new: the approved main merge sha (40 chars) |
+| `DASHBOARD_PASSWORD` | must exist, ≥ 16 random characters (verify) |
+| `BACKUP_S3_URL`, `BACKUP_KEY` | not needed yet (backup not started) |
+
+**What changes, resolved per service** (`docker compose config`, 57591eb compose → new compose):
+| Service | Change |
+|---|---|
+| migrate | image 57591eb → GC_IMAGE_TAG (one-shot; additive schema) |
+| engine-st (GC) | image 57591eb → GC_IMAGE_TAG |
+| api-st (GC) | image 57591eb → GC_IMAGE_TAG |
+| dashboard | image → GC_IMAGE_TAG; gets DASHBOARD_USER/DASHBOARD_PASSWORD (login) |
+| engine (A), engine-gls (TS), api, api-gls, liquidations, repair, report, release, db | **unchanged** config and image |
+| backup | defined under profile `backup`, **not created** |
+
+Note: the 57591eb compose is assumed to be the one in hPanel (deployed 2026-12-06). If hPanel shows a
+different file, stop and tell the agent. An Update may restart unchanged services; that is a restart on
+the same 57591eb image, and positions are re-adopted at startup.
+
+**Before Update (owner + agent):**
+1. [agent] `vps_docker_list`: record every container's image and status (all 57591eb, healthy).
+2. [agent] `GET /status` on A, GC and TS (8081/8082/8083): kill switch state, open positions, last tick; GC `/positions` stops.
+3. [agent] SELECT baseline in `trader_gc`: open positions, last event id, `bot_state` keys.
+4. [owner] hPanel: `IMAGE_TAG` = 57591eb…, `GC_IMAGE_TAG` set, `DASHBOARD_PASSWORD` ≥ 16 chars.
+5. [owner] Make sure no 1h close is less than ~5 minutes away (GC acts on the close).
+
+**After Update:**
+1. [agent] `vps_docker_list`: migrate exited 0; engine-st, api-st, dashboard on GC_IMAGE_TAG and healthy; every other container on 57591eb; no `backup` container.
+2. [agent] GC `/health`, `/status`: kill switch as before, positions as before, each with a stop.
+3. [agent] Dashboard container healthy (its healthcheck needs `/` = 401); `curl -I https://<DASHBOARD_HOST>/` = 401, `/health` = 200 (owner checks the login works in a browser).
+4. [agent] A and TS `/status`: unchanged, ticking.
+5. [agent] +2 h: `candle_confirmations` rows for both symbols; section 7 checks. +24 h report.
+6. Any rollback criterion (section 11) → tell the owner; rollback = `GC_IMAGE_TAG=57591ebd940b0f2bd24e06b3abda80963b2af68b` in hPanel + Update (the old image has no login: the dashboard would be open again, so roll back the dashboard only together with a decision).
+
+## 14. Step order (each [APPROVAL] separate)
+
+1. ~~[APPROVAL] Merge D4 to main → CI green → image published~~ DONE (5fb4356).
+2. ~~Owner decisions D-1, D-2, D-3~~ DONE. Compose + dashboard login on the branch (2702ccb), tested, under security review → [APPROVAL] merge → CI → image = GC_IMAGE_TAG.
+3. Backup/restore and B2 preparation (D-2): B2 keys in hPanel, a real backup, an isolated restore test, restore integrity verified; only then the `backup` profile is enabled ([APPROVAL]).
+4. [OWNER] hPanel check (P3, P6). The agent records the baseline (section 13).
+5. [APPROVAL] Final GC paper deployment approval → the owner pastes and Updates (D-3).
 5. Agent: health checks at +5 min, +2 h, +24 h. Report in Turkish.
 6. Weekly GC paper report → owner review → only then a TS plan.

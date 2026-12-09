@@ -2,7 +2,13 @@
 # it never touches the live `db` service or its volume. It downloads the latest backup, checks the
 # manifest signature and checksums, restores every database into restore_* and compares row counts.
 # Result: the `restore` service log ends with RESTORE TEST PASSED or RESTORE TEST FAILED.
-# Needs BACKUP_S3_URL and BACKUP_KEY (the same values as the live project) and IMAGE_TAG.
+# Needs BACKUP_S3_URL and BACKUP_KEY (the same values as the live project) and IMAGE_TAG (REQUIRED,
+# a full commit sha whose image has the backup code; no :main fallback, as in the VPS compose, D1).
+# Isolation (test/restoreTestCompose.test.ts): no external network or volume, no published port, no
+# DATABASE_URL; a separate project has its own network, so the live `db` host does not even resolve.
+# Fixed project name (final review SEC-FIN-04): without it, running this file from a folder named
+# "dailybot" would join the LIVE project and its network, where `db` resolves.
+name: dailybot-restore-test
 services:
   restoredb:
     image: postgres:16-alpine
@@ -17,7 +23,7 @@ services:
       interval: 5s
       retries: 20
   restore:
-    image: ghcr.io/aliercankonus/dailybot:${IMAGE_TAG:-main}
+    image: ghcr.io/aliercankonus/dailybot:${IMAGE_TAG:?IMAGE_TAG must be set to a commit sha (no :main fallback)}
     command: ["node", "dist/cli/backup.js", "--restore"]
     environment:
       RESTORE_DATABASE_URL: postgres://restore:restore@restoredb:5432/restore
