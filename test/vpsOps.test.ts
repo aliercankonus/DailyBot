@@ -21,7 +21,7 @@ const COMPOSE = join(ROOT, "docker-compose.backup.yml");
 const PW = "SECRETPW0rd";
 const KEY = "SECRETKEYVALUE0123456789abcdefABCDEF0123456=";
 const S3 = "https://KEYID123:SECRETS3VALUE@s3.us-east-005.backblazeb2.com/b?region=us-east-005&prefix=dailybot";
-const OPSLIST = ["status", "backup-logs", "backup-start"];
+const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update"];
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
 // ---- gate ------------------------------------------------------------------------------------
@@ -61,17 +61,19 @@ echo "docker $*" >> "$S/calls"
 started() { [ -f "$S/up" ]; }
 case "$1" in
   ps)
-    if [ "$2" = -aq ]; then echo aaa; echo bbb; echo ccc; started && echo ddd; exit 0; fi
+    if [ "$2" = -aq ]; then echo aaa; echo bbb; echo ccc; echo eee; started && echo ddd; exit 0; fi
     if [[ "$*" == *'{{.Names}}\\t{{.Image}}'* ]]; then printf 'dailybot-engine-1\\tghcr.io/x:57591eb\\tUp 3 days (healthy)\\n'; exit 0; fi
     if [[ "$*" == *'{{.Names}}\\t'* ]]; then printf 'dailybot-engine-1\\tUp 3 days (healthy)\\ndailybot-postgres-1\\tUp 3 days\\n'; exit 0; fi
     printf 'dailybot-engine-1\\ndailybot-postgres-1\\nother-thing\\n'; { started || [ -n "$STUB_PRESENT" ]; } && echo dailybot-backup-db-backup-1; exit 0;;
   inspect)
     if [[ "$*" == *'.Config.Env'* ]]; then printf 'PATH=/usr/bin\\nREGISTRY_DATABASE_URL=%s\\nMODE=paper\\n' "$STUB_DBURL"; exit 0; fi
-    if [[ "$*" == *'.State.Health'* ]]; then echo "running health=healthy restarts=0"; exit 0; fi
+    if [[ "$*" == *'.State.Health'* ]]; then { started || [ -n "$STUB_PRESENT" ]; } && { echo "running health=healthy restarts=0"; exit 0; }; echo; echo "Error: No such object" >&2; exit 1; fi
     sfx=""; started && [ -n "$STUB_CHANGE" ] && sfx=1
     echo "/dailybot-engine-1 aaa ghcr.io/x:57591eb running 2026-12-07T00:00:00Z \${sfx:-0}"
     echo "/dailybot-postgres-1 bbb postgres:16 running 2026-12-07T00:00:00Z 0"
     echo "/other ccc nginx running 2026-12-07T00:00:00Z 0"
+    tf=0; started && [ -n "$STUB_TRAEFIK_CHANGE" ] && tf=1
+    echo "/traefik-traefik-1 eee traefik:latest running 2026-12-07T00:00:00Z $tf"
     started && echo "/dailybot-backup-db-backup-1 ddd ghcr.io/x:a5f43a5 running 2026-12-10T10:00:00Z 0"
     exit 0;;
   compose) [ -f "$S/dir/backup.env" ] && echo "envmode $(stat -c %a "$S/dir/backup.env")" >> "$S/calls"; touch "$S/up"; echo " Container dailybot-backup-db-backup-1  Started"; exit "\${STUB_UP_RC:-0}";;
@@ -177,7 +179,7 @@ describe("dailybot-ops runner", () => {
     const t = setupRunner({ compose: "none" });
     const r = run(t, ["backup-start"]);
     expect(r.status, r.out).toBe(0);
-    expect(r.calls).toContain("https://raw.githubusercontent.com/aliercankonus/DailyBot/ce17cf85cd7e9104bd1b8ed5e1783be51645f99b/docker-compose.backup.yml");
+    expect(r.calls).toContain("https://raw.githubusercontent.com/aliercankonus/DailyBot/main/docker-compose.backup.yml");
   });
 
   it("pins the same compose sha256 as the reviewed file on main", () => {
@@ -246,6 +248,81 @@ describe("dailybot-ops runner", () => {
     expect(r.out).toMatch(/first run did not succeed/);
   });
 
+  it("backup-logs masks the ping URL path even outside KEY=value form", () => {
+    const t = setupRunner();
+    writeFileSync(join(t.dir, "backup.env"), `DATABASE_URL=${t.dburl}\nBACKUP_S3_URL=${S3}\nBACKUP_KEY=${KEY}\nBACKUP_PING_URL=https://hc-ping.com/SECRETPINGUUID-1234\n`);
+    const r = run(t, ["backup-logs"], { STUB_LOGS: '{"level":"error","msg":"bad line hc-ping.com/SECRETPINGUUID-1234 in env"}\\nraw SECRETPINGUUID-1234\\n' });
+    expect(r.status).toBe(0);
+    expect(r.out).not.toContain("SECRETPINGUUID");
+  });
+
+  it("health prints a single 'absent' line when the backup container does not exist", () => {
+    const t = setupRunner();
+    const r = run(t, ["status"]);
+    expect(r.out).toContain("backup container: absent\n");
+  });
+
+  it("detects a change of a non-dailybot production container (traefik)", () => {
+    const t = setupRunner();
+    const r = run(t, ["backup-start"], { STUB_TRAEFIK_CHANGE: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/PRODUCTION CONTAINERS CHANGED/);
+  });
+
+  it("backup-update refuses when the project is absent", () => {
+    const t = setupRunner();
+    const r = run(t, ["backup-update"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/absent; use backup-start/);
+    expect(r.calls).not.toContain("compose");
+  });
+
+  it("backup-update replaces an old compose file (kept as .prev), rebuilds backup.env with the ping URL, recreates", () => {
+    const t = setupRunner({ compose: "bad", secrets: `BACKUP_S3_URL=${S3}\nBACKUP_KEY=${KEY}\nBACKUP_PING_URL=https://hc-ping.com/SECRETPINGUUID\n` });
+    writeFileSync(join(t.dir, "backup.env"), "OLD=1\n");
+    const r = run(t, ["backup-update"], { STUB_PRESENT: "1" });
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(join(t.dir, "docker-compose.backup.yml.prev"), "utf8")).toBe("name: evil\n");
+    expect(sha(join(t.dir, "docker-compose.backup.yml"))).toBe(sha(COMPOSE));
+    expect(r.calls).toContain("raw.githubusercontent.com/aliercankonus/DailyBot/");
+    expect(r.calls).toContain("docker compose -f docker-compose.backup.yml up -d");
+    expect(readFileSync(join(t.dir, "backup.env"), "utf8")).toBe(`DATABASE_URL=${t.dburl}\nBACKUP_S3_URL=${S3}\nBACKUP_KEY=${KEY}\nBACKUP_PING_URL=https://hc-ping.com/SECRETPINGUUID\n`);
+    expect(r.out).toMatch(/backup.env: BACKUP_PING_URL len=\d+ ok/);
+    expect(r.out).toContain("heartbeat: configured, no ping error");
+    expect(r.out).toContain("RESULT: BACKUP UPDATED, FIRST RUN OK");
+    expect(r.out).not.toContain("SECRETPINGUUID");
+    noSecret(r.out, r.calls, r.audit);
+  });
+
+  it("backup-update with the pinned compose already in place downloads nothing", () => {
+    const t = setupRunner();
+    const r = run(t, ["backup-update"], { STUB_PRESENT: "1" });
+    expect(r.status, r.out).toBe(0);
+    expect(r.calls).not.toContain("curl");
+    expect(r.out).toContain("backup.env: BACKUP_PING_URL not set");
+    expect(r.out).toContain("heartbeat: not configured");
+  });
+
+  it("refuses a non-https ping URL and a ping failure is reported", () => {
+    let t = setupRunner({ secrets: `BACKUP_S3_URL=${S3}\nBACKUP_KEY=${KEY}\nBACKUP_PING_URL=http://hc-ping.com/x\n` });
+    let r = run(t, ["backup-update"], { STUB_PRESENT: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/BACKUP_PING_URL must start with https/);
+    expect(r.calls).not.toContain("compose");
+    t = setupRunner({ secrets: `BACKUP_S3_URL=${S3}\nBACKUP_KEY=${KEY}\nBACKUP_PING_URL=https://hc-ping.com/x\n` });
+    r = run(t, ["backup-update"], { STUB_PRESENT: "1", STUB_LOGS: OK_LOGS + '{"level":"warn","msg":"BACKUP PING FAILED","kind":"success"}\\n' });
+    expect(r.out).toContain("heartbeat: PING FAILED");
+  });
+
+  it("downloaded compose with a wrong sha changes nothing", () => {
+    const t = setupRunner({ compose: "bad" });
+    const r = run(t, ["backup-update"], { STUB_PRESENT: "1", STUB_COMPOSE_SRC: join(t.dir, "docker-compose.backup.yml") });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/downloaded compose sha256 mismatch/);
+    expect(existsSync(join(t.dir, "docker-compose.backup.yml.prev"))).toBe(false);
+    expect(r.calls).not.toContain("compose -f");
+  });
+
   it("stops when compose up fails", () => {
     const t = setupRunner();
     const r = run(t, ["backup-start"], { STUB_UP_RC: "1" });
@@ -256,8 +333,8 @@ describe("dailybot-ops runner", () => {
 
 // ---- allowlists, installer, workflow ---------------------------------------------------------
 describe("allowlists and installer", () => {
-  const words = (s: string) => s.match(/status|backup-logs|backup-start/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
-  it("gate, sudoers, runner and workflow allow exactly the same three operations", () => {
+  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
+  it("gate, sudoers, runner and workflow allow exactly the same four operations", () => {
     const want = [...OPSLIST].sort();
     expect(words(readFileSync(GATE, "utf8").split("case")[1].split(")")[0])).toEqual(want);
     expect(words(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8").split("NOPASSWD:")[1])).toEqual(want);

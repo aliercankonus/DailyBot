@@ -2,14 +2,14 @@
 # It joins the live project's network only to reach `db`; it creates, changes or restarts nothing in the
 # `dailybot` project and mounts none of its volumes (test/backupCompose.test.ts).
 # One backup at start, then daily at BACKUP_AT (UTC). Unhealthy after 26 h without a successful backup.
-# Secrets only from ./backup.env (mode 600, written on the VPS by the owner): DATABASE_URL, BACKUP_S3_URL, BACKUP_KEY.
-# Image: main a5f43a5, the image of the first backup and of the passed restore test, pinned by digest.
+# Secrets only from ./backup.env (mode 600, built on the VPS): DATABASE_URL, BACKUP_S3_URL, BACKUP_KEY, BACKUP_PING_URL (optional heartbeat).
+# Image: main 46267e0 (a5f43a5 backup/restore code + heartbeat ping), pinned by digest.
 name: dailybot-backup
 services:
   # Not named `backup`: that name is the live compose's own (profile, off) service; on the shared network it
   # would resolve to two containers. Never enable the live `backup` profile while this project runs.
   db-backup:
-    image: ghcr.io/aliercankonus/dailybot:a5f43a502944460ef007c35f92f36c75a7751df6@sha256:5b826f9a96fea8e9252f7c97af915cbfd9bea52d9503b6f358ff53747d30b8fc
+    image: ghcr.io/aliercankonus/dailybot:46267e05b308c347b9453b348ba204e68c12a038@sha256:c6945bbf30dd0e57e8d66521ce532b02eb78150fc435b2e3ca82e93c904fa122
     command: ["node", "dist/cli/backup.js"]
     env_file: ./backup.env
     environment:
