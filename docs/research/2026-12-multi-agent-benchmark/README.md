@@ -41,6 +41,32 @@ and LangGraph JS viable but Claude/durability details unverified; Inngest AgentK
 | Reference only | Superpowers plugin, Osmani agent-skills (`/build auto` conflicts with approval gates), Context Engineering collection, Spec Kit, OpenSpec, claude-security, code-review, hookify |
 | Reject | security-guidance as installed plugin (sends diffs to the API every turn, pip at SessionStart; copy its local key-scan idea instead); Continuous-Claude-v3 (stale since 2026-01, 30 hooks); Claude-Mem in any repo with keys; any auto-updating marketplace install |
 
+## Planned agent roles (record only; no files created)
+
+Owner request 2026-12-10. Roles are logical contracts (platform doc 14.1, PLAN "Product Owner Analyst"), each a
+short role card: job, allowed tools, model tier, input/output schema, forbidden actions. Start from the six
+existing agents in `.claude/agents/`; add a role only when a synthetic-task benchmark shows it helps.
+
+| Role | Job | Permissions | Status |
+|---|---|---|---|
+| Human Product Owner (owner) | Vision, priorities, final decisions, every approval | all approvals | - |
+| PO Analyst | Product discovery: researches all options for a product/feature, writes a decision brief (options, trade-offs, recommendation, risks, acceptance criteria) | read + web research; cannot approve | to build |
+| Planner / Architect | Turns the owner-approved brief into architecture, interfaces and tickets (GitHub Issues) with acceptance criteria and dependencies | ticket/ADR write; no code, no production | to build |
+| Engineering Manager (orchestrator) | Task DAG, assignment, sequencing, evidence consolidation, merge recommendation | task store write; no code | exists (`eng-manager`, verdict only) |
+| SkillFinder | Reuse-first search before anything new: repo, PROGRESS (incl. failed research), installed skills, public repos; license/maintenance/security check | read + web; no installs | to build |
+| Developer (implementer) | Code + tests in its own worktree | bounded repo write, isolated worktree; no production | to build |
+| Tester | Test design and runs, missing-test detection | test env, synthetic data | exists (`test-reviewer`) |
+| Reviewer | Independent code review from source, not from the implementer's summary | read only | exists (`code-reviewer`, `diff-scout`) |
+| Security / Risk reviewer | Permissions, secrets, money/risk impact, fail-safe behaviour | read only | exists (`security-reviewer`) |
+| Finding Verifier | Reproduces each finding; drops false positives | read only | exists (`finding-verifier`) |
+| Domain specialists (quant, risk, accounting, execution) | Domain correctness and feasibility | read only | to build later |
+
+Product-to-ticket flow: (1) PO Analyst researches all options and writes a decision brief; (2) structured
+challenge: SkillFinder (existing solutions), Planner (feasibility, cost), Security/Risk and domain specialists
+each review the brief and must state disagreements, which are kept, not averaged; (3) PO Analyst revises and
+recommends; (4) the owner decides; (5) Planner turns the decision into tickets with acceptance criteria;
+(6) Manager runs them through Developer -> Tester/Reviewer/Security/Verifier -> merge recommendation -> owner.
+
 ## Proposed first steps after the Stage 0 gate (each needs owner approval)
 
 1. Separate platform repo (per PLAN Stage 1); no access to DailyBot production or keys.
