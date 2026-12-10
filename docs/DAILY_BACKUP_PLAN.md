@@ -1,6 +1,6 @@
 # Daily backup plan (owner request 2026-12-10)
 
-Status: PLAN. Nothing below runs without the owner's separate approval. The first backup
+Status: PLAN. **Owner decisions 2026-12-10: option B, BACKUP_AT 02:17 UTC, monthly restore test with a separate approval each time.** Nothing below runs without the owner's separate approval. The first backup
 (20261210T090615Z) is written, locked (compliance to 2027-01-14) and proven restorable
 (PROGRESS.md 2026-12-10). This plan makes it daily.
 
@@ -56,6 +56,4 @@ The compliance lock (35 days) keeps every file undeletable until its date; the r
 
 ## 6. Open points for the owner
 
-- Option B vs A/C.
-- Backup time: 02:17 UTC (default) or another time outside :58–:05.
-- Monthly restore test: per-run approval or a standing approval for this procedure.
+- Decided 2026-12-10 (see Status).
