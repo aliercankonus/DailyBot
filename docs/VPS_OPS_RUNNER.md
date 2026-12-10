@@ -70,7 +70,7 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   run reports ALREADY DEPLOYED. Note: hPanel's Update must not be pressed afterwards unless the
   owner has checked what hPanel would deploy.
 - `gc-rollback`: only when the live compose is the gc-deploy target and a kept copy exists; restores
-  the kept compose, removes only the GC_IMAGE_TAG line from .env (later owner edits stay) and
+  the kept compose, removes only the GC_IMAGE_TAG line from .env (later owner edits stay; the rebuilt file is checked: non-empty, line count, IMAGE_TAG present) and
   recreates the same four services on 57591eb (the dashboard has no login again).
 - gc-deploy, gc-rollback and ops-update ignore SIGHUP/SIGPIPE and write their output through tee to
   /var/log/dailybot-ops-last.log, so a cancelled job or dropped SSH session cannot stop them half way
@@ -81,7 +81,7 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   runner (no downgrade or replay of an older main), checks sudoers with `visudo`, runs the NEW gate's
   deny test before replacing anything, keeps the old files in /root/dailybot-ops-prev/<stamp>
   (mandatory), moves the new ones into place by rename, and puts the old files back if `visudo -c` or
-  the sudo-scope test fails afterwards. Every change to the runner must raise OPS_VERSION. User, key and authorized_keys are not touched. install.sh remains
+  the sudo-scope test fails afterwards. It also syntax-checks the new runner and gate before installing, and after the switch checks that sudo still allows status, ops-update and gc-rollback and that the new runner starts (denies an unknown operation); restores are verified with cmp (re-review R2-01..04). Every change to the runner must raise OPS_VERSION (a test records the sha256 per version). User, key and authorized_keys are not touched. install.sh remains
   for the first install and for recovery.
 - `gc-precheck` (added 2026-12-10, READ-ONLY; GC paper deploy precheck, docs/GC_PAPER_DEPLOYMENT_PLAN.md
   section 15): from /docker/dailybot/.env it prints `IMAGE_TAG` and `GC_IMAGE_TAG` only when the value is a

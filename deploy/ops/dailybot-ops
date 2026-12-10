@@ -100,7 +100,8 @@ api_sum() {
 # when the session is gone (review SEC-02).
 survive() {
   trap '' HUP PIPE
-  : >"$LOGF"; chmod 600 "$LOGF" 2>/dev/null || true
+  touch "$LOGF"; chmod 600 "$LOGF" 2>/dev/null || true
+  printf '\n===== %s op=%s =====\n' "$(date -u +%FT%TZ)" "$OP" >>"$LOGF" 2>/dev/null || true
   exec 3>&1
   exec > >(tee --output-error=warn-nopipe -a "$LOGF" >&3 2>/dev/null; cat >/dev/null) 2>&1
 }
@@ -187,6 +188,7 @@ ops-update)
   if [ "$same" = yes ]; then say "RESULT: ALREADY CURRENT (main $c); nothing changed"; audit "current $c"; exit 0; fi
   nv=$(grep -m1 -E '^OPS_VERSION=[0-9]+( |$)' "$T/dailybot-ops" | sed -E 's/^OPS_VERSION=([0-9]+).*/\1/' || true)
   [ -n "$nv" ] && [ "$nv" -gt "$OPS_VERSION" ] || stop "runner at $c has OPS_VERSION ${nv:-none}, not above the installed $OPS_VERSION; nothing changed"
+  bash -n "$T/dailybot-ops" && sh -n "$T/dailybot-ops-gate" || stop "new runner or gate has a syntax error; nothing changed"
   visudo -cf "$T/sudoers.dailybot-ops" >/dev/null || stop "new sudoers does not parse; nothing changed"
   chmod 755 "$T" "$T/dailybot-ops-gate"
   out=$(sudo -u dailybot-ops env SSH_ORIGINAL_COMMAND='status; id' "$T/dailybot-ops-gate" 2>&1 || true)
@@ -195,10 +197,12 @@ ops-update)
   { cp -p "$SBIN/dailybot-ops-gate" "$SBIN/dailybot-ops" "$d/" && cp -p "$SUDOD/dailybot-ops" "$d/sudoers.dailybot-ops"; } \
     || stop "cannot keep the old files; nothing changed"
   restore() { # put the kept files back (sudoers first), each by rename
-    install ${OWN[@]+"${OWN[@]}"} -m 0440 "$d/sudoers.dailybot-ops" "$SUDOD/.dailybot-ops.old" && mv "$SUDOD/.dailybot-ops.old" "$SUDOD/dailybot-ops"
-    install ${OWN[@]+"${OWN[@]}"} -m 0755 "$d/dailybot-ops-gate" "$SBIN/.dailybot-ops-gate.old" && mv "$SBIN/.dailybot-ops-gate.old" "$SBIN/dailybot-ops-gate"
-    install ${OWN[@]+"${OWN[@]}"} -m 0755 "$d/dailybot-ops" "$SBIN/.dailybot-ops.old" && mv "$SBIN/.dailybot-ops.old" "$SBIN/dailybot-ops"
-    visudo -c >/dev/null && say "old files restored from $d" || say "old files restored from $d, but visudo -c still fails: owner must check"; }
+    { install ${OWN[@]+"${OWN[@]}"} -m 0440 "$d/sudoers.dailybot-ops" "$SUDOD/.dailybot-ops.old" && mv "$SUDOD/.dailybot-ops.old" "$SUDOD/dailybot-ops"; } || true
+    { install ${OWN[@]+"${OWN[@]}"} -m 0755 "$d/dailybot-ops-gate" "$SBIN/.dailybot-ops-gate.old" && mv "$SBIN/.dailybot-ops-gate.old" "$SBIN/dailybot-ops-gate"; } || true
+    { install ${OWN[@]+"${OWN[@]}"} -m 0755 "$d/dailybot-ops" "$SBIN/.dailybot-ops.old" && mv "$SBIN/.dailybot-ops.old" "$SBIN/dailybot-ops"; } || true
+    if cmp -s "$d/sudoers.dailybot-ops" "$SUDOD/dailybot-ops" && cmp -s "$d/dailybot-ops-gate" "$SBIN/dailybot-ops-gate" \
+       && cmp -s "$d/dailybot-ops" "$SBIN/dailybot-ops" && visudo -c >/dev/null; then say "old files restored from $d (verified)"
+    else say "RESTORE INCOMPLETE: compare $SBIN and $SUDOD with $d in the owner's terminal"; fi; }
   install ${OWN[@]+"${OWN[@]}"} -m 0755 "$T/dailybot-ops-gate" "$SBIN/.dailybot-ops-gate.new"
   install ${OWN[@]+"${OWN[@]}"} -m 0755 "$T/dailybot-ops" "$SBIN/.dailybot-ops.new"
   install ${OWN[@]+"${OWN[@]}"} -m 0440 "$T/sudoers.dailybot-ops" "$SUDOD/.dailybot-ops.new"   # a dot name is ignored by sudo
@@ -208,6 +212,13 @@ ops-update)
   mv "$SBIN/.dailybot-ops.new" "$SBIN/dailybot-ops"
   if sudo -u dailybot-ops sudo -n /bin/true 2>/dev/null; then restore; stop "sudo scope test failed after the switch; old files restored"; fi
   say "sudo scope OK"
+  # Positive checks: the channel still works, including the way back (ops-update itself).
+  perms=$(sudo -u dailybot-ops sudo -n -l 2>/dev/null || true)
+  for o in status ops-update gc-rollback; do
+    grep -qF "/usr/local/sbin/dailybot-ops $o" <<<"$perms" || { restore; stop "new sudoers does not allow '$o'; old files restored"; }
+  done
+  rout=$("$SBIN/dailybot-ops" bogus 2>&1 || true)
+  case "$rout" in *"unsupported operation"*) say "new runner starts and denies an unknown operation";; *) restore; stop "new runner does not start correctly; old files restored";; esac
   say "RESULT: OPS UPDATED to main $c, OPS_VERSION $OPS_VERSION -> $nv (previous files in $d)"
   audit "updated $c v$nv"; exit 0 ;;
 gc-deploy|gc-rollback)
@@ -274,8 +285,15 @@ gc-deploy|gc-rollback)
     trap 'rm -f "$CF.new" "$EF.new"' EXIT
     before=$(snapall)
     # .env: only the GC_IMAGE_TAG line is removed, so later owner edits (e.g. rotated secrets) stay.
-    cp -p "$EF" "$EF.new"; grep -v '^GC_IMAGE_TAG=' "$EF" >"$EF.new" || true
+    esha=$(sha256sum "$EF" | cut -d' ' -f1)
+    cp -p "$EF" "$EF.new"; rc=0; grep -v '^GC_IMAGE_TAG=' "$EF" >"$EF.new" || rc=$?
+    [ "$rc" -le 1 ] || stop "cannot read .env; nothing changed"
+    n_old=$(wc -l <"$EF"); n_new=$(wc -l <"$EF.new"); n_gc=$(grep -c '^GC_IMAGE_TAG=' "$EF" || true)
+    [ -s "$EF.new" ] && [ "$n_new" -eq $((n_old - n_gc)) ] && grep -q '^IMAGE_TAG=' "$EF.new" \
+      || stop "rebuilt .env failed its checks; nothing changed"
     cp -p "$L/docker-compose.yml" "$CF.new"
+    [ "$(sha256sum "$EF" | cut -d' ' -f1)" = "$esha" ] && [ "$(sha256sum "$CF" | cut -d' ' -f1)" = "$GC_COMPOSE_SHA" ] \
+      || stop "live .env or compose changed during the rollback; nothing switched"
     mv "$EF.new" "$EF"; mv "$CF.new" "$CF"
     say "live compose restored from $(readlink -f "$L" 2>/dev/null || echo "$L"); GC_IMAGE_TAG removed from .env"
     gc_up || stop "docker compose up failed during rollback (output above)"

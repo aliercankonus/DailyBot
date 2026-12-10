@@ -707,7 +707,7 @@ case "$url" in
 esac
 `);
     writeFileSync(join(t.bin, "visudo"), `#!/usr/bin/env bash\necho "visudo $*" >> "$S/calls"\n[ "$1" = -c ] && [ -n "$STUB_VISUDO_C_RC" ] && grep -q "${"$"}{STUB_VISUDO_BAD:-zz}" "$OPS_SUDOD/dailybot-ops" && exit "$STUB_VISUDO_C_RC"\nexit \${STUB_VISUDO_RC:-0}\n`);
-    writeFileSync(join(t.bin, "sudo"), `#!/usr/bin/env bash\necho "sudo $*" >> "$S/calls"\nif [ "$1" = -u ]; then shift 2; exec "$@"; fi\n[ -n "$STUB_SUDO_OPEN" ] && [ "$*" = "-n /bin/true" ] && exit 0\nexit 1\n`);
+    writeFileSync(join(t.bin, "sudo"), `#!/usr/bin/env bash\necho "sudo $*" >> "$S/calls"\nif [ "$1" = -u ]; then shift 2; exec "$@"; fi\n[ -n "$STUB_SUDO_OPEN" ] && [ "$*" = "-n /bin/true" ] && exit 0\n[ "$*" = "-n -l" ] && { cat "$OPS_SUDOD/dailybot-ops"; exit 0; }\nexit 1\n`);
     for (const f of ["curl", "visudo", "sudo"]) chmodSync(join(t.bin, f), 0o755);
     return { t, sb, sd };
   }
@@ -769,6 +769,28 @@ esac
     expect(readFileSync(join(sb, "dailybot-ops-gate"), "utf8")).toBe("old gate\n");
   });
 
+  it("refuses a pinned runner with a syntax error before anything is replaced", () => {
+    const { t, sb } = setup({ pinned: { "dailybot-ops": (x) => x + "\nif then fi\n" } });
+    const r = run(t, ["ops-update"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/syntax error; nothing changed/);
+    expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
+  });
+
+  it("puts the old files back when the new sudoers drops ops-update or the new runner does not start", () => {
+    let { t, sb, sd } = setup({ pinned: { "sudoers.dailybot-ops": (x) => x.replace(", /usr/local/sbin/dailybot-ops ops-update", "") } });
+    let r = run(t, ["ops-update"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/new sudoers does not allow 'ops-update'; old files restored/);
+    expect(r.out).toContain("(verified)");
+    expect(readFileSync(join(sd, "dailybot-ops"), "utf8")).toBe("old sudoers\n");
+    ({ t, sb, sd } = setup({ pinned: { "dailybot-ops": (x) => x.replace(/^OP=\$\{1:-\}$/m, "exit 3") } }));
+    r = run(t, ["ops-update"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/new runner does not start correctly; old files restored/);
+    expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
+  });
+
   it("puts the old files back when the sudo scope test or visudo -c fails after the switch", () => {
     let { t, sb, sd } = setup();
     let r = run(t, ["ops-update"], { STUB_SUDO_OPEN: "1" });
@@ -787,7 +809,7 @@ esac
 
   it("each runner content has its own OPS_VERSION (a change without a version bump fails here)", () => {
     // When the runner changes: raise OPS_VERSION in deploy/ops/dailybot-ops and add its sha256 here.
-    const VERSIONS: Record<number, string> = { 2: "e71ea9e65d8d106efb5be8ff35caf15541cde0a8c5f76dc75901093cdbb67834" };
+    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a" };
     const v = Number(readFileSync(RUNNER, "utf8").match(/^OPS_VERSION=(\d+)/m)![1]);
     expect(VERSIONS[v], `OPS_VERSION ${v} not recorded`).toBe(sha(RUNNER));
     expect(v).toBe(Math.max(...Object.keys(VERSIONS).map(Number)));
