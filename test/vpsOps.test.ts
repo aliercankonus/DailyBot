@@ -21,7 +21,7 @@ const COMPOSE = join(ROOT, "docker-compose.backup.yml");
 const PW = "SECRETPW0rd";
 const KEY = "SECRETKEYVALUE0123456789abcdefABCDEF0123456=";
 const S3 = "https://KEYID123:SECRETS3VALUE@s3.us-east-005.backblazeb2.com/b?region=us-east-005&prefix=dailybot";
-const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck"];
+const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck", "compose-diff"];
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
 // ---- gate ------------------------------------------------------------------------------------
@@ -394,10 +394,96 @@ describe("dailybot-ops gc-precheck", () => {
   });
 });
 
+// ---- compose-diff (read-only) -----------------------------------------------------------------
+describe("dailybot-ops compose-diff", () => {
+  const FIX = join(ROOT, "test/fixtures/docker-compose.vps.57591eb.yml");
+  const TARGET = join(ROOT, "docker-compose.vps.yml");
+  function setup(live: string | null, serve57: string = FIX) {
+    const t = setupRunner();
+    const p = join(t.s, "proj"); mkdirSync(p);
+    writeFileSync(join(p, ".env"), `API_TOKEN=ENVTOKENVALUE99\nDASHBOARD_PASSWORD=EnvDashPassword123\n`);
+    if (live !== null) writeFileSync(join(p, "docker-compose.yml"), live);
+    writeFileSync(join(t.bin, "curl"), `#!/usr/bin/env bash
+echo "curl $*" >> "$S/calls"
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift;; https://*) url=$1;; esac; shift; done
+case "$url" in *57591eb*) cp "${serve57}" "$out";; *a211a67*) cp "${TARGET}" "$out";; *) exit 22;; esac
+`);
+    chmodSync(join(t.bin, "curl"), 0o755);
+    return t;
+  }
+  const old = readFileSync(FIX, "utf8");
+
+  it("reports a comment-only difference as 0 lines and shows real differences, masked and redacted", () => {
+    const live = "# hPanel comment\n" + old.replace("services:\n", "services:  # trailing comment\n") +
+      "  extra:\n    image: x\n    environment:\n      FOO_PASSWORD: literalsecretvalue\n      TOK: ENVTOKENVALUE99\n";
+    const t = setup(live);
+    const r = run(t, ["compose-diff"]);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toMatch(/--- repo 57591eb \(<\) vs live \(>\): 5 differing lines/);
+    expect(r.out).toContain(">   extra:");
+    expect(r.out).toContain(">       FOO_PASSWORD: <withheld>");
+    expect(r.out).toContain(">     image: x"); // known-safe key
+    expect(r.out).toMatch(/--- repo a211a67 \(<\) vs live \(>\): [1-9]\d* differing lines/);
+    for (const v of ["literalsecretvalue", "ENVTOKENVALUE99", "EnvDashPassword123"]) expect(r.out).not.toContain(v);
+    expect(r.calls).toContain("raw.githubusercontent.com/aliercankonus/DailyBot/57591ebd940b0f2bd24e06b3abda80963b2af68b/docker-compose.vps.yml");
+    expect(r.calls).not.toMatch(/docker (compose|run|rm|stop|start|restart|pull|exec)\b/);
+    expect(r.audit).toMatch(/op=compose-diff ok/);
+  });
+
+  it("allow-list: canary secrets in any shape are withheld; references, ports and repo values are shown (review SEC-01..04)", () => {
+    const live = old + [
+      "  canary:",
+      "    image: ghcr.io/aliercankonus/dailybot:${GC_IMAGE_TAG:?set}",
+      "    environment:",
+      "      KEY: |", "        - blockcanary1", "        blockcanary2: x",
+      "      SECRET:", "        - nextlinecanary",
+      "      api_key: lowercasecanary", "      PIN_PASSWORD: 98765432", "      NAME2: 12345678abcanaryx", "      KEY3: ${X:?msgcanary}", "      WEBHOOK: 4321987", "      PASSWORD_1: digitcanary", "      PLAIN: plaincanary",
+      "      DB: postgres://u:urlcanary@db/x", "      QUOTED: \"quotedcanary\"",
+      "      X_TOKEN: ${X_TOKEN:-defaultcanary}", "      MODE: ${GC_MODE:-paper}", "      API_TOKEN: ${API_TOKEN:?set API_TOKEN}",
+      "      RETRIES: 5",
+      "    command:", "      - listsinglecanary", "      - BINANCE_KEY=listcanary", "      - sh",
+      "    ports:", "      - \"127.0.0.1:9999:8080\"",
+      "  canary2:", "    image: user:pw@host/img", "    restart: restartcanary", "    restart: unless-stopped",
+    ].join("\n") + "\n";
+    const r = run(setup(live), ["compose-diff"]);
+    expect(r.status, r.out).toBe(0);
+    for (const c of ["98765432", "12345678abcanaryx", "msgcanary", "4321987", "restartcanary", "pw@host", "blockcanary", "nextlinecanary", "lowercasecanary", "digitcanary", "plaincanary", "urlcanary", "quotedcanary", "defaultcanary", "listsinglecanary", "listcanary"])
+      expect(r.out, c).not.toContain(c);
+    for (const shown of ["MODE: ${GC_MODE:-paper}", "API_TOKEN: ${API_TOKEN:", "RETRIES: 5", "restart: unless-stopped", '- "127.0.0.1:9999:8080"', "- sh", "image: ghcr.io/aliercankonus/dailybot:${GC_IMAGE_TAG:?set}"])
+      expect(r.out, shown).toContain(shown);
+    expect(r.out).toMatch(/- BINANCE_KEY=(<withheld>|\*\*\*)/);
+  });
+
+  it("redacts every project env value literally, also quoted, exported or with CR", () => {
+    const t = setup(old + "  x:\n    image: envcanaryA\n    name: envcanaryB\n");
+    writeFileSync(join(t.s, "proj", ".env"), `export SOMETHING="envcanaryA"\r\nOTHER='envcanaryB'\n`);
+    const r = run(t, ["compose-diff"]);
+    expect(r.out).not.toContain("envcanaryA"); expect(r.out).not.toContain("envcanaryB");
+  });
+
+  it("identical live file: 0 differing lines against 57591eb", () => {
+    const r = run(setup(old), ["compose-diff"]);
+    expect(r.out).toMatch(/repo 57591eb \(<\) vs live \(>\): 0 differing lines/);
+  });
+
+  it("does not compare against a downloaded file with the wrong sha256", () => {
+    const r = run(setup(old, TARGET), ["compose-diff"]);
+    expect(r.out).toContain("repo 57591eb: sha256 mismatch, not compared");
+    expect(r.out).toMatch(/repo a211a67 \(<\) vs live/);
+  });
+
+  it("stops when the live compose is absent", () => {
+    const r = run(setup(null), ["compose-diff"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("RESULT: STOPPED: live compose absent");
+  });
+});
+
 // ---- allowlists, installer, workflow ---------------------------------------------------------
 describe("allowlists and installer", () => {
-  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update|gc-precheck/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
-  it("gate, sudoers, runner and workflow allow exactly the same five operations", () => {
+  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
+  it("gate, sudoers, runner and workflow allow exactly the same six operations", () => {
     const want = [...OPSLIST].sort();
     expect(words(readFileSync(GATE, "utf8").split("case")[1].split(")")[0])).toEqual(want);
     expect(words(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8").split("NOPASSWD:")[1])).toEqual(want);

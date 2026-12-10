@@ -52,7 +52,7 @@ stop() { say "RESULT: STOPPED: $*"; audit "stopped: $*"; exit 1; }
 brief() { sed -nE 's/.*"level":"([a-z]+)".*"msg":"([^"]{0,200})".*/\1 \2/p; t; s/.*/(non-json line)/p' | redact; }
 
 OP=${1:-}
-case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck) ;; *) OP=invalid; stop "unsupported operation";; esac
+case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff) ;; *) OP=invalid; stop "unsupported operation";; esac
 [ "$#" -eq 1 ] || stop "exactly one argument expected"
 
 exec 9>"$LOCK"
@@ -129,6 +129,75 @@ gc-precheck)
       console.log("mode="+s.mode+" killSwitch="+k+" open="+o.length+" withoutStopOrder="+o.filter(x=>!x.stopOrderId).length)})()
       .catch(e=>console.log("check failed: "+e.message))' 2>/dev/null | head -n 1 || true)
     say "${a%%:*} api: ${out:-unreachable}"
+  done
+  audit "ok"; exit 0 ;;
+compose-diff)
+  # READ-ONLY: the live project compose against two reviewed repo versions (57591eb = deployed
+  # 2026-12-06, main a211a67 = GC target), comments/blank lines/trailing spaces ignored. Each repo
+  # file is fetched at its commit and used only with its pinned sha256. Values are printed only
+  # when known safe (safe(), an allow-list); every project env value is also redacted literally.
+  # Every non-empty project env value is a literal to redact (quotes, export and CR stripped).
+  while IFS= read -r v; do v=${v#export }; v=${v#*=}; v=${v%$'\r'}; v=${v#[\"\']}; v=${v%[\"\']}
+    [ -n "$v" ] && SECRET_VALS+=("$v"); done < <(grep -E '^(export )?[A-Za-z_][A-Za-z0-9_]*=' "$PROJ/.env" 2>/dev/null || true)
+  [ -f "$PROJ/docker-compose.yml" ] || stop "live compose absent"
+  norm() { sed -E 's/[[:space:]]+#.*$//; s/^[[:space:]]*#.*$//; s/[[:space:]]+$//' "$1" | grep -v '^$' || true; }
+  # Allow-list (review SEC-01/02): a value is printed only when it is a compose variable reference,
+  # a plain number/boolean/mode word, or under a known-safe key; everything else is "<withheld>".
+  # Block-scalar continuation lines and any line that is not "key: value" or "- item" are withheld.
+  safe() { awk '
+    function secretish(k) { return tolower(k) ~ /pass|pwd|token|secret|key|cred|auth|dsn|private|cookie|salt|cert|user|pin|hmac|sig|jwt|seed|mnemonic|bearer|session|hook/ }
+    function unq(v) { gsub(/^["\047]|["\047]$/, "", v); return v }
+    # Re-review SEC-06/07: strict per-key patterns; `${VAR:?msg}` only when the repo has it.
+    function okval(k, v) {
+      v = unq(v); if (v in known) return 1
+      if (v ~ /^\$\{[A-Za-z0-9_]+\}$/) return 1
+      if (secretish(k)) return 0
+      if (v ~ /^\$\{[A-Za-z0-9_]+:?-[A-Za-z0-9._:\/-]*\}$/) return 1
+      if (k == "image") return v ~ /^[a-z0-9._\/-]+(:[A-Za-z0-9._-]*\$\{[A-Za-z0-9_]+(:\?[^}@]*)?\}|:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]+)?$/
+      if (k == "restart") return v ~ /^(no|always|unless-stopped|on-failure(:[0-9]+)?)$/
+      if (k == "condition") return v ~ /^service_(healthy|started|completed_successfully)$/
+      if (k ~ /^(interval|timeout|start_period|start_interval)$/) return v ~ /^[0-9]+(ms|s|m|h)$/ && length(v) <= 6
+      if (k == "external") return v ~ /^(true|false)$/
+      if (v ~ /^(true|false|paper|testnet|live)$/) return 1
+      return v ~ /^[0-9]+(\.[0-9]+)?(ms|s|m|h|d)?$/ && length(v) <= 5
+    }
+    function split_line(l) { ind = l; sub(/[^ ].*$/, "", ind); body = substr(l, length(ind) + 1) }
+    BEGIN { hide = -1 }
+    # First file: the reviewed repo version (public). Its items and values are safe to print.
+    FNR == NR { split_line($0)
+      if (body ~ /^- /) { it = unq(substr(body, 3)); known[it] = 1; if (it ~ /=/) { sub(/^[^=]*=/, "", it); known[unq(it)] = 1 } }
+      else if (body ~ /:/) { v = body; sub(/^[^:]*:[ ]*/, "", v); if (v != "") known[unq(v)] = 1 }
+      next }
+    {
+      p = substr($0, 1, 2); split_line(substr($0, 3)); b = body
+      if (hide >= 0 && length(ind) > hide) { print p ind "<line withheld>"; next }
+      hide = -1
+      if (b ~ /^- /) {
+        it = unq(substr(b, 3))
+        if (it in known || it ~ /^[0-9.]*:?[0-9]+:[0-9]+(\/(tcp|udp))?$/) { print p ind b; next }
+        if (it ~ /^[A-Za-z0-9_.-]+=/) { k = it; sub(/=.*/, "", k); v = it; sub(/^[^=]*=/, "", v)
+          print p ind "- " k "=" (okval(k, v) ? v : "<withheld>"); next }
+        print p ind "- <withheld>"; next
+      }
+      if (b ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:( |$)/) { k = b; sub(/:.*/, "", k); v = b; sub(/^[^:]*:[ ]*/, "", v); gsub(/["\047]/, "", k)
+        if (v ~ /^[|>][-+]?[0-9]*$/ || (v == "" && secretish(k))) hide = length(ind)
+        if (v == "") { print p ind k ":"; next }
+        print p ind k ": " (okval(k, v) ? v : "<withheld>"); next }
+      print p ind "<line withheld>"
+    }' "$1" -; }
+  T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+  norm "$PROJ/docker-compose.yml" >"$T/live"
+  say "live compose: $(wc -l <"$PROJ/docker-compose.yml") lines, $(wc -l <"$T/live") without comments/blank lines"
+  for ref in 57591ebd940b0f2bd24e06b3abda80963b2af68b:ca43e72afe7e522c047e0619f25bc60a083042b87fc6eca128a8ea61a5413682 \
+             a211a6788f75cca272ccfddf47210d239b3208e2:5d63acee7f7d6e5373439b6a1c5f2e2813314fe07ba74c001a73c11c51c57187; do
+    c=${ref%%:*}; want=${ref#*:}
+    curl -fsSL --proto =https --proto-redir =https --max-filesize 1000000 --max-time 60 -o "$T/repo" "https://raw.githubusercontent.com/aliercankonus/DailyBot/$c/docker-compose.vps.yml" \
+      || { say "repo ${c:0:7}: download failed"; continue; }
+    [ "$(sha256sum "$T/repo" | cut -d' ' -f1)" = "$want" ] || { say "repo ${c:0:7}: sha256 mismatch, not compared"; continue; }
+    norm "$T/repo" >"$T/r"
+    n=$(diff "$T/r" "$T/live" | grep -c '^[<>]' || true)
+    say "--- repo ${c:0:7} (<) vs live (>): $n differing lines, ignoring comments and blank lines"
+    diff "$T/r" "$T/live" | grep '^[<>]' | safe "$T/r" | redact | head -n 80 || true
   done
   audit "ok"; exit 0 ;;
 backup-logs)

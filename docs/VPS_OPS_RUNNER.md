@@ -23,7 +23,7 @@ Sources: GitHub "Deployments and environments" docs; OpenSSH authorized_keys `co
 ## Design
 ```
 agent --gh api workflow_dispatch--> GitHub Actions job "vps-ops"
-        (operation = status | backup-logs | backup-start | backup-update | gc-precheck)
+        (operation = status | backup-logs | backup-start | backup-update | gc-precheck | compose-diff)
             | waits for the OWNER's approval (environment vps-ops, required reviewer, branch main only)
             | only then gets secret VPS_OPS_SSH_KEY; no checkout, permissions {}
             v
@@ -65,6 +65,19 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   (the container's own API_TOKEN never leaves the container) and prints mode, kill switch ON/off/unknown,
   the open position count and how many lack a stop order; an HTTP error prints "check failed". All
   secret-looking values of the project env are added to the literal redaction list. It changes nothing.
+- `compose-diff` (added 2026-12-10, READ-ONLY): the live /docker/dailybot/docker-compose.yml against two
+  reviewed repo versions (57591eb, deployed 2026-12-06; main a211a67, the GC target), each fetched at its
+  commit and compared only when its sha256 matches the pinned value. Comments, blank lines and trailing
+  spaces are ignored; it prints the number of differing lines and up to 80 of them per version. Values
+  are printed only from an allow-list (security review: a deny-list of key names leaked block scalars,
+  lowercase/digit keys and list items): a compose variable reference (`${VAR}`, `${VAR:?msg}`, or
+  `${VAR:-default}` under a non-secret key), a number/boolean/mode word, a value that also appears in the
+  public repo version, or a strict per-key pattern (image reference without userinfo, restart policy,
+  durations, short numbers; re-review SEC-06/07). Everything else prints `<withheld>`;
+  lines under a block scalar or an empty secret-looking key and lines that are not `key: value` or
+  `- item` print `<line withheld>`. Every value of the project env is also redacted literally (quotes,
+  `export` and CR stripped). Used before the GC deploy (the live file matched no repo
+  version) and after it (hPanel may store the pasted file in another form). It changes nothing.
 - Changing an operation = a new reviewed runner, a new install with the owner's approval
   (install.sh pins each file's sha256; the runner pins the compose sha256).
 
