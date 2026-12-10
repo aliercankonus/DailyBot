@@ -59,3 +59,18 @@ The compliance lock (35 days) keeps every file undeletable until its date; the r
 ## 6. Open points for the owner
 
 - Decided 2026-12-10 (see Status).
+
+## 7. Heartbeat (owner decision 2026-12-10)
+
+Automatic health monitoring without any access to the VPS: after each run the backup service pings
+`BACKUP_PING_URL` (success) or `BACKUP_PING_URL/fail` (failure or bad configuration). The external
+monitor (healthchecks.io free plan; open source, can be self-hosted later) alerts the owner by
+Telegram/e-mail when the success ping is missing for 1 day + 2 h grace, or on a fail ping; it also
+alerts when the VPS is down. The ping URL is a secret: the owner adds it to
+/root/dailybot-backup.env; it never reaches the agent. Rejected: daily `vps-ops status` from the
+report (needs a daily approval or an unapproved read key, which PLAN.md forbids before Stage 0
+closes); backup status in the dashboard API (schema change + production deploy); B2 listing by the
+agent (B2 key in agent context).
+Steps: [APPROVAL] merge the ping code -> new image -> pin it in docker-compose.backup.yml and the
+runner -> [APPROVAL] merge -> [APPROVAL] reinstall the runner -> owner creates the check and adds
+the URL -> [APPROVAL] `vps-ops backup-update` -> first ping visible in healthchecks.io.
