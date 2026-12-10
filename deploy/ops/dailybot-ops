@@ -52,7 +52,7 @@ stop() { say "RESULT: STOPPED: $*"; audit "stopped: $*"; exit 1; }
 brief() { sed -nE 's/.*"level":"([a-z]+)".*"msg":"([^"]{0,200})".*/\1 \2/p; t; s/.*/(non-json line)/p' | redact; }
 
 OP=${1:-}
-case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck) ;; *) OP=invalid; stop "unsupported operation";; esac
+case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff) ;; *) OP=invalid; stop "unsupported operation";; esac
 [ "$#" -eq 1 ] || stop "exactly one argument expected"
 
 exec 9>"$LOCK"
@@ -129,6 +129,31 @@ gc-precheck)
       console.log("mode="+s.mode+" killSwitch="+k+" open="+o.length+" withoutStopOrder="+o.filter(x=>!x.stopOrderId).length)})()
       .catch(e=>console.log("check failed: "+e.message))' 2>/dev/null | head -n 1 || true)
     say "${a%%:*} api: ${out:-unreachable}"
+  done
+  audit "ok"; exit 0 ;;
+compose-diff)
+  # READ-ONLY: the live project compose against two reviewed repo versions (57591eb = deployed
+  # 2026-12-06, main a211a67 = GC target), comments/blank lines/trailing spaces ignored. Each repo
+  # file is fetched at its commit and used only with its pinned sha256. Lines that look like a
+  # secret are masked; the literal secret-looking values of the project env are redacted too.
+  while IFS= read -r v; do v=${v#*=}; [ -n "$v" ] && SECRET_VALS+=("$v"); done \
+    < <(grep -E '^[A-Z_]*(PASSWORD|TOKEN|SECRET|KEY)[A-Z_]*=' "$PROJ/.env" 2>/dev/null || true)
+  [ -f "$PROJ/docker-compose.yml" ] || stop "live compose absent"
+  norm() { sed -E 's/[[:space:]]+#.*$//; s/^[[:space:]]*#.*$//; s/[[:space:]]+$//' "$1" | grep -v '^$' || true; }
+  mask() { sed -E 's/((PASSWORD|TOKEN|SECRET|KEY)[A-Z_]*"?[[:space:]]*[:=][[:space:]]*)[^$[:space:]].*/\1***/'; }
+  T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+  norm "$PROJ/docker-compose.yml" >"$T/live"
+  say "live compose: $(wc -l <"$PROJ/docker-compose.yml") lines, $(wc -l <"$T/live") without comments/blank lines"
+  for ref in 57591ebd940b0f2bd24e06b3abda80963b2af68b:ca43e72afe7e522c047e0619f25bc60a083042b87fc6eca128a8ea61a5413682 \
+             a211a6788f75cca272ccfddf47210d239b3208e2:5d63acee7f7d6e5373439b6a1c5f2e2813314fe07ba74c001a73c11c51c57187; do
+    c=${ref%%:*}; want=${ref#*:}
+    curl -fsSL --max-time 60 -o "$T/repo" "https://raw.githubusercontent.com/aliercankonus/DailyBot/$c/docker-compose.vps.yml" \
+      || { say "repo ${c:0:7}: download failed"; continue; }
+    [ "$(sha256sum "$T/repo" | cut -d' ' -f1)" = "$want" ] || { say "repo ${c:0:7}: sha256 mismatch, not compared"; continue; }
+    norm "$T/repo" >"$T/r"
+    n=$(diff "$T/r" "$T/live" | grep -c '^[<>]' || true)
+    say "--- repo ${c:0:7} (<) vs live (>): $n differing lines, ignoring comments and blank lines"
+    diff "$T/r" "$T/live" | grep '^[<>]' | mask | redact | head -n 80 || true
   done
   audit "ok"; exit 0 ;;
 backup-logs)

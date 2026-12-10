@@ -9,10 +9,10 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "status | backup-logs | backup-start | backup-update | gc-precheck"
+        description: "status | backup-logs | backup-start | backup-update | gc-precheck | compose-diff"
         type: choice
         required: true
-        options: [status, backup-logs, backup-start, backup-update, gc-precheck]
+        options: [status, backup-logs, backup-start, backup-update, gc-precheck, compose-diff]
 
 permissions: {}
 
@@ -34,7 +34,7 @@ jobs:
           HOST: ${{ secrets.VPS_OPS_HOST }} # secrets: the IP is masked in the public log
         run: |
           set -euo pipefail
-          case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck) ;; *) echo "unsupported operation"; exit 64;; esac
+          case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff) ;; *) echo "unsupported operation"; exit 64;; esac
           [ -n "$SSH_KEY" ] && [ -n "$KNOWN_HOSTS" ] && [ -n "$HOST" ] || { echo "environment vps-ops is not configured"; exit 1; }
           d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
           printf '%s\n' "$SSH_KEY" >"$d/id"; chmod 600 "$d/id"
