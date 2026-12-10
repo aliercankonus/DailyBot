@@ -128,6 +128,31 @@ Role -> reuse source (no role starts from scratch):
 | Security | existing `security-reviewer` + installed security-audit |
 | Verifier | existing `finding-verifier` + verification-before-completion; elephant-goldfish drift-report |
 
+## SkillFinder: existing discovery tools (2026-12-10)
+
+Detail: [skillfinder.md](skillfinder.md). Findings:
+- vercel-labs/skills CLI (MIT): remote search via skills.sh, but `add` installs and has opt-out telemetry and
+  needs npx -> reference only; copy its lock-file idea (hash + commit pin).
+- `find-skills` skill (MIT): adapt its heuristics (never trust a search hit alone, prefer trusted owners, be
+  sceptical of low-star repos); drop its install step. Install counts are not a safety signal.
+- Claude Code built-in plugin discovery: best read-only inventory (component list without installing). Plugins
+  run hooks/MCP/bin outside the sandbox and a git-address install has no confirmation, so SkillFinder never
+  issues install commands.
+- Catalogues (claude-code-templates, awesome lists, linkly list): leads only, always verified at the source repo.
+  ClawHub: reported malware campaigns (unverified) -> not a trusted source.
+- Skill security scanners: unverified, and published tests show scanners miss malicious skills -> second
+  opinion at most; never run a scanner that executes configured MCP servers. Copy secure-skills' threat
+  categories (exfiltration, prompt injection, credential access, obfuscation, reverse shell, external URLs).
+
+Proposed SkillFinder (search and report only; tools: Read, Grep, shallow clone into scratch, allowlisted fetch;
+no npx, no installs): search order repo + PROGRESS (incl. failed research) -> installed skills/plugins ->
+first-party Anthropic repos -> catalogues as leads -> GitHub search. Vetting checklist: licence, maintenance,
+provenance, surface inventory (hooks, MCP, bin, scripts, URLs, obfuscation), read-based threat scan, fit with
+approval and secret rules, pinned commit SHA. Output per candidate: ~15 lines ending in use / adapt /
+reference / reject with verified and unverified facts marked. Owner-approved only: any install into `.claude/`
+(reviewed bootstrap, pinned SHA), enabling marketplaces, new dependencies, running third-party scanners or
+CLIs, sending repo content out, auto-update, reversing a reject.
+
 ## Proposed first steps after the Stage 0 gate (each needs owner approval)
 
 1. Separate platform repo (per PLAN Stage 1); no access to DailyBot production or keys.
