@@ -18,6 +18,7 @@ CONSTRAINTS (verbatim / binding):
 - Owner granted `mcp__hostinger__execute` (read-only VPS checks are fine; mutations still need per-action approval).
 
 ## Latest (2026-12-10 09:25 UTC)
+- 2026-12-10: VPS ops channel MERGED (main 0d01a43, CI green), install.sh sha256 4c8bafdc…aaea4. Waiting: owner install approval, then GitHub environment vps-ops setup, then status / backup-start runs (each approved in GitHub).
 - 2026-12-10: VPS ops channel on branch (5c26824, CI green, security review fixed). Waiting: owner decision on S1 (process-only approval), then merge approval, install approval, GitHub environment setup, then status and backup-start runs.
 - 2026-12-10: daily backup MERGED (main ce17cf8, CI green), compose sha256 143e7ed1…3903. Not started. Next: owner B2 lifecycle rule, then separate operation approval to start dailybot-backup on the VPS.
 - 2026-12-10: isolated restore PASSED (7 dbs, 0 mismatches, RTO 8 s), production unchanged, restore project removed. First backup proven restorable. Next decision (owner): automatic daily backup = compose change/deploy, separate approval.
