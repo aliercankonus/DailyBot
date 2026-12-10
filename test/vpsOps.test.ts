@@ -1,0 +1,305 @@
+// Restricted operations channel (docs/VPS_OPS_RUNNER.md): gate, root runner, installer, workflow.
+// Proves: only three exact words pass the gate; the runner is default-deny; backup-start verifies
+// the pinned compose sha256, builds/validates backup.env without printing values, refuses values
+// compose would change, stops when production containers change, and reports the first-run result;
+// the four allowlists agree; install.sh pins the reviewed file hashes; the workflow is manual-only,
+// approval-gated, has no checkout and no permissions.
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const ROOT = process.cwd();
+const OPS = join(ROOT, "deploy/ops");
+const GATE = join(OPS, "dailybot-ops-gate");
+const RUNNER = join(OPS, "dailybot-ops");
+const INSTALL = join(OPS, "install.sh");
+const WF = join(ROOT, ".github/workflows/vps-ops.yml");
+const COMPOSE = join(ROOT, "docker-compose.backup.yml");
+const PW = "SECRETPW0rd";
+const KEY = "SECRETKEYVALUE0123456789abcdefABCDEF0123456=";
+const S3 = "https://KEYID123:SECRETS3VALUE@s3.us-east-005.backblazeb2.com/b?region=us-east-005&prefix=dailybot";
+const OPSLIST = ["status", "backup-logs", "backup-start"];
+const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
+
+// ---- gate ------------------------------------------------------------------------------------
+function gate(cmd: string | undefined) {
+  const d = mkdtempSync(join(tmpdir(), "gate-"));
+  const log = join(d, "calls");
+  writeFileSync(join(d, "sudo"), `#!/bin/sh\necho "sudo $*" >> ${log}\n`);
+  writeFileSync(join(d, "logger"), `#!/bin/sh\necho "logger $*" >> ${log}\n`);
+  chmodSync(join(d, "sudo"), 0o755); chmodSync(join(d, "logger"), 0o755);
+  const g = join(d, "gate");
+  writeFileSync(g, readFileSync(GATE, "utf8").replaceAll("/usr/bin/sudo", join(d, "sudo")).replaceAll("/usr/bin/logger", join(d, "logger")));
+  const env: Record<string, string> = { PATH: "/usr/bin:/bin" };
+  if (cmd !== undefined) env.SSH_ORIGINAL_COMMAND = cmd;
+  const r = spawnSync("sh", [g], { encoding: "utf8", env });
+  return { status: r.status, out: r.stdout + r.stderr, calls: existsSync(log) ? readFileSync(log, "utf8") : "" };
+}
+
+describe("dailybot-ops-gate", () => {
+  it.each(OPSLIST)("passes exactly '%s' to the root runner via sudo -n", (op) => {
+    const r = gate(op);
+    expect(r.status).toBe(0);
+    expect(r.calls.trim()).toBe(`sudo -n /usr/local/sbin/dailybot-ops ${op}`);
+  });
+  it.each([undefined, "", "status ", " status", "status; id", "status && id", "status\nid", "$(id)", "`id`",
+    "backup-start --force", "STATUS", "bash", "restart", "backup-logs | sh", "status #"])("denies %j without calling sudo", (cmd) => {
+    const r = gate(cmd);
+    expect(r.status).toBe(64);
+    expect(r.out).toContain("DENIED");
+    expect(r.calls).not.toContain("sudo");
+    expect(r.calls).not.toMatch(/id|bash|restart/); // the denied text is not echoed into syslog
+  });
+});
+
+// ---- runner ----------------------------------------------------------------------------------
+const STUB = `#!/usr/bin/env bash
+echo "docker $*" >> "$S/calls"
+started() { [ -f "$S/up" ]; }
+case "$1" in
+  ps)
+    if [ "$2" = -aq ]; then echo aaa; echo bbb; echo ccc; started && echo ddd; exit 0; fi
+    if [[ "$*" == *'{{.Names}}\\t{{.Image}}'* ]]; then printf 'dailybot-engine-1\\tghcr.io/x:57591eb\\tUp 3 days (healthy)\\n'; exit 0; fi
+    if [[ "$*" == *'{{.Names}}\\t'* ]]; then printf 'dailybot-engine-1\\tUp 3 days (healthy)\\ndailybot-postgres-1\\tUp 3 days\\n'; exit 0; fi
+    printf 'dailybot-engine-1\\ndailybot-postgres-1\\nother-thing\\n'; { started || [ -n "$STUB_PRESENT" ]; } && echo dailybot-backup-db-backup-1; exit 0;;
+  inspect)
+    if [[ "$*" == *'.Config.Env'* ]]; then printf 'PATH=/usr/bin\\nREGISTRY_DATABASE_URL=%s\\nMODE=paper\\n' "$STUB_DBURL"; exit 0; fi
+    if [[ "$*" == *'.State.Health'* ]]; then echo "running health=healthy restarts=0"; exit 0; fi
+    sfx=""; started && [ -n "$STUB_CHANGE" ] && sfx=1
+    echo "/dailybot-engine-1 aaa ghcr.io/x:57591eb running 2026-12-07T00:00:00Z \${sfx:-0}"
+    echo "/dailybot-postgres-1 bbb postgres:16 running 2026-12-07T00:00:00Z 0"
+    echo "/other ccc nginx running 2026-12-07T00:00:00Z 0"
+    started && echo "/dailybot-backup-db-backup-1 ddd ghcr.io/x:a5f43a5 running 2026-12-10T10:00:00Z 0"
+    exit 0;;
+  compose) [ -f "$S/dir/backup.env" ] && echo "envmode $(stat -c %a "$S/dir/backup.env")" >> "$S/calls"; touch "$S/up"; echo " Container dailybot-backup-db-backup-1  Started"; exit "\${STUB_UP_RC:-0}";;
+  logs) printf '%b' "$STUB_LOGS"; exit 0;;
+esac
+exit 0
+`;
+const CURL = `#!/usr/bin/env bash
+echo "curl $*" >> "$S/calls"
+while [ $# -gt 0 ]; do [ "$1" = -o ] && { cp "$STUB_COMPOSE_SRC" "$2"; }; shift; done
+exit 0
+`;
+const OK_LOGS = '{"level":"info","msg":"backup env ok"}\\n{"level":"info","msg":"BACKUP OK","stamp":"20261210T101500Z","databases":[{"name":"trader","bytes":1}]}\\n';
+
+function setupRunner(o: { compose?: "repo" | "bad" | "none"; secrets?: string | null; dburl?: string } = {}) {
+  const s = mkdtempSync(join(tmpdir(), "ops-"));
+  const bin = join(s, "bin"); mkdirSync(bin);
+  writeFileSync(join(bin, "docker"), STUB); chmodSync(join(bin, "docker"), 0o755);
+  writeFileSync(join(bin, "curl"), CURL); chmodSync(join(bin, "curl"), 0o755);
+  const dir = join(s, "dir"); mkdirSync(dir);
+  if ((o.compose ?? "repo") === "repo") copyFileSync(COMPOSE, join(dir, "docker-compose.backup.yml"));
+  if (o.compose === "bad") writeFileSync(join(dir, "docker-compose.backup.yml"), "name: evil\n");
+  const secrets = join(s, "dailybot-backup.env");
+  if (o.secrets !== null) writeFileSync(secrets, o.secrets ?? `BACKUP_S3_URL=${S3}\nBACKUP_KEY=${KEY}\nOTHER=1\n`);
+  return { s, bin, dir, secrets, dburl: o.dburl ?? `postgres://trader:${PW}@postgres:5432/trader` };
+}
+
+function run(t: ReturnType<typeof setupRunner>, args: string[], env: Record<string, string> = {}) {
+  const r = spawnSync("bash", [RUNNER, ...args], {
+    encoding: "utf8",
+    env: { OPS_TEST: "1", OPS_PATH: `${t.bin}:/usr/bin:/bin`, OPS_DIR: t.dir, OPS_SECRETS: t.secrets, OPS_AUDIT: join(t.s, "audit"), OPS_LOCK: join(t.s, "lock"),
+      OPS_WAIT_S: "20", S: t.s, STUB_DBURL: t.dburl, STUB_LOGS: OK_LOGS, STUB_COMPOSE_SRC: COMPOSE, ...env },
+  });
+  const calls = existsSync(join(t.s, "calls")) ? readFileSync(join(t.s, "calls"), "utf8") : "";
+  const audit = existsSync(join(t.s, "audit")) ? readFileSync(join(t.s, "audit"), "utf8") : "";
+  return { status: r.status, out: r.stdout + r.stderr, calls, audit };
+}
+const noSecret = (...texts: string[]) => { for (const x of texts) for (const v of [PW, "SECRETS3VALUE", "SECRETKEYVALUE"]) expect(x).not.toContain(v); };
+
+describe("dailybot-ops runner", () => {
+  it.each([[[]], [["restart"]], [["status", "x"]], [["status;id"]]])("refuses %j and runs nothing", (args) => {
+    const t = setupRunner();
+    const r = run(t, args as string[]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/RESULT: STOPPED/);
+    expect(r.calls).toBe("");
+  });
+
+  it("status lists only dailybot containers and the backup health", () => {
+    const t = setupRunner();
+    const r = run(t, ["status"]);
+    expect(r.status).toBe(0);
+    expect(r.out).toContain("dailybot-engine-1");
+    expect(r.out).toContain("backup container:");
+    expect(r.calls).not.toMatch(/compose|logs/);
+    expect(r.audit).toMatch(/op=status ok/);
+  });
+
+  it("backup-logs prints only level and msg, redacted (patterns and literal values)", () => {
+    const t = setupRunner();
+    writeFileSync(join(t.dir, "backup.env"), `DATABASE_URL=${t.dburl}\nBACKUP_S3_URL=${S3}\nBACKUP_KEY=${KEY}\n`);
+    const r = run(t, ["backup-logs"], { STUB_LOGS: `{"level":"error","msg":"connect postgres://trader:${PW}@db/trader failed","error":"x"}\\n{"level":"info","msg":"key ${KEY} and ${PW} raw","bytes":5}\\nBACKUP_S3_URL=${S3}\\nplain text ${PW}\\n` });
+    expect(r.status).toBe(0);
+    expect(r.out).toContain("error connect postgres://***@db/trader failed");
+    expect(r.out).toContain("info key *** and *** raw");
+    expect(r.out).toContain("(non-json line)");
+    expect(r.out).not.toContain('"bytes"');
+    noSecret(r.out);
+  });
+
+  it("status shows names and states only, no images", () => {
+    const t = setupRunner();
+    const r = run(t, ["status"]);
+    expect(r.out).not.toContain("ghcr.io");
+  });
+
+  it("ignores OPS_* overrides unless OPS_TEST=1 (production paths stay fixed)", () => {
+    expect(readFileSync(RUNNER, "utf8")).toMatch(/if \[ "\$\{OPS_TEST:-\}" = 1 \]; then\n  PATH=\$OPS_PATH/);
+    expect(readFileSync(RUNNER, "utf8")).toMatch(/^#!\/bin\/bash\n/);
+    expect(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8")).toMatch(/Defaults!\/usr\/local\/sbin\/dailybot-ops env_reset, !setenv, secure_path=/);
+  });
+
+  it("backup-start: verifies sha, writes backup.env 600, production unchanged, first run OK, no secret printed", () => {
+    const t = setupRunner();
+    const r = run(t, ["backup-start"]);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("compose sha256 OK");
+    expect(r.out).toMatch(/backup.env: DATABASE_URL len=\d+ ok/);
+    expect(r.out).toContain("production containers unchanged after start");
+    expect(r.out).toContain("production containers unchanged after the first run");
+    expect(r.out).toContain("RESULT: BACKUP STARTED, FIRST RUN OK (stamp 20261210T101500Z, databases 1)");
+    expect(r.out).toContain("info BACKUP OK");
+    expect(r.out).not.toMatch(/"bytes"|"rows"/); // public job log: no sizes or row counts
+    expect(r.calls).toContain("docker compose -f docker-compose.backup.yml up -d");
+    expect(r.calls).toContain("envmode 600");
+    const env = readFileSync(join(t.dir, "backup.env"), "utf8");
+    expect(env).toBe(`DATABASE_URL=${t.dburl}\nBACKUP_S3_URL=${S3}\nBACKUP_KEY=${KEY}\n`); // OTHER= not copied
+    expect(statSync(join(t.dir, "backup.env")).mode & 0o777).toBe(0o600);
+    noSecret(r.out, r.calls, r.audit);
+  });
+
+  it("backup-start downloads the compose file at the pinned commit when absent", () => {
+    const t = setupRunner({ compose: "none" });
+    const r = run(t, ["backup-start"]);
+    expect(r.status, r.out).toBe(0);
+    expect(r.calls).toContain("https://raw.githubusercontent.com/aliercankonus/DailyBot/ce17cf85cd7e9104bd1b8ed5e1783be51645f99b/docker-compose.backup.yml");
+  });
+
+  it("pins the same compose sha256 as the reviewed file on main", () => {
+    expect(readFileSync(RUNNER, "utf8")).toContain(`COMPOSE_SHA=${sha(COMPOSE)}`);
+  });
+
+  it("refuses a compose file with another sha256 and starts nothing", () => {
+    const t = setupRunner({ compose: "bad" });
+    const r = run(t, ["backup-start"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/compose sha256 mismatch/);
+    expect(r.calls).not.toContain("compose");
+    expect(readFileSync(join(t.dir, "docker-compose.backup.yml"), "utf8")).toBe("name: evil\n"); // kept for inspection
+  });
+
+  it.each([["$"], ["'"], ['"'], [" "], ["\\\\"], ["`"]])("refuses a database password containing %s and starts nothing", (ch) => {
+    const t = setupRunner({ dburl: `postgres://trader:${PW}${ch.replace("\\\\", "\\")}x@postgres:5432/trader` });
+    const r = run(t, ["backup-start"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/DATABASE_URL has a character compose would change/);
+    expect(r.calls).not.toContain("compose");
+    noSecret(r.out);
+  });
+
+  it("refuses when a secret line is missing or the secrets file is absent", () => {
+    let t = setupRunner({ secrets: `BACKUP_S3_URL=${S3}\n` });
+    let r = run(t, ["backup-start"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/BACKUP_KEY present 0 times/);
+    expect(r.calls).not.toContain("compose");
+    expect(existsSync(join(t.dir, "backup.env"))).toBe(false); // a bad build is not kept
+    expect(existsSync(join(t.dir, "backup.env.tmp"))).toBe(false);
+    t = setupRunner({ secrets: null });
+    r = run(t, ["backup-start"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/missing/);
+  });
+
+  it("does nothing when the backup container already exists", () => {
+    const t = setupRunner();
+    const r = run(t, ["backup-start"], { STUB_PRESENT: "1" });
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/ALREADY PRESENT/);
+    expect(r.calls).not.toContain("compose");
+  });
+
+  it("stops loudly when a production container changes after the start", () => {
+    const t = setupRunner();
+    const r = run(t, ["backup-start"], { STUB_CHANGE: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/PRODUCTION CONTAINERS CHANGED/);
+    expect(r.out).not.toContain("FIRST RUN OK");
+  });
+
+  it("reports a failed first run as a failure", () => {
+    const t = setupRunner();
+    const r = run(t, ["backup-start"], { STUB_LOGS: '{"level":"error","msg":"BACKUP FAILED","error":"x"}\\n' });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/first run did not succeed/);
+  });
+
+  it("reports a misconfigured first run as a failure", () => {
+    const t = setupRunner();
+    const r = run(t, ["backup-start"], { STUB_LOGS: '{"level":"error","msg":"BACKUP MISCONFIGURED: BACKUP_KEY"}\\n' });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/first run did not succeed/);
+  });
+
+  it("stops when compose up fails", () => {
+    const t = setupRunner();
+    const r = run(t, ["backup-start"], { STUB_UP_RC: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/docker compose up failed/);
+  });
+});
+
+// ---- allowlists, installer, workflow ---------------------------------------------------------
+describe("allowlists and installer", () => {
+  const words = (s: string) => s.match(/status|backup-logs|backup-start/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
+  it("gate, sudoers, runner and workflow allow exactly the same three operations", () => {
+    const want = [...OPSLIST].sort();
+    expect(words(readFileSync(GATE, "utf8").split("case")[1].split(")")[0])).toEqual(want);
+    expect(words(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8").split("NOPASSWD:")[1])).toEqual(want);
+    expect(words(readFileSync(RUNNER, "utf8").match(/case "\$OP" in ([^)]*)\)/)![1])).toEqual(want);
+    expect(words(readFileSync(WF, "utf8").match(/options: \[([^\]]*)\]/)![1])).toEqual(want);
+    const sudoers = readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8");
+    expect(sudoers).not.toMatch(/ALL\s*$|\*|!authenticate/m);
+  });
+
+  it("install.sh pins the sha256 of the three files it installs", () => {
+    const s = readFileSync(INSTALL, "utf8");
+    expect(s).toContain(`SHA_GATE=${sha(GATE)}`);
+    expect(s).toContain(`SHA_RUNNER=${sha(RUNNER)}`);
+    expect(s).toContain(`SHA_SUDOERS=${sha(join(OPS, "sudoers.dailybot-ops"))}`);
+    expect(s).toContain('restrict,command="/usr/local/sbin/dailybot-ops-gate"');
+    expect(s).not.toMatch(/if \[ ! -s .*authorized_keys/); // always rewritten to exactly one restricted line
+    expect(s).toMatch(/-e root -e docker -e sudo -e wheel -e adm -e disk -e lxd -e shadow/);
+    expect(s).not.toMatch(/usermod|-G docker|ufw|iptables|sshd_config|systemctl/);
+  });
+
+  it("install.sh refuses a missing or malformed commit before changing anything", () => {
+    for (const a of [[], ["main"], ["abc123"]]) {
+      const r = spawnSync("bash", [INSTALL, ...a], { encoding: "utf8" });
+      expect(r.status).toBe(1);
+      expect(r.stdout + r.stderr).toMatch(/usage|run as root/);
+    }
+  });
+
+  it("workflow: manual only, approval environment, no permissions, no checkout, strict host key", () => {
+    const w = readFileSync(WF, "utf8");
+    const code = w.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+    expect(code).toMatch(/^on:\n  workflow_dispatch:/m);
+    expect(code).not.toMatch(/pull_request|push:|schedule:|workflow_run|repository_dispatch/);
+    expect(code).toMatch(/^permissions: \{\}$/m);
+    expect(code).toMatch(/environment: vps-ops/);
+    expect(code).not.toMatch(/uses:/);
+    expect(code).toContain("StrictHostKeyChecking=yes");
+    expect(code).not.toMatch(/StrictHostKeyChecking=(no|accept-new)/);
+    expect(code).toContain('"dailybot-ops@$HOST" "$OP"');
+    expect(code).toContain("secrets.VPS_OPS_HOST");
+    expect(code).toContain("secrets.VPS_OPS_KNOWN_HOSTS");
+    expect(code).not.toContain("vars.");
+    expect(code).not.toMatch(/\$\{\{[^}]*\}\}[^\n]*\brun:|run: \|[^]*\$\{\{/); // no expression inside the shell script
+  });
+});

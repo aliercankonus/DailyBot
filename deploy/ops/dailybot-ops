@@ -1,0 +1,155 @@
+#!/bin/bash
+# dailybot-ops: root runner for the restricted operations channel (docs/VPS_OPS_RUNNER.md).
+# Called only by dailybot-ops-gate through sudo with ONE fixed argument. Default-deny: any other
+# argument is refused. It never prints secret values: env files are validated by key name and
+# character class only, and every output line goes through redact() (patterns + the literal
+# secret values). Job logs are PUBLIC (public repo), so output is kept to names, states and counts.
+# Owner: root:root 0755 at /usr/local/sbin/dailybot-ops. Changing an operation = a new reviewed
+# version of this file, installed with the owner's approval (install.sh verifies its sha256).
+set -euo pipefail
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+DIR=/root/dailybot-backup                # daily backup project folder
+SECRETS=/root/dailybot-backup.env        # BACKUP_S3_URL + BACKUP_KEY (made by the owner)
+AUDIT=/var/log/dailybot-ops.log
+LOCK=/run/dailybot-ops.lock
+WAIT_S=900                               # how long backup-start waits for the first result
+# Test hook only: sudo env_reset (and sudoers !setenv) drop OPS_TEST and OPS_* in production.
+if [ "${OPS_TEST:-}" = 1 ]; then
+  PATH=$OPS_PATH; DIR=$OPS_DIR; SECRETS=$OPS_SECRETS; AUDIT=$OPS_AUDIT; LOCK=$OPS_LOCK; WAIT_S=$OPS_WAIT_S
+fi
+export PATH
+SRC=dailybot-engine-st-1                 # REGISTRY_DATABASE_URL = live main-database URL
+CTR=dailybot-backup-db-backup-1
+# Pinned artifact: docker-compose.backup.yml from main ce17cf8 (owner-approved merge 2026-12-10).
+COMPOSE_COMMIT=ce17cf85cd7e9104bd1b8ed5e1783be51645f99b
+COMPOSE_SHA=143e7ed18dda2326bd7e7e8667a22f1949140d5863ddc5ce3b539ef98b643903
+
+SECRET_VALS=()
+add_secrets() { # literal values from an env file, plus the userinfo parts of URLs
+  local v u
+  while IFS= read -r v; do
+    v=${v#*=}; [ -n "$v" ] || continue
+    SECRET_VALS+=("$v")
+    case "$v" in *://*@*) u=${v#*://}; u=${u%@*}; SECRET_VALS+=("$u" "${u#*:}");; esac
+  done < <(grep -E '^(DATABASE_URL|BACKUP_S3_URL|BACKUP_KEY)=' "$1" 2>/dev/null || true)
+}
+redact() {
+  local l v
+  sed -E 's#(://)[^[:space:]"]*@#\1***@#g; s#((KEY|SECRET|PASSWORD|TOKEN|_URL)[A-Z_]*"?[=:]"?)[^[:space:]",]+#\1***#g' |
+    while IFS= read -r l; do
+      for v in ${SECRET_VALS[@]+"${SECRET_VALS[@]}"}; do [ ${#v} -ge 4 ] && l=${l//"$v"/***}; done
+      printf '%s\n' "$l"
+    done
+}
+audit() { printf '%s op=%s %s\n' "$(date -u +%FT%TZ)" "$OP" "$*" >>"$AUDIT" 2>/dev/null || true; }
+say() { printf '%s\n' "$*" | redact; }
+stop() { say "RESULT: STOPPED: $*"; audit "stopped: $*"; exit 1; }
+# Only level/msg/stamp of the JSON log lines (public job logs: no sizes, rows or error text).
+brief() { sed -nE 's/.*"level":"([a-z]+)".*"msg":"([^"]{0,200})".*/\1 \2/p; t; s/.*/(non-json line)/p' | redact; }
+
+OP=${1:-}
+case "$OP" in status|backup-logs|backup-start) ;; *) OP=invalid; stop "unsupported operation";; esac
+[ "$#" -eq 1 ] || stop "exactly one argument expected"
+
+exec 9>"$LOCK"
+flock -n 9 || stop "another operation is running"
+audit "start"
+
+# Production containers: name, id, image, state, start time, restart count (the backup project excluded).
+snapshot() {
+  local ids
+  ids=$(docker ps -aq)
+  [ -n "$ids" ] || return 0
+  # shellcheck disable=SC2086
+  docker inspect -f '{{.Name}} {{.Id}} {{.Config.Image}} {{.State.Status}} {{.State.StartedAt}} {{.RestartCount}}' $ids \
+    | grep '^/dailybot-' | grep -v '^/dailybot-backup-' | sort || true
+}
+health() { docker inspect -f '{{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}}' "$CTR" 2>/dev/null || echo "absent"; }
+
+case "$OP" in
+status)
+  docker ps -a --format '{{.Names}}\t{{.Status}}' | grep '^dailybot' | sort | redact || true
+  say "backup container: $(health)"
+  audit "ok"; exit 0 ;;
+backup-logs)
+  [ -f "$DIR/backup.env" ] && add_secrets "$DIR/backup.env"
+  say "backup container: $(health)"
+  docker logs --tail 40 "$CTR" 2>&1 | brief || true
+  audit "ok"; exit 0 ;;
+esac
+
+# ---- backup-start ----------------------------------------------------------------------------
+names=$(docker ps -a --format '{{.Names}}')
+if grep -qx "$CTR" <<<"$names"; then
+  say "RESULT: ALREADY PRESENT: $CTR is $(health); nothing was started"
+  audit "already present"; exit 0
+fi
+
+mkdir -p "$DIR"; chmod 700 "$DIR"
+F="$DIR/docker-compose.backup.yml"
+E="$DIR/backup.env"
+trap 'rm -f "$F.tmp" "$E.tmp"' EXIT
+if [ ! -f "$F" ]; then
+  curl -fsSL --max-time 60 -o "$F.tmp" "https://raw.githubusercontent.com/aliercankonus/DailyBot/$COMPOSE_COMMIT/docker-compose.backup.yml" \
+    || stop "compose download failed"
+  mv "$F.tmp" "$F"
+fi
+got=$(sha256sum "$F" | cut -d' ' -f1)
+[ "$got" = "$COMPOSE_SHA" ] || stop "compose sha256 mismatch ($got); file left in place for inspection"
+say "compose sha256 OK ($COMPOSE_SHA, main ${COMPOSE_COMMIT:0:7})"
+
+# backup.env: built once from the live container and the owner's secrets file into a temp file,
+# validated, and only then moved into place; never printed.
+CHECK=$E
+if [ ! -f "$E" ]; then
+  [ -f "$SECRETS" ] || stop "$SECRETS missing"
+  envs=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$SRC") || stop "cannot read $SRC"
+  { sed -n 's/^REGISTRY_DATABASE_URL=/DATABASE_URL=/p' <<<"$envs" | head -n 1
+    grep -E '^(BACKUP_S3_URL|BACKUP_KEY)=' "$SECRETS" || true; } >"$E.tmp"
+  unset envs
+  chmod 600 "$E.tmp"; CHECK=$E.tmp
+fi
+add_secrets "$CHECK"
+# Compose interpolates $ and treats quotes/backslashes/spaces specially: refuse such values.
+for k in DATABASE_URL BACKUP_S3_URL BACKUP_KEY; do
+  n=$(grep -c "^$k=" "$CHECK" || true)
+  [ "$n" = 1 ] || stop "backup.env: $k present $n times (expected 1); values not shown"
+  v=$(grep "^$k=" "$CHECK" | cut -d= -f2-)
+  [ -n "$v" ] || stop "backup.env: $k is empty"
+  case "$v" in *'$'*|*"'"*|*'"'*|*'\'*|*' '*|*'`'*) stop "backup.env: $k has a character compose would change; values not shown";; esac
+  say "backup.env: $k len=${#v} ok"
+done
+unset v
+if [ "$CHECK" != "$E" ]; then mv "$E.tmp" "$E"; say "backup.env written (mode 600)"; fi
+chmod 600 "$E"
+
+before=$(snapshot)
+say "production containers before: $(grep -c . <<<"$before" || true)"
+(cd "$DIR" && docker compose -f docker-compose.backup.yml up -d) 2>&1 | redact || stop "docker compose up failed (output above)"
+after=$(snapshot)
+if [ "$before" != "$after" ]; then
+  diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | redact || true
+  stop "PRODUCTION CONTAINERS CHANGED after start (see diff); backup project left running for inspection"
+fi
+say "production containers unchanged after start"
+
+# Wait for the first run's result line.
+res=""; t=0
+while [ "$t" -lt "$WAIT_S" ]; do
+  res=$(docker logs "$CTR" 2>&1 | grep -E '"msg":"BACKUP (OK|FAILED|[A-Z]+:)' | tail -n 1 || true)
+  [ -n "$res" ] && break
+  sleep 10; t=$((t + 10))
+done
+final=$(snapshot)
+[ "$before" = "$final" ] || { diff <(printf '%s\n' "$before") <(printf '%s\n' "$final") | redact || true; stop "PRODUCTION CONTAINERS CHANGED during the first backup"; }
+say "production containers unchanged after the first run"
+say "backup container: $(health)"
+if [ -z "$res" ]; then stop "no result line within ${WAIT_S}s; check backup-logs"; fi
+brief <<<"$res"
+stamp=$(sed -nE 's/.*"stamp":"([0-9TZ]+)".*/\1/p' <<<"$res")
+dbs=$(grep -o '"name":' <<<"$res" | wc -l || true)
+case "$res" in
+  *'"msg":"BACKUP OK"'*) say "RESULT: BACKUP STARTED, FIRST RUN OK (stamp ${stamp:-?}, databases $dbs)"; audit "ok $stamp"; exit 0 ;;
+  *) stop "first run did not succeed (line above); project left running, it retries by itself" ;;
+esac

@@ -1,0 +1,5 @@
+# /etc/sudoers.d/dailybot-ops (root:root 0440). The dailybot-ops user may run the root runner
+# with exactly one of these fixed arguments and nothing else; no environment passes through.
+Defaults:dailybot-ops !requiretty, env_reset, !setenv
+Defaults!/usr/local/sbin/dailybot-ops env_reset, !setenv, secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
+dailybot-ops ALL=(root) NOPASSWD: /usr/local/sbin/dailybot-ops status, /usr/local/sbin/dailybot-ops backup-logs, /usr/local/sbin/dailybot-ops backup-start

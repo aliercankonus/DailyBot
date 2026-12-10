@@ -1,0 +1,44 @@
+name: vps-ops
+
+# Restricted operations channel (docs/VPS_OPS_RUNNER.md). Started by hand (workflow_dispatch) only;
+# never on push or pull_request, so no fork or branch code can reach the VPS key.
+# The job waits for the owner's approval on the `vps-ops` environment (required reviewer, deployment
+# branch = main only) before GitHub hands it the key. No checkout: no repository code runs here.
+# On the VPS the key can only run the gate, which accepts exactly these three words.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "status | backup-logs | backup-start"
+        type: choice
+        required: true
+        options: [status, backup-logs, backup-start]
+
+permissions: {}
+
+concurrency:
+  group: vps-ops
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    environment: vps-ops
+    timeout-minutes: 25
+    steps:
+      - name: Run the operation on the VPS
+        env:
+          OP: ${{ inputs.operation }}
+          SSH_KEY: ${{ secrets.VPS_OPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_OPS_KNOWN_HOSTS }}
+          HOST: ${{ secrets.VPS_OPS_HOST }} # secrets: the IP is masked in the public log
+        run: |
+          set -euo pipefail
+          case "$OP" in status|backup-logs|backup-start) ;; *) echo "unsupported operation"; exit 64;; esac
+          [ -n "$SSH_KEY" ] && [ -n "$KNOWN_HOSTS" ] && [ -n "$HOST" ] || { echo "environment vps-ops is not configured"; exit 1; }
+          d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$SSH_KEY" >"$d/id"; chmod 600 "$d/id"
+          printf '%s\n' "$KNOWN_HOSTS" >"$d/known_hosts"
+          ssh -i "$d/id" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$d/known_hosts" -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+            "dailybot-ops@$HOST" "$OP"

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Forced command for the dailybot-ops SSH key (authorized_keys: restrict,command="/usr/local/sbin/dailybot-ops-gate").
+# Runs as the unprivileged dailybot-ops user. The requested command is matched EXACTLY against the
+# allowlist (no eval, no arguments); only then is the root runner called through one sudoers rule.
+# Owner: root:root 0755. The dailybot-ops user must not be able to write this file.
+case "${SSH_ORIGINAL_COMMAND:-}" in
+  status|backup-logs|backup-start)
+    exec /usr/bin/sudo -n /usr/local/sbin/dailybot-ops "$SSH_ORIGINAL_COMMAND" ;;
+  *)
+    /usr/bin/logger -t dailybot-ops "gate denied an unsupported operation"
+    echo "DENIED: unsupported operation (allowed: status, backup-logs, backup-start)"
+    exit 64 ;;
+esac
