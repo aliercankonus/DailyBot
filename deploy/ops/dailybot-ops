@@ -22,7 +22,7 @@ OLD_COMPOSE_SHA=bdf76727f7a75ea338c710ffda42aad1d95db11872533088ce114f98459c4037
 SBIN=/usr/local/sbin; SUDOD=/etc/sudoers.d; PREV=/root/dailybot-ops-prev   # ops-update targets
 OWN=(-o root -g root)
 LOGF=/var/log/dailybot-ops-last.log      # full output of the last mutating run (survives a disconnect)
-OPS_VERSION=2                            # ops-update refuses a runner whose OPS_VERSION is not higher
+OPS_VERSION=3                            # ops-update refuses a runner whose OPS_VERSION is not higher
 # Test hook only: sudo env_reset (and sudoers !setenv) drop OPS_TEST and OPS_* in production.
 if [ "${OPS_TEST:-}" = 1 ]; then
   PATH=$OPS_PATH; DIR=$OPS_DIR; SECRETS=$OPS_SECRETS; AUDIT=$OPS_AUDIT; LOCK=$OPS_LOCK; WAIT_S=$OPS_WAIT_S; PROJ=$OPS_PROJ; BK=$OPS_BK; CLOCK=$OPS_CLOCK; OLD_COMPOSE_SHA=$OPS_OLD_COMPOSE_SHA
@@ -61,7 +61,7 @@ stop() { say "RESULT: STOPPED: $*"; audit "stopped: $*"; exit 1; }
 brief() { sed -nE 's/.*"level":"([a-z]+)".*"msg":"([^"]{0,200})".*/\1 \2/p; t; s/.*/(non-json line)/p' | redact; }
 
 OP=${1:-}
-case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update) ;; *) OP=invalid; stop "unsupported operation";; esac
+case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health) ;; *) OP=invalid; stop "unsupported operation";; esac
 [ "$#" -eq 1 ] || stop "exactly one argument expected"
 
 exec 9>"$LOCK"
@@ -354,6 +354,55 @@ gc-deploy|gc-rollback)
   for a in A:dailybot-api-1 GC:dailybot-api-st-1 TS:dailybot-api-gls-1; do say "after: ${a%%:*} api: $(api_sum "${a#*:}")"; done
   say "RESULT: GC DEPLOYED (a211a67); A, TS and all other containers unchanged"
   audit "deployed $GC_TAG"; exit 0 ;;
+gc-health)
+  # READ-ONLY GC paper health since the engine-st container started (the deploy), docs/GC_PAPER_DEPLOYMENT_PLAN.md
+  # section 7. Runs SELECTs inside a READ ONLY transaction in the api-st container (its own DATABASE_URL,
+  # never printed). Output: counts, statuses, delays, event kinds and a verdict; no payloads or messages.
+  st=$(docker inspect -f '{{.State.StartedAt}}' dailybot-engine-st-1 2>/dev/null) || stop "engine-st absent"
+  [[ "$st" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]] && sec=$(date -u -d "$st" +%s 2>/dev/null) || stop "engine-st start time unreadable"
+  since=$(( sec * 1000 ))
+  say "engine-st: $(docker inspect -f '{{.Config.Image}} {{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}}' dailybot-engine-st-1)"
+  say "since engine-st start $st ($(( ($(date -u +%s) * 1000 - since) / 60000 )) min)"
+  out=$(timeout 60 docker exec -e SINCE_MS="$since" dailybot-api-st-1 node -e '
+    const pg = require("pg");
+    const since = Number(process.env.SINCE_MS);
+    const BAD = ["CANDLE_REVISED_AFTER_CONFIRM","CANDLE_STATE_INVALID","CANDLE_AUDIT_FAILED","KILL_SWITCH_ON",
+                 "STOP_PLACEMENT_FAILED","PROTECTION_UNKNOWN","STOP_MISSING","DATA_STALE"];
+    const WATCH = ["CANDLE_UNCONFIRMED","CANDLE_REVISED","CANDLE_READ_INVALID","CANDLE_READ_OLDER","STOP_FAILED"];
+    (async () => {
+      const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+      await c.connect();
+      try {
+        await c.query("BEGIN READ ONLY");
+        const st = (await c.query("SELECT status, count(*)::int n, percentile_disc(0.5) WITHIN GROUP (ORDER BY confirm_delay_ms)::bigint p50, percentile_disc(0.95) WITHIN GROUP (ORDER BY confirm_delay_ms)::bigint p95, max(confirm_delay_ms)::bigint mx FROM candle_confirmations WHERE first_observed_at > $1 GROUP BY status ORDER BY status", [since])).rows;
+        const sy = (await c.query("SELECT symbol, count(*)::int n FROM candle_confirmations WHERE first_observed_at > $1 GROUP BY symbol ORDER BY symbol", [since])).rows;
+        const ev = (await c.query("SELECT kind, level, count(*)::int n FROM events WHERE created_at > $1 GROUP BY 1, 2 ORDER BY 3 DESC, 1 LIMIT 40", [since])).rows;
+        const vk = (await c.query("SELECT kind, count(*)::int n FROM events WHERE created_at > $1 AND kind = ANY($2) GROUP BY 1", [since, BAD.concat(WATCH)])).rows;
+        const sg = (await c.query("SELECT count(*)::int n, max(created_at)::bigint last FROM signals WHERE created_at > $1", [since])).rows[0];
+        await c.query("ROLLBACK");
+        const safe = (x) => String(x).replace(/[^A-Za-z0-9_.:-]/g, "?").slice(0, 40);
+        let total = 0, conf = 0, p95 = 0;
+        for (const r of st) { total += r.n; if (r.status === "CONFIRMED") { conf = r.n; p95 = Number(r.p95 || 0); }
+          console.log("candles " + safe(r.status) + ": " + r.n + (r.p50 != null ? " delay p50 " + Math.round(r.p50 / 1000) + "s p95 " + Math.round(r.p95 / 1000) + "s max " + Math.round(r.mx / 1000) + "s" : "")); }
+        console.log("candles per symbol: " + (sy.map((r) => safe(r.symbol) + "=" + r.n).join(" ") || "none yet"));
+        console.log("decisions (signals rows): " + sg.n + (sg.last ? ", last " + new Date(Number(sg.last)).toISOString() : ""));
+        const kinds = {};
+        for (const r of vk) kinds[r.kind] = r.n;
+        for (const r of ev) { console.log("event " + safe(r.level) + " " + safe(r.kind) + ": " + r.n); }
+        const why = [];
+        for (const k of BAD) if (kinds[k]) why.push(k + "=" + kinds[k]);
+        if (total >= 4 && conf / total < 0.95) why.push("CONFIRMED share " + Math.round(100 * conf / total) + "%");
+        if (p95 > 120000) why.push("p95 delay " + Math.round(p95 / 1000) + "s");
+        const note = WATCH.filter((k) => kinds[k]).map((k) => k + "=" + kinds[k]);
+        console.log("VERDICT: " + (why.length ? "ATTENTION (" + why.join(", ") + ")" : total === 0 ? "NO DATA" : "OK") + (note.length ? "; watch: " + note.join(", ") : "") + (total === 0 ? "; no closed candle confirmed yet" : ""));
+      } finally { await c.end(); }
+    })().catch((e) => { console.log("VERDICT: CHECK FAILED (" + e.name + ")"); });' 2>/dev/null || true)
+  [ -n "$out" ] || out="VERDICT: CHECK FAILED (no output from api-st)"
+  printf '%s\n' "$out" | redact
+  say "GC api: $(api_sum dailybot-api-st-1)"
+  # The job fails unless the query produced a verdict (security review SEC-01); ATTENTION/NO DATA stay exit 0.
+  printf '%s\n' "$out" | grep -qE '^VERDICT: (OK|ATTENTION|NO DATA)' || { audit "check failed"; say "RESULT: CHECK FAILED"; exit 1; }
+  audit "ok"; exit 0 ;;
 compose-diff)
   # READ-ONLY: the live project compose against two reviewed repo versions (57591eb = deployed
   # 2026-12-06, main a211a67 = GC target), comments/blank lines/trailing spaces ignored. Each repo

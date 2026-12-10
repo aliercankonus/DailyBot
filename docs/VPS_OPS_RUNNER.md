@@ -23,7 +23,8 @@ Sources: GitHub "Deployments and environments" docs; OpenSSH authorized_keys `co
 ## Design
 ```
 agent --gh api workflow_dispatch--> GitHub Actions job "vps-ops"
-        (operation = status | backup-logs | backup-start | backup-update | gc-precheck | compose-diff)
+        (operation = status | backup-logs | backup-start | backup-update | gc-precheck | compose-diff
+                     | gc-deploy | gc-rollback | ops-update | gc-health)
             | waits for the OWNER's approval (environment vps-ops, required reviewer, branch main only)
             | only then gets secret VPS_OPS_SSH_KEY; no checkout, permissions {}
             v
@@ -106,6 +107,18 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   `- item` print `<line withheld>`. Every value of the project env is also redacted literally (quotes,
   `export` and CR stripped). Used before the GC deploy (the live file matched no repo
   version) and after it (hPanel may store the pasted file in another form). It changes nothing.
+- `gc-health` (added 2026-12-10, OPS_VERSION 3, READ-ONLY): GC paper health since the engine-st container
+  started (= the deploy). Prints the engine-st image/state/health/restarts, then runs SELECTs inside a
+  `BEGIN READ ONLY` transaction in the api-st container (its own DATABASE_URL, never printed):
+  candle_confirmations status counts with p50/p95/max confirm delay, per-symbol counts, signals count,
+  event kind/level counts (no payloads or messages; strings sanitised), and a verdict. `ATTENTION` when
+  any of CANDLE_REVISED_AFTER_CONFIRM, CANDLE_STATE_INVALID, CANDLE_AUDIT_FAILED, KILL_SWITCH_ON,
+  STOP_PLACEMENT_FAILED, PROTECTION_UNKNOWN, STOP_MISSING, DATA_STALE appears, the CONFIRMED share is
+  below 95 % (4+ rows) or p95 delay exceeds 120 s; watch kinds are listed but do not change the verdict.
+  `NO DATA` when no candle was confirmed yet. BAD/WATCH kinds are counted in a separate query without a
+  row limit (security review SEC-02). `CHECK FAILED` when the query fails or gives no output; then the
+  job exits 1 and the audit says so (SEC-01). Then the GC API summary. Output goes through redact().
+  Installed with `ops-update`. It changes nothing.
 - Changing an operation = a new reviewed runner, a new install with the owner's approval
   (install.sh pins each file's sha256; the runner pins the compose sha256).
 
