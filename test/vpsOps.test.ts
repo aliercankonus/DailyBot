@@ -380,3 +380,64 @@ describe("allowlists and installer", () => {
     expect(code).not.toMatch(/\$\{\{[^}]*\}\}[^\n]*\brun:|run: \|[^]*\$\{\{/); // no expression inside the shell script
   });
 });
+
+// ---- workflow script, executed with a stub ssh -------------------------------------------------
+describe("vps-ops workflow script: retries only failed connections", () => {
+  const script = () => {
+    const w = readFileSync(WF, "utf8");
+    const body = w.split("        run: |\n")[1];
+    return body.split("\n").map((l) => l.replace(/^ {10}/, "")).join("\n");
+  };
+  function runWf(sshPlan: string[], op = "status") {
+    const d = mkdtempSync(join(tmpdir(), "wf-"));
+    const bin = join(d, "bin"); mkdirSync(bin);
+    // Each ssh call takes the next line of the plan: "ok", "timeout", "refused", "hostkey", "remote1".
+    writeFileSync(join(d, "plan"), sshPlan.join("\n") + "\n");
+    writeFileSync(join(bin, "ssh"), `#!/usr/bin/env bash
+echo "ssh \${@: -1}" >> "${d}/calls"
+step=$(head -n 1 "${d}/plan"); sed -i 1d "${d}/plan"
+case "$step" in
+  ok) echo "RESULT: fine"; exit 0;;
+  timeout) echo "ssh: connect to host 203.0.113.9 port 22: Connection timed out" >&2; exit 255;;
+  refused) echo "ssh: connect to host 203.0.113.9 port 22: Connection refused" >&2; exit 255;;
+  hostkey) echo "Host key verification failed." >&2; exit 255;;
+  dropped) echo "Connection to 203.0.113.9 closed by remote host." >&2; exit 255;;
+  remote1) echo "RESULT: STOPPED: x"; exit 1;;
+esac
+exit 9
+`);
+    writeFileSync(join(bin, "sleep"), `#!/bin/sh\necho "sleep $1" >> "${d}/calls"\n`);
+    chmodSync(join(bin, "ssh"), 0o755); chmodSync(join(bin, "sleep"), 0o755);
+    const r = spawnSync("bash", ["-e", "-c", script()], { encoding: "utf8",
+      env: { PATH: `${bin}:/usr/bin:/bin`, OP: op, SSH_KEY: "k", KNOWN_HOSTS: "h", HOST: "203.0.113.9" } });
+    const calls = existsSync(join(d, "calls")) ? readFileSync(join(d, "calls"), "utf8") : "";
+    return { status: r.status, out: r.stdout + r.stderr, ssh: (calls.match(/^ssh /gm) ?? []).length, calls };
+  }
+
+  it("first try ok: one call, exit 0", () => {
+    const r = runWf(["ok"]);
+    expect(r.status).toBe(0); expect(r.ssh).toBe(1); expect(r.out).toContain("RESULT: fine");
+  });
+  it("timeouts then ok: retried with growing waits, exit 0", () => {
+    const r = runWf(["timeout", "refused", "ok"]);
+    expect(r.status).toBe(0); expect(r.ssh).toBe(3);
+    expect(r.calls).toMatch(/sleep 30\n[\s\S]*sleep 60\n/);
+    expect(r.out).toContain("nothing ran on the VPS");
+  });
+  it("gives up after 4 failed connections", () => {
+    const r = runWf(["timeout", "timeout", "timeout", "timeout", "ok"]);
+    expect(r.status).toBe(255); expect(r.ssh).toBe(4); expect(r.out).toContain("could not connect after 4 attempts");
+  });
+  it.each([["hostkey"], ["dropped"]])("never retries a %s failure (the operation may have started)", (k) => {
+    const r = runWf([k, "ok"]);
+    expect(r.status).toBe(255); expect(r.ssh).toBe(1);
+  });
+  it("passes a remote failure through without retry", () => {
+    const r = runWf(["remote1", "ok"], "backup-start");
+    expect(r.status).toBe(1); expect(r.ssh).toBe(1); expect(r.out).toContain("RESULT: STOPPED");
+  });
+  it("refuses an unknown operation before any ssh", () => {
+    const r = runWf(["ok"], "restart");
+    expect(r.status).toBe(64); expect(r.ssh).toBe(0);
+  });
+});
