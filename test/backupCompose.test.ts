@@ -33,7 +33,16 @@ describe("daily backup compose (separate project)", () => {
     expect(text).not.toMatch(/dailybot:main\b/);
     expect(text).not.toMatch(/\$\{/); // no interpolation: secrets come only from ./backup.env
     expect(text).not.toMatch(/^\s*(DATABASE_URL|BACKUP_S3_URL|BACKUP_KEY|POSTGRES_PASSWORD)\s*:/m);
-    expect(text).not.toMatch(/pgdata|bkwork|privileged|network_mode|docker\.sock|ports:/);
+    expect(text.replace(/#.*$/gm, "")).not.toMatch(/pgdata|bkwork|privileged|network_mode|docker\.sock|ports:/);
+  });
+
+  it("service name differs from every live service (no ambiguous DNS name on the shared network)", () => {
+    const live = readFileSync("docker-compose.vps.yml", "utf8");
+    const liveNames = [...live.matchAll(/^  ([a-z][a-z0-9-]*):\s*$/gm)].map((m) => m[1]);
+    expect(liveNames).toContain("backup"); // the live file's own, profile-gated service
+    const ours = [...text.matchAll(/^  ([a-z][a-z0-9-]*):\s*$/gm)].map((m) => m[1]).filter((n) => n !== "live" && n !== "work");
+    expect(ours).toEqual(["db-backup"]);
+    for (const n of ours) expect(liveNames).not.toContain(n);
   });
 
   it.skipIf(!hasCompose)("refuses to start without ./backup.env", () => {
@@ -46,8 +55,8 @@ describe("daily backup compose (separate project)", () => {
     const { cfg, status, err } = config(ENV);
     expect(status, err).toBe(0);
     expect(cfg!.name).toBe("dailybot-backup"); // never the live project, even from a folder named dailybot
-    expect(Object.keys(cfg!.services)).toEqual(["backup"]);
-    const s = cfg!.services.backup!;
+    expect(Object.keys(cfg!.services)).toEqual(["db-backup"]);
+    const s = cfg!.services["db-backup"]!;
     expect(s.image).toContain(DIGEST);
     expect(s.command).toEqual(["node", "dist/cli/backup.js"]); // the long-running scheduler, not --restore
     expect(s.environment!.BACKUP_AT).toBe("02:17");

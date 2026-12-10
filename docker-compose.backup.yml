@@ -6,7 +6,9 @@
 # Image: main a5f43a5, the image of the first backup and of the passed restore test, pinned by digest.
 name: dailybot-backup
 services:
-  backup:
+  # Not named `backup`: that name is the live compose's own (profile, off) service; on the shared network it
+  # would resolve to two containers. Never enable the live `backup` profile while this project runs.
+  db-backup:
     image: ghcr.io/aliercankonus/dailybot:a5f43a502944460ef007c35f92f36c75a7751df6@sha256:5b826f9a96fea8e9252f7c97af915cbfd9bea52d9503b6f358ff53747d30b8fc
     command: ["node", "dist/cli/backup.js"]
     env_file: ./backup.env
@@ -16,7 +18,7 @@ services:
     volumes: [work:/data]
     networks: [live]
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: ["/tmp:size=64m"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m

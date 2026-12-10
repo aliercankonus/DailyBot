@@ -32,6 +32,8 @@ project. It is the recommendation.
 - Not affected: the live compose, GC_IMAGE_TAG, the dashboard, migrate. `backup_runs` does not exist on the live schema, so each run logs `backup status not recorded` (expected; health uses the success mark in the volume).
 - Later, when the GC paper compose is deployed: it must keep its own `backup` service under the profile (off), so two schedulers never run. Recorded in docs/GC_PAPER_DEPLOYMENT_PLAN.md at that time.
 
+- Security review 2026-12-10 (db0a8fb): no critical/major. Fixed: service renamed `db-backup` (the live file's `backup` would give an ambiguous DNS name; never enable the live `backup` profile while this project runs), `/tmp` capped at 64 MB. Accepted: the container can reach the live services on the shared network (it listens on nothing; live APIs keep their own auth). Recommended, separate approval: a dedicated read-only DB role for `backup.env` instead of `trader` (CONNECT + SELECT; it then logs `backup status not recorded`, health still works via the volume mark).
+
 ## 3. B2 lifecycle (owner, Backblaze UI, before enabling)
 
 Without a rule every daily backup stays forever (small, but unbounded). Bucket → Lifecycle Settings → custom rule (docs/BACKUP.md table, option A):
