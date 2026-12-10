@@ -153,6 +153,12 @@ reference / reject with verified and unverified facts marked. Owner-approved onl
 (reviewed bootstrap, pinned SHA), enabling marketplaces, new dependencies, running third-party scanners or
 CLIs, sending repo content out, auto-update, reversing a reject.
 
+## Worked example
+
+[example-website-flow.md](example-website-flow.md): a mobile cafe website request through all steps, showing where
+"mobile" is clarified and where similar products are researched (PO Analyst, step 2) versus technical building
+blocks (SkillFinder, step 3), and the four owner gates.
+
 ## Proposed first steps after the Stage 0 gate (each needs owner approval)
 
 1. Separate platform repo (per PLAN Stage 1); no access to DailyBot production or keys.
