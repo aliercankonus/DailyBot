@@ -343,7 +343,7 @@ describe("dailybot-ops gc-precheck", () => {
     if (compose !== null) writeFileSync(join(p, "docker-compose.yml"), compose);
     return { OPS_PROJ: p };
   }
-  const OLD_COMPOSE = spawnSync("git", ["show", `${LIVE_SHA}:docker-compose.vps.yml`], { encoding: "utf8" }).stdout;
+  const OLD_COMPOSE = readFileSync(join(ROOT, "test/fixtures/docker-compose.vps.57591eb.yml"), "utf8"); // = git show 57591eb:docker-compose.vps.yml (CI clones shallow)
 
   it("reports tags, password length class, compose version, containers and API summaries; never a secret; changes nothing", () => {
     const t = setupRunner();
