@@ -67,6 +67,12 @@ each review the brief and must state disagreements, which are kept, not averaged
 recommends; (4) the owner decides; (5) Planner turns the decision into tickets with acceptance criteria;
 (6) Manager runs them through Developer -> Tester/Reviewer/Security/Verifier -> merge recommendation -> owner.
 
+Why discovery and ticketing are two roles: the agent that recommends must not also silently reshape its own
+recommendation while writing tickets; the Planner works only from the owner-approved decision and flags any
+gap back to the PO Analyst instead of filling it. The challenge round is structured (each reviewer returns
+agree / disagree + reason + evidence in a fixed schema), not free-form chat, to keep context small and the
+disagreements auditable.
+
 ## Proposed first steps after the Stage 0 gate (each needs owner approval)
 
 1. Separate platform repo (per PLAN Stage 1); no access to DailyBot production or keys.
