@@ -58,6 +58,11 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
 - Changing an operation = a new reviewed runner, a new install with the owner's approval
   (install.sh pins each file's sha256; the runner pins the compose sha256).
 
+- Workflow retry (2026-12-10): some GitHub runner IPs intermittently cannot reach the VPS (SSH
+  connect timeout; hPanel firewall accepts 22 from any, ufw inactive). The job retries up to 4 times
+  (waits 30/60/90 s) ONLY when ssh reports that the TCP connection failed, i.e. nothing reached the
+  VPS. Host-key errors, dropped sessions and remote failures are never retried.
+
 ## Threat model
 | Threat | Control |
 |---|---|

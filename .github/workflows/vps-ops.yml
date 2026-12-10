@@ -24,7 +24,7 @@ jobs:
   run:
     runs-on: ubuntu-24.04
     environment: vps-ops
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: Run the operation on the VPS
         env:
@@ -39,6 +39,18 @@ jobs:
           d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
           printf '%s\n' "$SSH_KEY" >"$d/id"; chmod 600 "$d/id"
           printf '%s\n' "$KNOWN_HOSTS" >"$d/known_hosts"
-          ssh -i "$d/id" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$d/known_hosts" -o ConnectTimeout=20 -o ServerAliveInterval=30 \
-            "dailybot-ops@$HOST" "$OP"
+          # Retry ONLY when the TCP connection itself failed (nothing reached the VPS, so nothing ran):
+          # some runner IPs intermittently cannot reach the VPS. Any other failure is final.
+          for attempt in 1 2 3 4; do
+            rc=0
+            ssh -i "$d/id" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$d/known_hosts" -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+              "dailybot-ops@$HOST" "$OP" 2>"$d/err" || rc=$?
+            cat "$d/err" >&2
+            [ "$rc" -eq 255 ] || exit "$rc"
+            grep -qE '^ssh: connect to host .* port [0-9]+: (Connection timed out|Connection refused|No route to host|Network is unreachable)$' "$d/err" || exit "$rc"
+            [ "$attempt" -lt 4 ] || break
+            echo "connection failed (attempt $attempt of 4); nothing ran on the VPS; retrying in $((attempt * 30)) s"
+            sleep $((attempt * 30))
+          done
+          echo "could not connect after 4 attempts"; exit 255
