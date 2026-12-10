@@ -73,6 +73,36 @@ gap back to the PO Analyst instead of filling it. The challenge round is structu
 agree / disagree + reason + evidence in a fixed schema), not free-form chat, to keep context small and the
 disagreements auditable.
 
+## Existing product-to-ticket frameworks and context efficiency
+
+Detail: [product-flow.md](product-flow.md). No repo implements our flow (PO Analyst -> challenge with kept dissent
+-> owner decision -> Planner -> tickets) with owner gates; install nothing, take ideas:
+- BMAD Method (MIT): closest role set (analyst, PM, architect, dev, test architect) - reference.
+- Claude Code PM / ccpm (MIT): PRD -> epic -> tasks -> GitHub Issues with explicit sync and worktrees - adapt the
+  layout and explicit-sync idea (our GitHub access is REST `gh api`).
+- Kiro-style specs: requirements (EARS acceptance criteria) -> design -> tasks with approval per phase - reference.
+- MetaGPT: one typed artifact per role - reference. Task Master (Commons Clause, needs provider keys) and
+  ChatDev 2.0 (keys in `.env`) - reject.
+- Decisions: free-form multi-agent debate can do worse than one agent (papers; unverified here). Use ONE
+  independent critique round with distinct lenses, keep dissent verbatim, owner is the judge.
+
+Context-efficiency rules (Anthropic sources verified unless noted in product-flow.md):
+1. Multi-agent costs ~15x chat tokens (single agent ~4x); use it only where work is parallel and breadth-first.
+   Most single-feature coding is a poor fit: one implementer plus independent reviewers.
+2. Scale effort: 1 agent for simple tasks, 2-4 for comparisons, more only for wide research.
+3. Subagents return condensed results (~1,000-2,000 tokens) and write full artifacts to files; pass file
+   references, never transcripts. Structured handoff schema ~300 tokens.
+4. Prompt caching: stable prefix first (tools -> system/role card -> messages); any change invalidates what
+   follows. Cache reads are a small fraction of the input price; keep role cards fixed so they cache.
+5. Model tiering: small model for search/extract/classify, mid for focused code, strongest for planning and
+   final judgment.
+6. Measure tokens and cost per task in POC 1 against a single-agent baseline (platform doc 14.5).
+
+Proposed flow artifacts: `docs/product/<slug>/brief.md` (with SkillFinder section) -> one critique round
+(each <= ~1,000 tokens) -> `decision.md` with a dissent table -> Gate 1 owner decision -> Planner writes design
+and tickets with EARS criteria -> Gate 2 owner reviews the ticket list -> explicit sync to GitHub Issues ->
+one agent per ticket through the existing review chain.
+
 ## Proposed first steps after the Stage 0 gate (each needs owner approval)
 
 1. Separate platform repo (per PLAN Stage 1); no access to DailyBot production or keys.
