@@ -61,20 +61,27 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   57591eb, GC_IMAGE_TAG unset), outside minutes 55-02 of each hour and outside 01:45-03:00 UTC, with a
   working GC api. Downloads the main a211a67 compose (sha256 5d63acee…), validates it with the live env
   (`config -q`), keeps copies of the live compose and .env in /root/dailybot-deploy-backup/<stamp>
-  (`latest` link), pulls and only then switches the files (GC_IMAGE_TAG appended to .env), runs
-  `docker compose -p dailybot up -d migrate engine-st api-st dashboard` (never the whole project),
-  waits for migrate exit 0 and the three healthy, checks they run the target image and that every
+  (`latest` link), pulls, re-checks that .env and compose did not change meanwhile, and only then
+  switches the files (GC_IMAGE_TAG appended to .env), runs `up -d --no-deps migrate`, waits for exit 0,
+  then `up -d --no-deps engine-st api-st dashboard` (never the whole project, never dependencies),
+  waits for the three healthy, checks they run the target image and that every
   other container (A, TS, APIs, one-shots, db, backup, traefik, r0) is identical. Any failure after the
   switch prints "run gc-rollback"; it does not roll back by itself (owner decision per run). A second
   run reports ALREADY DEPLOYED. Note: hPanel's Update must not be pressed afterwards unless the
   owner has checked what hPanel would deploy.
 - `gc-rollback`: only when the live compose is the gc-deploy target and a kept copy exists; restores
-  both files and recreates the same four services on 57591eb (the dashboard has no login again).
+  the kept compose, removes only the GC_IMAGE_TAG line from .env (later owner edits stay) and
+  recreates the same four services on 57591eb (the dashboard has no login again).
+- gc-deploy, gc-rollback and ops-update ignore SIGHUP/SIGPIPE and write their output through tee to
+  /var/log/dailybot-ops-last.log, so a cancelled job or dropped SSH session cannot stop them half way
+  (security review SEC-02); the log keeps the full result.
 - `ops-update` (added 2026-12-10; replaces the owner's terminal reinstall): resolves the current
   `main` commit once, fetches install.sh, gate, runner and sudoers at that commit, accepts each file
-  only with the sha256 pinned in that commit's install.sh, checks sudoers with `visudo`, keeps the old
-  files in /root/dailybot-ops-prev/<stamp>, moves the new ones into place by rename and repeats the
-  deny and sudo-scope self-tests. User, key and authorized_keys are not touched. install.sh remains
+  only with the sha256 pinned in that commit's install.sh, requires a higher `OPS_VERSION` in the new
+  runner (no downgrade or replay of an older main), checks sudoers with `visudo`, runs the NEW gate's
+  deny test before replacing anything, keeps the old files in /root/dailybot-ops-prev/<stamp>
+  (mandatory), moves the new ones into place by rename, and puts the old files back if `visudo -c` or
+  the sudo-scope test fails afterwards. Every change to the runner must raise OPS_VERSION. User, key and authorized_keys are not touched. install.sh remains
   for the first install and for recovery.
 - `gc-precheck` (added 2026-12-10, READ-ONLY; GC paper deploy precheck, docs/GC_PAPER_DEPLOYMENT_PLAN.md
   section 15): from /docker/dailybot/.env it prints `IMAGE_TAG` and `GC_IMAGE_TAG` only when the value is a

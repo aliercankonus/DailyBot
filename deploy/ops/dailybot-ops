@@ -21,10 +21,12 @@ CLOCK=$(date -u '+%H %M')                # deploy window check
 OLD_COMPOSE_SHA=bdf76727f7a75ea338c710ffda42aad1d95db11872533088ce114f98459c4037
 SBIN=/usr/local/sbin; SUDOD=/etc/sudoers.d; PREV=/root/dailybot-ops-prev   # ops-update targets
 OWN=(-o root -g root)
+LOGF=/var/log/dailybot-ops-last.log      # full output of the last mutating run (survives a disconnect)
+OPS_VERSION=2                            # ops-update refuses a runner whose OPS_VERSION is not higher
 # Test hook only: sudo env_reset (and sudoers !setenv) drop OPS_TEST and OPS_* in production.
 if [ "${OPS_TEST:-}" = 1 ]; then
   PATH=$OPS_PATH; DIR=$OPS_DIR; SECRETS=$OPS_SECRETS; AUDIT=$OPS_AUDIT; LOCK=$OPS_LOCK; WAIT_S=$OPS_WAIT_S; PROJ=$OPS_PROJ; BK=$OPS_BK; CLOCK=$OPS_CLOCK; OLD_COMPOSE_SHA=$OPS_OLD_COMPOSE_SHA
-  SBIN=$OPS_SBIN; SUDOD=$OPS_SUDOD; PREV=$OPS_PREV; OWN=()
+  SBIN=$OPS_SBIN; SUDOD=$OPS_SUDOD; PREV=$OPS_PREV; OWN=(); LOGF=$OPS_LOGF
 fi
 export PATH
 SRC=dailybot-engine-st-1                 # REGISTRY_DATABASE_URL = live main-database URL
@@ -93,6 +95,15 @@ api_sum() {
     .catch(e=>console.log("check failed: "+e.message))' 2>/dev/null | head -n 1 || true)
   printf '%s\n' "${out:-unreachable}"
 }
+# Mutating operations must not stop half way when the SSH session ends (job cancelled, timeout,
+# network): ignore HUP/PIPE and send all output through tee, which keeps writing the log file even
+# when the session is gone (review SEC-02).
+survive() {
+  trap '' HUP PIPE
+  : >"$LOGF"; chmod 600 "$LOGF" 2>/dev/null || true
+  exec 3>&1
+  exec > >(tee --output-error=warn-nopipe -a "$LOGF" >&3 2>/dev/null; cat >/dev/null) 2>&1
+}
 health() {
   local h
   h=$(docker inspect -f '{{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}}' "$CTR" 2>/dev/null || true)
@@ -150,10 +161,11 @@ ops-update)
   # Self-update from the CURRENT main commit (owner 2026-12-10: no more terminal steps). The commit
   # is resolved once; install.sh, gate, runner and sudoers are fetched at that exact commit, and each
   # file is accepted only with the sha256 pinned in that commit's install.sh (tests on main enforce
-  # that the pins match). Previous files are kept in $PREV. New files are moved into place by rename
-  # (this running script keeps its old copy); sudoers is checked with visudo before and after.
-  # User, key and authorized_keys are not touched. Trust note (docs/VPS_OPS_RUNNER.md S8): main
-  # merges need the owner's approval and this run needs the owner's GitHub approval.
+  # that the pins match). The new runner must carry a higher OPS_VERSION (no downgrade or replay of
+  # an older main). The new gate's deny test runs BEFORE anything is replaced; the old files are kept
+  # in $PREV (mandatory) and are put back if sudoers or the sudo-scope test fails afterwards.
+  # User, key and authorized_keys are not touched. Trust note: docs/VPS_OPS_RUNNER.md S8.
+  survive
   T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
   c=$(curl -fsSL --proto =https --max-time 30 -H 'Accept: application/vnd.github.sha' \
       https://api.github.com/repos/aliercankonus/DailyBot/commits/main) || stop "cannot resolve main"
@@ -173,22 +185,31 @@ ops-update)
   cmp -s "$T/dailybot-ops" "$SBIN/dailybot-ops" || same=no
   cmp -s "$T/sudoers.dailybot-ops" "$SUDOD/dailybot-ops" || same=no
   if [ "$same" = yes ]; then say "RESULT: ALREADY CURRENT (main $c); nothing changed"; audit "current $c"; exit 0; fi
+  nv=$(grep -m1 -E '^OPS_VERSION=[0-9]+( |$)' "$T/dailybot-ops" | sed -E 's/^OPS_VERSION=([0-9]+).*/\1/' || true)
+  [ -n "$nv" ] && [ "$nv" -gt "$OPS_VERSION" ] || stop "runner at $c has OPS_VERSION ${nv:-none}, not above the installed $OPS_VERSION; nothing changed"
   visudo -cf "$T/sudoers.dailybot-ops" >/dev/null || stop "new sudoers does not parse; nothing changed"
+  chmod 755 "$T" "$T/dailybot-ops-gate"
+  out=$(sudo -u dailybot-ops env SSH_ORIGINAL_COMMAND='status; id' "$T/dailybot-ops-gate" 2>&1 || true)
+  case "$out" in *DENIED*) say "new gate deny test OK";; *) stop "new gate failed its deny test; nothing changed";; esac
   d=$PREV/$(date -u +%Y%m%dT%H%M%SZ); mkdir -p "$PREV"; chmod 700 "$PREV"; mkdir -m 700 "$d"
-  cp -p "$SBIN/dailybot-ops-gate" "$SBIN/dailybot-ops" "$SUDOD/dailybot-ops" "$d/" 2>/dev/null || true
+  { cp -p "$SBIN/dailybot-ops-gate" "$SBIN/dailybot-ops" "$d/" && cp -p "$SUDOD/dailybot-ops" "$d/sudoers.dailybot-ops"; } \
+    || stop "cannot keep the old files; nothing changed"
+  restore() { # put the kept files back (sudoers first), each by rename
+    install ${OWN[@]+"${OWN[@]}"} -m 0440 "$d/sudoers.dailybot-ops" "$SUDOD/.dailybot-ops.old" && mv "$SUDOD/.dailybot-ops.old" "$SUDOD/dailybot-ops"
+    install ${OWN[@]+"${OWN[@]}"} -m 0755 "$d/dailybot-ops-gate" "$SBIN/.dailybot-ops-gate.old" && mv "$SBIN/.dailybot-ops-gate.old" "$SBIN/dailybot-ops-gate"
+    install ${OWN[@]+"${OWN[@]}"} -m 0755 "$d/dailybot-ops" "$SBIN/.dailybot-ops.old" && mv "$SBIN/.dailybot-ops.old" "$SBIN/dailybot-ops"
+    visudo -c >/dev/null && say "old files restored from $d" || say "old files restored from $d, but visudo -c still fails: owner must check"; }
   install ${OWN[@]+"${OWN[@]}"} -m 0755 "$T/dailybot-ops-gate" "$SBIN/.dailybot-ops-gate.new"
   install ${OWN[@]+"${OWN[@]}"} -m 0755 "$T/dailybot-ops" "$SBIN/.dailybot-ops.new"
   install ${OWN[@]+"${OWN[@]}"} -m 0440 "$T/sudoers.dailybot-ops" "$SUDOD/.dailybot-ops.new"   # a dot name is ignored by sudo
   mv "$SUDOD/.dailybot-ops.new" "$SUDOD/dailybot-ops"
-  if ! visudo -c >/dev/null; then cp -p "$d/dailybot-ops" "$SUDOD/dailybot-ops" 2>/dev/null || true; rm -f "$SBIN/.dailybot-ops-gate.new" "$SBIN/.dailybot-ops.new"; stop "sudo config check failed; old sudoers restored"; fi
+  if ! visudo -c >/dev/null; then rm -f "$SBIN/.dailybot-ops-gate.new" "$SBIN/.dailybot-ops.new"; restore; stop "sudo config check failed after the switch; old files restored"; fi
   mv "$SBIN/.dailybot-ops-gate.new" "$SBIN/dailybot-ops-gate"
   mv "$SBIN/.dailybot-ops.new" "$SBIN/dailybot-ops"
-  out=$(sudo -u dailybot-ops env SSH_ORIGINAL_COMMAND='status; id' "$SBIN/dailybot-ops-gate" 2>&1 || true)
-  case "$out" in *DENIED*) say "deny test OK";; *) stop "UPDATED but the deny test failed; previous files in $d";; esac
-  if sudo -u dailybot-ops sudo -n /bin/true 2>/dev/null; then stop "UPDATED but dailybot-ops can run other commands; previous files in $d"; fi
+  if sudo -u dailybot-ops sudo -n /bin/true 2>/dev/null; then restore; stop "sudo scope test failed after the switch; old files restored"; fi
   say "sudo scope OK"
-  say "RESULT: OPS UPDATED to main $c (previous files in $d)"
-  audit "updated $c"; exit 0 ;;
+  say "RESULT: OPS UPDATED to main $c, OPS_VERSION $OPS_VERSION -> $nv (previous files in $d)"
+  audit "updated $c v$nv"; exit 0 ;;
 gc-deploy|gc-rollback)
   # GC paper deploy (docs/GC_PAPER_DEPLOYMENT_PLAN.md section 15), each run approved by the owner in
   # GitHub. gc-deploy accepts ONLY the reviewed live state (compose sha below = the 57591eb file plus
@@ -201,8 +222,9 @@ gc-deploy|gc-rollback)
   GC_COMPOSE_SHA=5d63acee7f7d6e5373439b6a1c5f2e2813314fe07ba74c001a73c11c51c57187
   OLD_TAG=57591ebd940b0f2bd24e06b3abda80963b2af68b
   SVCS=(migrate engine-st api-st dashboard)
-  GCRE='^/dailybot-(migrate|engine-st|api-st|dashboard)-1 '
+  GCRE='^/dailybot-(migrate|engine-st|api-st|dashboard)-1 |^/dailybot-backup-'   # backup project: own lifecycle
   CF=$PROJ/docker-compose.yml; EF=$PROJ/.env
+  survive
   while IFS= read -r v; do v=${v#export }; v=${v#*=}; v=${v%$'\r'}; v=${v#[\"\']}; v=${v%[\"\']}
     [ -n "$v" ] && SECRET_VALS+=("$v"); done < <(grep -E '^(export )?[A-Za-z_][A-Za-z0-9_]*=' "$EF" 2>/dev/null || true)
   [ -f "$CF" ] && [ -f "$EF" ] || stop "live compose or .env absent"
@@ -226,6 +248,16 @@ gc-deploy|gc-rollback)
       sleep 10; t=$((t + 10))
     done
     return 1; }
+  gc_up() { # migrate first and alone, then the three services; never their dependencies (review SEC-03)
+    dc up -d --no-deps migrate 2>&1 | redact || return 1
+    local t=0 st
+    while :; do
+      st=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' dailybot-migrate-1 2>/dev/null || true)
+      case "$st" in "exited 0") break;; exited*) say "migrate: $st"; return 1;; esac
+      [ "$t" -lt "$WAIT_S" ] || { say "migrate: not finished within ${WAIT_S}s"; return 1; }
+      sleep 5; t=$((t + 5))
+    done
+    dc up -d --no-deps engine-st api-st dashboard 2>&1 | redact; }
   gcstate() { for c in migrate engine-st api-st dashboard; do
       say "dailybot-$c-1: $(docker inspect -f '{{.Config.Image}} {{.State.Status}} exit={{.State.ExitCode}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "dailybot-$c-1" 2>/dev/null || echo absent)"
     done; }
@@ -239,11 +271,14 @@ gc-deploy|gc-rollback)
     [ -f "$L/docker-compose.yml" ] && [ -f "$L/.env" ] || stop "no kept copy in $BK/latest; nothing changed"
     [ "$cur" = "$GC_COMPOSE_SHA" ] || stop "live compose is not the gc-deploy target; nothing changed"
     [ "$(sha256sum "$L/docker-compose.yml" | cut -d' ' -f1)" = "$OLD_COMPOSE_SHA" ] || stop "kept compose copy has an unexpected sha256; nothing changed"
+    trap 'rm -f "$CF.new" "$EF.new"' EXIT
     before=$(snapall)
-    cp -p "$L/docker-compose.yml" "$CF.new"; cp -p "$L/.env" "$EF.new"
+    # .env: only the GC_IMAGE_TAG line is removed, so later owner edits (e.g. rotated secrets) stay.
+    cp -p "$EF" "$EF.new"; grep -v '^GC_IMAGE_TAG=' "$EF" >"$EF.new" || true
+    cp -p "$L/docker-compose.yml" "$CF.new"
     mv "$EF.new" "$EF"; mv "$CF.new" "$CF"
-    say "live compose and .env restored from $(readlink -f "$L" 2>/dev/null || echo "$L")"
-    dc up -d "${SVCS[@]}" 2>&1 | redact || stop "docker compose up failed during rollback (output above)"
+    say "live compose restored from $(readlink -f "$L" 2>/dev/null || echo "$L"); GC_IMAGE_TAG removed from .env"
+    gc_up || stop "docker compose up failed during rollback (output above)"
     wait_gc || { gcstate; stop "GC services not healthy within ${WAIT_S}s after rollback"; }
     after=$(snapall)
     [ "$(others <<<"$before")" = "$(others <<<"$after")" ] || { diff <(others <<<"$before") <(others <<<"$after") | redact || true; stop "OTHER CONTAINERS CHANGED during rollback"; }
@@ -268,6 +303,7 @@ gc-deploy|gc-rollback)
     "https://raw.githubusercontent.com/aliercankonus/DailyBot/$GC_TAG/docker-compose.vps.yml" || stop "target compose download failed; nothing changed"
   [ "$(sha256sum "$CF.new" | cut -d' ' -f1)" = "$GC_COMPOSE_SHA" ] || stop "target compose sha256 mismatch; nothing changed"
   chmod --reference="$CF" "$CF.new"; chown --reference="$CF" "$CF.new" 2>/dev/null || true
+  esha=$(sha256sum "$EF" | cut -d' ' -f1)
   cp -p "$EF" "$EF.new"
   [ -z "$(tail -c 1 "$EF.new")" ] || printf '\n' >>"$EF.new"
   printf 'GC_IMAGE_TAG=%s\n' "$GC_TAG" >>"$EF.new"
@@ -280,9 +316,11 @@ gc-deploy|gc-rollback)
   before=$(snapall)
   say "containers before: $(grep -c . <<<"$before" || true)"
   dc -f docker-compose.yml.new --env-file .env.new pull -q "${SVCS[@]}" 2>&1 | redact || stop "image pull failed; live files unchanged"
+  [ "$(sha256sum "$EF" | cut -d' ' -f1)" = "$esha" ] && [ "$(sha256sum "$CF" | cut -d' ' -f1)" = "$OLD_COMPOSE_SHA" ] \
+    || stop "live .env or compose changed during the deploy; nothing switched"
   mv "$EF.new" "$EF"; mv "$CF.new" "$CF"
-  say "live compose and .env switched to the target (GC_IMAGE_TAG added)"
-  dc up -d "${SVCS[@]}" 2>&1 | redact || stop "docker compose up failed (output above); run gc-rollback"
+  gc_up || stop "docker compose up failed (output above); run gc-rollback"
+  say "live compose and .env switched to the target (GC_IMAGE_TAG added); GC services recreated"
   if ! wait_gc; then gcstate; stop "GC services not healthy within ${WAIT_S}s; run gc-rollback"; fi
   after=$(snapall)
   if [ "$(others <<<"$before")" != "$(others <<<"$after")" ]; then

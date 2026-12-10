@@ -106,7 +106,7 @@ function run(t: ReturnType<typeof setupRunner>, args: string[], env: Record<stri
   const r = spawnSync("bash", [RUNNER, ...args], {
     encoding: "utf8",
     env: { OPS_TEST: "1", OPS_PATH: `${t.bin}:/usr/bin:/bin`, OPS_DIR: t.dir, OPS_SECRETS: t.secrets, OPS_AUDIT: join(t.s, "audit"), OPS_LOCK: join(t.s, "lock"),
-      OPS_WAIT_S: "20", OPS_PROJ: join(t.s, "proj"), OPS_BK: join(t.s, "bk"), OPS_CLOCK: "20 10", OPS_OLD_COMPOSE_SHA: "none", OPS_SBIN: join(t.s, "sbin"), OPS_SUDOD: join(t.s, "sudoers.d"), OPS_PREV: join(t.s, "prev"), S: t.s, STUB_DBURL: t.dburl, STUB_LOGS: OK_LOGS, STUB_COMPOSE_SRC: COMPOSE, ...env },
+      OPS_WAIT_S: "20", OPS_PROJ: join(t.s, "proj"), OPS_BK: join(t.s, "bk"), OPS_CLOCK: "20 10", OPS_OLD_COMPOSE_SHA: "none", OPS_SBIN: join(t.s, "sbin"), OPS_SUDOD: join(t.s, "sudoers.d"), OPS_PREV: join(t.s, "prev"), OPS_LOGF: join(t.s, "last.log"), S: t.s, STUB_DBURL: t.dburl, STUB_LOGS: OK_LOGS, STUB_COMPOSE_SRC: COMPOSE, ...env },
   });
   const calls = existsSync(join(t.s, "calls")) ? readFileSync(join(t.s, "calls"), "utf8") : "";
   const audit = existsSync(join(t.s, "audit")) ? readFileSync(join(t.s, "audit"), "utf8") : "";
@@ -500,7 +500,8 @@ case "$1" in
       echo "/dailybot-engine-1 a ghcr.io/aliercankonus/dailybot:${OLD} running T0 $r"
       echo "/dailybot-engine-st-1 b ghcr.io/aliercankonus/dailybot:$(tagfor) running T$g 0"
       echo "/dailybot-dashboard-1 c ghcr.io/aliercankonus/dailybot:$(tagfor) running T$g 0"
-      echo "/dailybot-backup-db-backup-1 d ghcr.io/x:46267e0 running T0 0"
+      b=0; up && [ -n "$STUB_BK_CHANGE" ] && b=1
+      echo "/dailybot-backup-db-backup-1 d ghcr.io/x:46267e0 running T0 $b"
       echo "/traefik-traefik-1 e traefik:latest running T0 0"
       echo "/dailybot-migrate-1 f ghcr.io/aliercankonus/dailybot:$(tagfor) exited T$g 0"
       exit 0; fi
@@ -511,8 +512,8 @@ case "$1" in
     exit 0;;
   compose)
     [[ "$*" == *" config -q"* ]] && exit \${STUB_CFG_RC:-0}
-    [[ "$*" == *" pull "* ]] && exit \${STUB_PULL_RC:-0}
-    if [[ "$*" == *" up -d"* ]]; then if grep -q '^GC_IMAGE_TAG=' "$S/proj/.env"; then touch "$S/gcup"; else rm -f "$S/gcup"; fi; echo " Container dailybot-engine-st-1  Recreated"; exit 0; fi
+    if [[ "$*" == *" pull "* ]]; then [ -n "$STUB_PULL_EDIT" ] && echo "EDITED=1" >> "$S/proj/.env"; exit \${STUB_PULL_RC:-0}; fi
+    if [[ "$*" == *" up -d"* ]]; then [ -n "$STUB_UP_RC" ] && exit "$STUB_UP_RC"; if grep -q '^GC_IMAGE_TAG=' "$S/proj/.env"; then touch "$S/gcup"; else rm -f "$S/gcup"; fi; echo " Container dailybot-engine-st-1  Recreated"; exit 0; fi
     exit 0;;
   exec) echo "\${STUB_EXEC:-mode=paper killSwitch=off open=0 withoutStopOrder=0}"; exit 0;;
 esac
@@ -552,8 +553,10 @@ case "$url" in *${NEW}/docker-compose.vps.yml) cp "${TARGET}" "$out";; *) exit 2
     expect(statSync(join(t.s, "bk")).mode & 0o777).toBe(0o700);
     expect(r.calls).toContain("docker compose -p dailybot -f docker-compose.yml.new --env-file .env.new config -q");
     expect(r.calls).toContain("docker compose -p dailybot -f docker-compose.yml.new --env-file .env.new pull -q migrate engine-st api-st dashboard");
-    expect(r.calls).toContain("docker compose -p dailybot up -d migrate engine-st api-st dashboard");
-    expect(r.calls).not.toMatch(/up -d\s*$/m); // never the whole project
+    expect(r.calls).toContain("docker compose -p dailybot up -d --no-deps migrate\n");
+    expect(r.calls).toContain("docker compose -p dailybot up -d --no-deps engine-st api-st dashboard\n");
+    expect(r.calls).not.toMatch(/up -d(?! --no-deps)/); // never the whole project, never dependencies
+    expect(readFileSync(join(t.s, "last.log"), "utf8")).toContain("RESULT: GC DEPLOYED");
     expect(r.calls).not.toMatch(/docker (rm|stop|kill|restart|network|volume|system)\b|compose -p dailybot (down|rm|stop|restart)/);
     expect(r.calls).toContain(`raw.githubusercontent.com/aliercankonus/DailyBot/${NEW}/docker-compose.vps.yml`);
     for (const x of [r.out, r.audit]) for (const v of [PW, TOK, "LongDashboardPass99"]) expect(x).not.toContain(v);
@@ -561,7 +564,7 @@ case "$url" in *${NEW}/docker-compose.vps.yml) cp "${TARGET}" "$out";; *) exit 2
     // a second run changes nothing
     const r2 = go(t, "gc-deploy");
     expect(r2.out).toContain("RESULT: ALREADY DEPLOYED");
-    expect(r2.calls.split("\n").filter((l) => l.includes(" up -d")).length).toBe(1);
+    expect(r2.calls.split("\n").filter((l) => l.includes(" up -d")).length).toBe(2);
   });
 
   it("rollback restores both kept files and recreates the same four services", () => {
@@ -570,8 +573,46 @@ case "$url" in *${NEW}/docker-compose.vps.yml) cp "${TARGET}" "$out";; *) exit 2
     const r = go(t, "gc-rollback");
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("RESULT: GC ROLLED BACK to 57591eb");
-    unchanged(p);
-    expect(r.calls.split("\n").filter((l) => l === "docker compose -p dailybot up -d migrate engine-st api-st dashboard").length).toBe(2);
+    expect(readFileSync(join(p, "docker-compose.yml"), "utf8")).toBe(readFileSync(FIX, "utf8"));
+    expect(readFileSync(join(p, ".env"), "utf8")).toBe(`${ENV}\n`);
+    expect(r.calls.split("\n").filter((l) => l === "docker compose -p dailybot up -d --no-deps engine-st api-st dashboard").length).toBe(2);
+  });
+
+  it("rollback keeps .env edits made after the deploy (only GC_IMAGE_TAG is removed)", () => {
+    const { t, p } = setup();
+    expect(go(t, "gc-deploy").status).toBe(0);
+    writeFileSync(join(p, ".env"), readFileSync(join(p, ".env"), "utf8").replace(`API_TOKEN=${TOK}`, "API_TOKEN=ROTATEDTOKEN99"));
+    const r = go(t, "gc-rollback");
+    expect(r.status, r.out).toBe(0);
+    const env = readFileSync(join(p, ".env"), "utf8");
+    expect(env).toContain("API_TOKEN=ROTATEDTOKEN99");
+    expect(env).not.toContain("GC_IMAGE_TAG");
+  });
+
+  it("stops before switching when .env changes during the deploy; stops after a failed up; ignores the backup project", () => {
+    let { t, p } = setup();
+    let r = go(t, "gc-deploy", { STUB_PULL_EDIT: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/changed during the deploy; nothing switched/);
+    expect(readFileSync(join(p, "docker-compose.yml"), "utf8")).toBe(readFileSync(FIX, "utf8"));
+    ({ t } = setup());
+    r = go(t, "gc-deploy", { STUB_UP_RC: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/docker compose up failed .*run gc-rollback/);
+    ({ t } = setup());
+    r = go(t, "gc-deploy", { STUB_BK_CHANGE: "1" });
+    expect(r.status, r.out).toBe(0);
+  });
+
+  it("finishes and logs the result even when the SSH session (stdout) goes away mid-run", () => {
+    const { t, p } = setup();
+    const env = { ...process.env, OPS_TEST: "1", OPS_PATH: `${t.bin}:/usr/bin:/bin`, OPS_DIR: t.dir, OPS_SECRETS: t.secrets, OPS_AUDIT: join(t.s, "audit"),
+      OPS_LOCK: join(t.s, "lock"), OPS_WAIT_S: "20", OPS_PROJ: p, OPS_BK: join(t.s, "bk"), OPS_CLOCK: "20 10", OPS_OLD_COMPOSE_SHA: sha(FIX),
+      OPS_SBIN: join(t.s, "sbin"), OPS_SUDOD: join(t.s, "sudoers.d"), OPS_PREV: join(t.s, "prev"), OPS_LOGF: join(t.s, "last.log"), S: t.s };
+    const r = spawnSync("bash", ["-c", `bash "${RUNNER}" gc-deploy | head -c 1 >/dev/null`], { encoding: "utf8", env });
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(t.s, "last.log"), "utf8")).toContain("RESULT: GC DEPLOYED");
+    expect(sha(join(p, "docker-compose.yml"))).toBe(sha(TARGET));
   });
 
   it("rollback refuses without a kept copy or when the live compose is not the target", () => {
@@ -635,13 +676,25 @@ case "$url" in *${NEW}/docker-compose.vps.yml) cp "${TARGET}" "$out";; *) exit 2
 // ---- ops-update (self-update from main) --------------------------------------------------------
 describe("dailybot-ops ops-update", () => {
   const C = "0123456789abcdef0123456789abcdef01234567";
-  function setup(o: { tamper?: string; shaResp?: string } = {}) {
+  // The served commit carries a runner with a higher OPS_VERSION and an install.sh pinning exactly the
+  // served files (what tests on main enforce). `edit` changes a served file AFTER pinning (tamper);
+  // `pinned` changes it BEFORE pinning (a consistent but bad commit).
+  function setup(o: { tamper?: string; shaResp?: string; version?: number; pinned?: Record<string, (x: string) => string> } = {}) {
     const t = setupRunner();
     const sb = join(t.s, "sbin"); const sd = join(t.s, "sudoers.d"); mkdirSync(sb); mkdirSync(sd);
     writeFileSync(join(sb, "dailybot-ops-gate"), "old gate\n"); writeFileSync(join(sb, "dailybot-ops"), "old runner\n");
     writeFileSync(join(sd, "dailybot-ops"), "old sudoers\n");
     const srv = join(t.s, "srv"); mkdirSync(srv);
-    for (const f of ["install.sh", "dailybot-ops-gate", "dailybot-ops", "sudoers.dailybot-ops"]) copyFileSync(join(OPS, f), join(srv, f));
+    const files: Record<string, string> = {};
+    for (const f of ["dailybot-ops-gate", "dailybot-ops", "sudoers.dailybot-ops"]) files[f] = readFileSync(join(OPS, f), "utf8");
+    files["dailybot-ops"] = files["dailybot-ops"].replace(/^OPS_VERSION=\d+/m, `OPS_VERSION=${o.version ?? 3}`);
+    for (const [f, fn] of Object.entries(o.pinned ?? {})) files[f] = fn(files[f]);
+    const h = (x: string) => createHash("sha256").update(x).digest("hex");
+    for (const [f, x] of Object.entries(files)) writeFileSync(join(srv, f), x);
+    writeFileSync(join(srv, "install.sh"), readFileSync(INSTALL, "utf8")
+      .replace(/^SHA_GATE=.*/m, `SHA_GATE=${h(files["dailybot-ops-gate"])}`)
+      .replace(/^SHA_RUNNER=.*/m, `SHA_RUNNER=${h(files["dailybot-ops"])}`)
+      .replace(/^SHA_SUDOERS=.*/m, `SHA_SUDOERS=${h(files["sudoers.dailybot-ops"])}`));
     if (o.tamper) writeFileSync(join(srv, o.tamper), readFileSync(join(srv, o.tamper), "utf8") + "\n# planted\n");
     writeFileSync(join(t.bin, "curl"), `#!/usr/bin/env bash
 echo "curl $*" >> "$S/calls"
@@ -653,8 +706,8 @@ case "$url" in
   *) exit 22;;
 esac
 `);
-    writeFileSync(join(t.bin, "visudo"), `#!/usr/bin/env bash\necho "visudo $*" >> "$S/calls"; exit \${STUB_VISUDO_RC:-0}\n`);
-    writeFileSync(join(t.bin, "sudo"), `#!/usr/bin/env bash\necho "sudo $*" >> "$S/calls"\nif [ "$1" = -u ]; then shift 2; exec "$@"; fi\nexit 1\n`);
+    writeFileSync(join(t.bin, "visudo"), `#!/usr/bin/env bash\necho "visudo $*" >> "$S/calls"\n[ "$1" = -c ] && [ -n "$STUB_VISUDO_C_RC" ] && grep -q "${"$"}{STUB_VISUDO_BAD:-zz}" "$OPS_SUDOD/dailybot-ops" && exit "$STUB_VISUDO_C_RC"\nexit \${STUB_VISUDO_RC:-0}\n`);
+    writeFileSync(join(t.bin, "sudo"), `#!/usr/bin/env bash\necho "sudo $*" >> "$S/calls"\nif [ "$1" = -u ]; then shift 2; exec "$@"; fi\n[ -n "$STUB_SUDO_OPEN" ] && [ "$*" = "-n /bin/true" ] && exit 0\nexit 1\n`);
     for (const f of ["curl", "visudo", "sudo"]) chmodSync(join(t.bin, f), 0o755);
     return { t, sb, sd };
   }
@@ -663,9 +716,9 @@ esac
     const { t, sb, sd } = setup();
     const r = run(t, ["ops-update"]);
     expect(r.status, r.out).toBe(0);
-    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}`);
-    expect(r.out).toContain("deny test OK"); expect(r.out).toContain("sudo scope OK");
-    expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe(readFileSync(RUNNER, "utf8"));
+    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}, OPS_VERSION 2 -> 3`);
+    expect(r.out).toContain("new gate deny test OK"); expect(r.out).toContain("sudo scope OK");
+    expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe(readFileSync(join(t.s, "srv", "dailybot-ops"), "utf8"));
     expect(readFileSync(join(sb, "dailybot-ops-gate"), "utf8")).toBe(readFileSync(GATE, "utf8"));
     expect(readFileSync(join(sd, "dailybot-ops"), "utf8")).toBe(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8"));
     expect(statSync(join(sd, "dailybot-ops")).mode & 0o777).toBe(0o440);
@@ -698,6 +751,46 @@ esac
     expect(r.status).toBe(1);
     expect(r.out).toMatch(/new sudoers does not parse; nothing changed/);
     expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
+  });
+
+  it("refuses a runner whose OPS_VERSION is not higher (no downgrade/replay); nothing changed", () => {
+    const { t, sb } = setup({ version: 2 });
+    const r = run(t, ["ops-update"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/OPS_VERSION 2, not above the installed 2; nothing changed/);
+    expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
+  });
+
+  it("refuses a pinned gate that fails the deny test before anything is replaced", () => {
+    const { t, sb } = setup({ pinned: { "dailybot-ops-gate": () => "#!/bin/sh\necho allowed\n" } });
+    const r = run(t, ["ops-update"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/new gate failed its deny test; nothing changed/);
+    expect(readFileSync(join(sb, "dailybot-ops-gate"), "utf8")).toBe("old gate\n");
+  });
+
+  it("puts the old files back when the sudo scope test or visudo -c fails after the switch", () => {
+    let { t, sb, sd } = setup();
+    let r = run(t, ["ops-update"], { STUB_SUDO_OPEN: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/sudo scope test failed after the switch; old files restored/);
+    expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
+    expect(readFileSync(join(sb, "dailybot-ops-gate"), "utf8")).toBe("old gate\n");
+    expect(readFileSync(join(sd, "dailybot-ops"), "utf8")).toBe("old sudoers\n");
+    ({ t, sb, sd } = setup());
+    r = run(t, ["ops-update"], { STUB_VISUDO_C_RC: "1", STUB_VISUDO_BAD: "NOPASSWD" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/sudo config check failed after the switch; old files restored/);
+    expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
+    expect(readFileSync(join(sd, "dailybot-ops"), "utf8")).toBe("old sudoers\n");
+  });
+
+  it("each runner content has its own OPS_VERSION (a change without a version bump fails here)", () => {
+    // When the runner changes: raise OPS_VERSION in deploy/ops/dailybot-ops and add its sha256 here.
+    const VERSIONS: Record<number, string> = { 2: "e71ea9e65d8d106efb5be8ff35caf15541cde0a8c5f76dc75901093cdbb67834" };
+    const v = Number(readFileSync(RUNNER, "utf8").match(/^OPS_VERSION=(\d+)/m)![1]);
+    expect(VERSIONS[v], `OPS_VERSION ${v} not recorded`).toBe(sha(RUNNER));
+    expect(v).toBe(Math.max(...Object.keys(VERSIONS).map(Number)));
   });
 
   it("uses only the pinned GitHub hosts and https", () => {
