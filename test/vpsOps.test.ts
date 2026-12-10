@@ -21,7 +21,7 @@ const COMPOSE = join(ROOT, "docker-compose.backup.yml");
 const PW = "SECRETPW0rd";
 const KEY = "SECRETKEYVALUE0123456789abcdefABCDEF0123456=";
 const S3 = "https://KEYID123:SECRETS3VALUE@s3.us-east-005.backblazeb2.com/b?region=us-east-005&prefix=dailybot";
-const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update"];
+const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck"];
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
 // ---- gate ------------------------------------------------------------------------------------
@@ -78,6 +78,7 @@ case "$1" in
     exit 0;;
   compose) [ -f "$S/dir/backup.env" ] && echo "envmode $(stat -c %a "$S/dir/backup.env")" >> "$S/calls"; touch "$S/up"; echo " Container dailybot-backup-db-backup-1  Started"; exit "\${STUB_UP_RC:-0}";;
   logs) printf '%b' "$STUB_LOGS"; exit 0;;
+  exec) [ -n "$STUB_EXEC" ] && echo "$STUB_EXEC"; exit 0;;
 esac
 exit 0
 `;
@@ -105,7 +106,7 @@ function run(t: ReturnType<typeof setupRunner>, args: string[], env: Record<stri
   const r = spawnSync("bash", [RUNNER, ...args], {
     encoding: "utf8",
     env: { OPS_TEST: "1", OPS_PATH: `${t.bin}:/usr/bin:/bin`, OPS_DIR: t.dir, OPS_SECRETS: t.secrets, OPS_AUDIT: join(t.s, "audit"), OPS_LOCK: join(t.s, "lock"),
-      OPS_WAIT_S: "20", S: t.s, STUB_DBURL: t.dburl, STUB_LOGS: OK_LOGS, STUB_COMPOSE_SRC: COMPOSE, ...env },
+      OPS_WAIT_S: "20", OPS_PROJ: join(t.s, "proj"), S: t.s, STUB_DBURL: t.dburl, STUB_LOGS: OK_LOGS, STUB_COMPOSE_SRC: COMPOSE, ...env },
   });
   const calls = existsSync(join(t.s, "calls")) ? readFileSync(join(t.s, "calls"), "utf8") : "";
   const audit = existsSync(join(t.s, "audit")) ? readFileSync(join(t.s, "audit"), "utf8") : "";
@@ -331,10 +332,72 @@ describe("dailybot-ops runner", () => {
   });
 });
 
+// ---- gc-precheck (read-only) ------------------------------------------------------------------
+describe("dailybot-ops gc-precheck", () => {
+  const LIVE_SHA = "57591ebd940b0f2bd24e06b3abda80963b2af68b";
+  const DPW = "DashPassw0rdLongEnough!";
+  const TOK = "APITOKENVALUE123456";
+  function proj(t: ReturnType<typeof setupRunner>, env: string | null, compose: string | null) {
+    const p = join(t.s, "proj"); mkdirSync(p);
+    if (env !== null) writeFileSync(join(p, ".env"), env);
+    if (compose !== null) writeFileSync(join(p, "docker-compose.yml"), compose);
+    return { OPS_PROJ: p };
+  }
+  const OLD_COMPOSE = readFileSync(join(ROOT, "test/fixtures/docker-compose.vps.57591eb.yml"), "utf8"); // = git show 57591eb:docker-compose.vps.yml (CI clones shallow)
+
+  it("reports tags, password length class, compose version, containers and API summaries; never a secret; changes nothing", () => {
+    const t = setupRunner();
+    const e = proj(t, `POSTGRES_PASSWORD=${PW}\nAPI_TOKEN=${TOK}\nIMAGE_TAG=${LIVE_SHA}\nDASHBOARD_PASSWORD="${DPW}"\n`, OLD_COMPOSE);
+    const r = run(t, ["gc-precheck"], { ...e, STUB_EXEC: "mode=paper killSwitch=off open=1 withoutStopOrder=0" });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain(`IMAGE_TAG: ${LIVE_SHA}`);
+    expect(r.out).toContain("GC_IMAGE_TAG: missing");
+    expect(r.out).toContain("DASHBOARD_PASSWORD: set, 16 or more characters");
+    expect(r.out).toContain("= repo compose at 57591eb");
+    expect(r.out).toContain("old IMAGE_TAG ':-main' fallback PRESENT");
+    expect(r.out).toContain("live compose: no GC_IMAGE_TAG");
+    expect(r.out).toContain("dailybot-engine-1\tghcr.io/x:57591eb");
+    expect(r.out).toContain("backup container:");
+    for (const a of ["A", "GC", "TS"]) expect(r.out).toContain(`${a} api: mode=paper killSwitch=off open=1 withoutStopOrder=0`);
+    expect(r.out).toMatch(/minutes to the next hourly close: \d+/);
+    expect(r.calls).not.toMatch(/docker (compose|run|rm|stop|start|restart|pull|kill|network|volume)\b/);
+    expect(r.calls).not.toContain("curl");
+    expect(r.calls).not.toContain(TOK); expect(r.calls).not.toContain(DPW);
+    for (const x of [r.out, r.audit]) for (const v of [PW, TOK, DPW]) expect(x).not.toContain(v);
+    expect(r.audit).toMatch(/op=gc-precheck ok/);
+  });
+
+  it("flags a short password and a non-sha tag (last duplicate key wins, like compose) without showing either value", () => {
+    const t = setupRunner();
+    const e = proj(t, `IMAGE_TAG=${LIVE_SHA}\nIMAGE_TAG=main\nGC_IMAGE_TAG='a211a6788f75cca272ccfddf47210d239b3208e2'\nDASHBOARD_PASSWORD=short1\n`, "services: {}\n");
+    const r = run(t, ["gc-precheck"], e);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("IMAGE_TAG: set, not a 40-char commit sha (value not shown)");
+    expect(r.out).toContain("GC_IMAGE_TAG: a211a6788f75cca272ccfddf47210d239b3208e2");
+    expect(r.out).toContain("DASHBOARD_PASSWORD: set, SHORTER than 16 characters");
+    expect(r.out).not.toContain("short1");
+    expect(r.out).toContain("= no known repo version");
+    expect(r.out).toMatch(/A api: unreachable/);
+  });
+
+  it("reports an absent project env and compose", () => {
+    const t = setupRunner();
+    const r = run(t, ["gc-precheck"], proj(t, null, null));
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("project env: absent");
+    expect(r.out).toContain("live compose: absent");
+  });
+
+  it("recognises the GC target compose from main", () => {
+    expect(readFileSync(RUNNER, "utf8")).toContain(`${sha(join(ROOT, "docker-compose.vps.yml"))}) k="= repo compose at main a211a67 (GC target)"`);
+    expect(createHash("sha256").update(OLD_COMPOSE).digest("hex")).toBe("ca43e72afe7e522c047e0619f25bc60a083042b87fc6eca128a8ea61a5413682");
+  });
+});
+
 // ---- allowlists, installer, workflow ---------------------------------------------------------
 describe("allowlists and installer", () => {
-  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
-  it("gate, sudoers, runner and workflow allow exactly the same four operations", () => {
+  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update|gc-precheck/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
+  it("gate, sudoers, runner and workflow allow exactly the same five operations", () => {
     const want = [...OPSLIST].sort();
     expect(words(readFileSync(GATE, "utf8").split("case")[1].split(")")[0])).toEqual(want);
     expect(words(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8").split("NOPASSWD:")[1])).toEqual(want);

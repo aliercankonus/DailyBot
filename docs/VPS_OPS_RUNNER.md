@@ -23,13 +23,13 @@ Sources: GitHub "Deployments and environments" docs; OpenSSH authorized_keys `co
 ## Design
 ```
 agent --gh api workflow_dispatch--> GitHub Actions job "vps-ops"
-        (operation = status | backup-logs | backup-start)
+        (operation = status | backup-logs | backup-start | backup-update | gc-precheck)
             | waits for the OWNER's approval (environment vps-ops, required reviewer, branch main only)
             | only then gets secret VPS_OPS_SSH_KEY; no checkout, permissions {}
             v
 VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict + forced command)
-         -> /usr/local/sbin/dailybot-ops-gate   exact match of the three words, else DENIED (exit 64)
-         -> sudo -n /usr/local/sbin/dailybot-ops <word>   (sudoers allows only these three argv)
+         -> /usr/local/sbin/dailybot-ops-gate   exact match of the allowed words, else DENIED (exit 64)
+         -> sudo -n /usr/local/sbin/dailybot-ops <word>   (sudoers allows only these fixed argv)
          -> root runner: default-deny, flock, audit line in /var/log/dailybot-ops.log, output redacted
 ```
 - Job logs are PUBLIC (public repository): output is limited to names, states, counts, the
@@ -55,6 +55,16 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   for the first result and reports whether a heartbeat ping failed. No automatic rollback:
   `.prev` (compose only, no secrets) is for manual recovery.
 - The production snapshot covers `dailybot-*`, `traefik-*` and `r0-*` containers.
+- `gc-precheck` (added 2026-12-10, READ-ONLY; GC paper deploy precheck, docs/GC_PAPER_DEPLOYMENT_PLAN.md
+  section 15): from /docker/dailybot/.env it prints `IMAGE_TAG` and `GC_IMAGE_TAG` only when the value is a
+  40-hex commit sha (otherwise "set, not a commit sha"), and for `DASHBOARD_PASSWORD` only "missing",
+  "shorter than 16" or "16 or more". It prints the live compose sha256 (labelled when it equals the repo
+  file at 57591eb or at main a211a67), whether the old `:-main` fallback is present, container names,
+  images and states, the traefik image and its version label, and the backup container health. For A,
+  GC and TS it runs `docker exec <api container> node -e` with GET /status and /positions only
+  (the container's own API_TOKEN never leaves the container) and prints mode, kill switch ON/off/unknown,
+  the open position count and how many lack a stop order; an HTTP error prints "check failed". All
+  secret-looking values of the project env are added to the literal redaction list. It changes nothing.
 - Changing an operation = a new reviewed runner, a new install with the owner's approval
   (install.sh pins each file's sha256; the runner pins the compose sha256).
 
