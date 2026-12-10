@@ -422,12 +422,43 @@ case "$url" in *57591eb*) cp "${serve57}" "$out";; *a211a67*) cp "${TARGET}" "$o
     expect(r.status, r.out).toBe(0);
     expect(r.out).toMatch(/--- repo 57591eb \(<\) vs live \(>\): 5 differing lines/);
     expect(r.out).toContain(">   extra:");
-    expect(r.out).toContain(">       FOO_PASSWORD: ***");
+    expect(r.out).toContain(">       FOO_PASSWORD: <withheld>");
+    expect(r.out).toContain(">     image: x"); // known-safe key
     expect(r.out).toMatch(/--- repo a211a67 \(<\) vs live \(>\): [1-9]\d* differing lines/);
     for (const v of ["literalsecretvalue", "ENVTOKENVALUE99", "EnvDashPassword123"]) expect(r.out).not.toContain(v);
     expect(r.calls).toContain("raw.githubusercontent.com/aliercankonus/DailyBot/57591ebd940b0f2bd24e06b3abda80963b2af68b/docker-compose.vps.yml");
     expect(r.calls).not.toMatch(/docker (compose|run|rm|stop|start|restart|pull|exec)\b/);
     expect(r.audit).toMatch(/op=compose-diff ok/);
+  });
+
+  it("allow-list: canary secrets in any shape are withheld; references, ports and repo values are shown (review SEC-01..04)", () => {
+    const live = old + [
+      "  canary:",
+      "    image: ghcr.io/aliercankonus/dailybot:${GC_IMAGE_TAG:?set}",
+      "    environment:",
+      "      KEY: |", "        - blockcanary1", "        blockcanary2: x",
+      "      SECRET:", "        - nextlinecanary",
+      "      api_key: lowercasecanary", "      PIN_PASSWORD: 98765432", "      PASSWORD_1: digitcanary", "      PLAIN: plaincanary",
+      "      DB: postgres://u:urlcanary@db/x", "      QUOTED: \"quotedcanary\"",
+      "      X_TOKEN: ${X_TOKEN:-defaultcanary}", "      MODE: ${GC_MODE:-paper}", "      API_TOKEN: ${API_TOKEN:?set API_TOKEN}",
+      "      RETRIES: 5",
+      "    command:", "      - listsinglecanary", "      - BINANCE_KEY=listcanary", "      - sh",
+      "    ports:", "      - \"127.0.0.1:9999:8080\"",
+    ].join("\n") + "\n";
+    const r = run(setup(live), ["compose-diff"]);
+    expect(r.status, r.out).toBe(0);
+    for (const c of ["98765432", "blockcanary", "nextlinecanary", "lowercasecanary", "digitcanary", "plaincanary", "urlcanary", "quotedcanary", "defaultcanary", "listsinglecanary", "listcanary"])
+      expect(r.out, c).not.toContain(c);
+    for (const shown of ["MODE: ${GC_MODE:-paper}", "API_TOKEN: ${API_TOKEN:", "RETRIES: 5", '- "127.0.0.1:9999:8080"', "- sh", "image: ghcr.io/aliercankonus/dailybot:${GC_IMAGE_TAG:?set}"])
+      expect(r.out, shown).toContain(shown);
+    expect(r.out).toMatch(/- BINANCE_KEY=(<withheld>|\*\*\*)/);
+  });
+
+  it("redacts every project env value literally, also quoted, exported or with CR", () => {
+    const t = setup(old + "  x:\n    image: envcanaryA\n    name: envcanaryB\n");
+    writeFileSync(join(t.s, "proj", ".env"), `export SOMETHING="envcanaryA"\r\nOTHER='envcanaryB'\n`);
+    const r = run(t, ["compose-diff"]);
+    expect(r.out).not.toContain("envcanaryA"); expect(r.out).not.toContain("envcanaryB");
   });
 
   it("identical live file: 0 differing lines against 57591eb", () => {

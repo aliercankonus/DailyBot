@@ -68,9 +68,14 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
 - `compose-diff` (added 2026-12-10, READ-ONLY): the live /docker/dailybot/docker-compose.yml against two
   reviewed repo versions (57591eb, deployed 2026-12-06; main a211a67, the GC target), each fetched at its
   commit and compared only when its sha256 matches the pinned value. Comments, blank lines and trailing
-  spaces are ignored; it prints the number of differing lines and up to 80 of them per version. Lines
-  whose key looks like a secret (PASSWORD/TOKEN/SECRET/KEY) are masked, and the literal secret-looking
-  values of the project env are redacted. Used before the GC deploy (the live file matched no repo
+  spaces are ignored; it prints the number of differing lines and up to 80 of them per version. Values
+  are printed only from an allow-list (security review: a deny-list of key names leaked block scalars,
+  lowercase/digit keys and list items): a compose variable reference (`${VAR}`, `${VAR:?msg}`, or
+  `${VAR:-default}` under a non-secret key), a number/boolean/mode word, a value that also appears in the
+  public repo version, or a known-safe key (image, restart, ...). Everything else prints `<withheld>`;
+  lines under a block scalar or an empty secret-looking key and lines that are not `key: value` or
+  `- item` print `<line withheld>`. Every value of the project env is also redacted literally (quotes,
+  `export` and CR stripped). Used before the GC deploy (the live file matched no repo
   version) and after it (hPanel may store the pasted file in another form). It changes nothing.
 - Changing an operation = a new reviewed runner, a new install with the owner's approval
   (install.sh pins each file's sha256; the runner pins the compose sha256).
