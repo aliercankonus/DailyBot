@@ -103,6 +103,31 @@ Proposed flow artifacts: `docs/product/<slug>/brief.md` (with SkillFinder sectio
 and tickets with EARS criteria -> Gate 2 owner reviews the ticket list -> explicit sync to GitHub Issues ->
 one agent per ticket through the existing review chain.
 
+## Owner-supplied top-100 skills list (linkly.ai, 2026-12-10)
+
+Detail: [toplist.md](toplist.md). Already used: security-audit (vendored from cloudflare/security-audit-skill,
+pinned c1c8a8c), ponytail (skill only); caveman = separate pilot (pin v5.1.0, skill only; its CLI telemetry is on
+by default). Adapt (single files, pinned, read in full): google/elephant-goldfish-model `review`, `review-loop`,
+`drift-report` (Apache-2.0; fresh-context spec review, spec-vs-code drift); phuryn/pm-skills discovery, PRD,
+user stories, prioritisation (MIT; PO Analyst). Reference only: ECC, wshobson/agents, alibaba/open-code-review,
+planning-with-files, claude-code-best-practice, anthropics/skills, paperclip (ideas: budget hard-stop,
+secrets by reference); deanpeters/Product-Manager-Skills is CC BY-NC-SA (ideas only, no copying). Reject:
+herdr, memU, Skill_Seekers, revfactory/harness (shell installs, write `.claude/`/CLAUDE.md, remote code).
+
+Role -> reuse source (no role starts from scratch):
+
+| Role | Start from |
+|---|---|
+| PO Analyst | pm-skills discovery/PRD files; BMAD analyst card (reference) |
+| Planner / Architect | elephant-goldfish spec review + Pocock to-spec/to-tickets + ADR skill; ccpm layout for Issues |
+| Engineering Manager | existing `eng-manager`, `delegate`, `context-handoff`; paperclip budget/approval ideas |
+| SkillFinder | own read-only vetting checklist (licence, hooks, network, telemetry, pin) + anthropics/skills format spec |
+| Developer | ponytail + Superpowers systematic-debugging / worktrees |
+| Tester | existing `test-reviewer` |
+| Reviewer | existing `code-reviewer`, `diff-scout`; pr-review-toolkit silent-failure-hunter |
+| Security | existing `security-reviewer` + installed security-audit |
+| Verifier | existing `finding-verifier` + verification-before-completion; elephant-goldfish drift-report |
+
 ## Proposed first steps after the Stage 0 gate (each needs owner approval)
 
 1. Separate platform repo (per PLAN Stage 1); no access to DailyBot production or keys.
