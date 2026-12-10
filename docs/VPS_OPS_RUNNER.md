@@ -55,6 +55,27 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   for the first result and reports whether a heartbeat ping failed. No automatic rollback:
   `.prev` (compose only, no secrets) is for manual recovery.
 - The production snapshot covers `dailybot-*`, `traefik-*` and `r0-*` containers.
+- `gc-deploy` (added 2026-12-10; owner: "tüm deployment işlemlerini sen halledeceksin"): the GC paper
+  deploy of docs/GC_PAPER_DEPLOYMENT_PLAN.md section 15 without hPanel. Accepts only the reviewed live
+  state (live compose sha256 bdf76727… = repo 57591eb + the two dashboard login lines, IMAGE_TAG =
+  57591eb, GC_IMAGE_TAG unset), outside minutes 55-02 of each hour and outside 01:45-03:00 UTC, with a
+  working GC api. Downloads the main a211a67 compose (sha256 5d63acee…), validates it with the live env
+  (`config -q`), keeps copies of the live compose and .env in /root/dailybot-deploy-backup/<stamp>
+  (`latest` link), pulls and only then switches the files (GC_IMAGE_TAG appended to .env), runs
+  `docker compose -p dailybot up -d migrate engine-st api-st dashboard` (never the whole project),
+  waits for migrate exit 0 and the three healthy, checks they run the target image and that every
+  other container (A, TS, APIs, one-shots, db, backup, traefik, r0) is identical. Any failure after the
+  switch prints "run gc-rollback"; it does not roll back by itself (owner decision per run). A second
+  run reports ALREADY DEPLOYED. Note: hPanel's Update must not be pressed afterwards unless the
+  owner has checked what hPanel would deploy.
+- `gc-rollback`: only when the live compose is the gc-deploy target and a kept copy exists; restores
+  both files and recreates the same four services on 57591eb (the dashboard has no login again).
+- `ops-update` (added 2026-12-10; replaces the owner's terminal reinstall): resolves the current
+  `main` commit once, fetches install.sh, gate, runner and sudoers at that commit, accepts each file
+  only with the sha256 pinned in that commit's install.sh, checks sudoers with `visudo`, keeps the old
+  files in /root/dailybot-ops-prev/<stamp>, moves the new ones into place by rename and repeats the
+  deny and sudo-scope self-tests. User, key and authorized_keys are not touched. install.sh remains
+  for the first install and for recovery.
 - `gc-precheck` (added 2026-12-10, READ-ONLY; GC paper deploy precheck, docs/GC_PAPER_DEPLOYMENT_PLAN.md
   section 15): from /docker/dailybot/.env it prints `IMAGE_TAG` and `GC_IMAGE_TAG` only when the value is a
   40-hex commit sha (otherwise "set, not a commit sha"), and for `DASHBOARD_PASSWORD` only "missing",
@@ -89,7 +110,7 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
 ## Threat model
 | Threat | Control |
 |---|---|
-| Agent runs arbitrary commands | Key can only run the gate; gate + sudoers + runner each allow only four words (test checks the four lists agree). |
+| Agent runs arbitrary commands | Key can only run the gate; gate + sudoers + runner + workflow allow only the listed words (test checks the lists agree). |
 | Injection via the operation text | Exact `case` match, no eval, no arguments; tests deny `;`, `&&`, newline, `$()`, backticks, spaces. |
 | Key edited to drop `restrict` | Home, `.ssh` and `authorized_keys` are root-owned. |
 | Secrets in output | Runner never prints values; every line through `redact()` (URL credentials, `*KEY/SECRET/PASSWORD/TOKEN/_URL=`); tests check no secret in output, calls or audit. |
@@ -101,6 +122,8 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
 | Root runner env overrides (review S3) | Paths and PATH are hard-coded; the test-only overrides work only with OPS_TEST=1, which `sudo` drops (env_reset, `!setenv`, `secure_path`). |
 | Stale or planted key line (review S4) | install.sh always rewrites authorized_keys to exactly one restricted line; refuses an existing user with another home/shell or in a privileged group. |
 | Leaked SSH key | It can only run the three operations, each idempotent; revoke = delete one line in authorized_keys. |
+| **Scope of S1 after 2026-12-10 (S8)** | With `gc-deploy`, `gc-rollback` and `ops-update` the owner's GitHub approval now guards production changes and root code: a main commit pushed with the agent's token plus an approved `ops-update` run installs new root code. The agent's token can technically push to main and approve runs; the control stays a process control (never approve own runs; main merges only after the owner's explicit approval; every run and approver is in the Actions history). Recommended owner-side hardening (makes it technical): a separate agent token without admin/deployment rights, admin bypass off, a ruleset protecting `main`. Owner decision required for the wider scope. |
+| Deploy goes wrong | gc-deploy accepts one exact reviewed before-state and installs one exact reviewed target; copies are kept; only four services are touched; any change to another container = STOP; `gc-rollback` restores the copies. GC runs paper (no money). |
 
 ## Setup [each step with owner approval]
 1. [agent] this branch: files + tests + security review; CI green. **[APPROVAL] merge to main.**

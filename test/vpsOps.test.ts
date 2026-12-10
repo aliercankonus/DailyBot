@@ -21,7 +21,7 @@ const COMPOSE = join(ROOT, "docker-compose.backup.yml");
 const PW = "SECRETPW0rd";
 const KEY = "SECRETKEYVALUE0123456789abcdefABCDEF0123456=";
 const S3 = "https://KEYID123:SECRETS3VALUE@s3.us-east-005.backblazeb2.com/b?region=us-east-005&prefix=dailybot";
-const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck", "compose-diff"];
+const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck", "compose-diff", "gc-deploy", "gc-rollback", "ops-update"];
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
 // ---- gate ------------------------------------------------------------------------------------
@@ -106,7 +106,7 @@ function run(t: ReturnType<typeof setupRunner>, args: string[], env: Record<stri
   const r = spawnSync("bash", [RUNNER, ...args], {
     encoding: "utf8",
     env: { OPS_TEST: "1", OPS_PATH: `${t.bin}:/usr/bin:/bin`, OPS_DIR: t.dir, OPS_SECRETS: t.secrets, OPS_AUDIT: join(t.s, "audit"), OPS_LOCK: join(t.s, "lock"),
-      OPS_WAIT_S: "20", OPS_PROJ: join(t.s, "proj"), S: t.s, STUB_DBURL: t.dburl, STUB_LOGS: OK_LOGS, STUB_COMPOSE_SRC: COMPOSE, ...env },
+      OPS_WAIT_S: "20", OPS_PROJ: join(t.s, "proj"), OPS_BK: join(t.s, "bk"), OPS_CLOCK: "20 10", OPS_OLD_COMPOSE_SHA: "none", OPS_SBIN: join(t.s, "sbin"), OPS_SUDOD: join(t.s, "sudoers.d"), OPS_PREV: join(t.s, "prev"), S: t.s, STUB_DBURL: t.dburl, STUB_LOGS: OK_LOGS, STUB_COMPOSE_SRC: COMPOSE, ...env },
   });
   const calls = existsSync(join(t.s, "calls")) ? readFileSync(join(t.s, "calls"), "utf8") : "";
   const audit = existsSync(join(t.s, "audit")) ? readFileSync(join(t.s, "audit"), "utf8") : "";
@@ -480,10 +480,238 @@ case "$url" in *57591eb*) cp "${serve57}" "$out";; *a211a67*) cp "${TARGET}" "$o
   });
 });
 
+// ---- gc-deploy / gc-rollback ------------------------------------------------------------------
+describe("dailybot-ops gc-deploy and gc-rollback", () => {
+  const OLD = "57591ebd940b0f2bd24e06b3abda80963b2af68b";
+  const NEW = "a211a6788f75cca272ccfddf47210d239b3208e2";
+  const FIX = join(ROOT, "test/fixtures/docker-compose.vps.57591eb.yml");
+  const TARGET = join(ROOT, "docker-compose.vps.yml");
+  const TOK = "GCAPITOKEN12345";
+  const ENV = `POSTGRES_PASSWORD=${PW}\nAPI_TOKEN=${TOK}\nIMAGE_TAG=${OLD}\nDASHBOARD_PASSWORD=LongDashboardPass99`; // no final newline
+  const GCSTUB = `#!/usr/bin/env bash
+echo "docker $*" >> "$S/calls"
+up() { [ -f "$S/gcup" ]; }
+tagfor() { if up; then echo ${NEW}; else echo ${OLD}; fi; }
+case "$1" in
+  ps) [ "$2" = -aq ] && printf 'a\\nb\\nc\\nd\\ne\\nf\\n'; exit 0;;
+  inspect)
+    if [[ "$*" == *'{{.Name}} {{.Id}}'* ]]; then
+      g=old; up && g=new; r=0; up && [ -n "$STUB_A_CHANGE" ] && r=1
+      echo "/dailybot-engine-1 a ghcr.io/aliercankonus/dailybot:${OLD} running T0 $r"
+      echo "/dailybot-engine-st-1 b ghcr.io/aliercankonus/dailybot:$(tagfor) running T$g 0"
+      echo "/dailybot-dashboard-1 c ghcr.io/aliercankonus/dailybot:$(tagfor) running T$g 0"
+      echo "/dailybot-backup-db-backup-1 d ghcr.io/x:46267e0 running T0 0"
+      echo "/traefik-traefik-1 e traefik:latest running T0 0"
+      echo "/dailybot-migrate-1 f ghcr.io/aliercankonus/dailybot:$(tagfor) exited T$g 0"
+      exit 0; fi
+    if [[ "$*" == *'{{.State.Status}} {{.State.ExitCode}}'* ]]; then echo "exited \${STUB_MIG_RC:-0}"; exit 0; fi
+    if [[ "$*" == *'{{.Config.Image}} {{.State.Status}}'* ]]; then echo "ghcr.io/aliercankonus/dailybot:$(tagfor) running exit=0 health=healthy"; exit 0; fi
+    if [[ "$*" == *'{{if .State.Health}}{{.State.Health.Status}}{{else}}'* ]]; then echo "\${STUB_HEALTH:-healthy}"; exit 0; fi
+    if [[ "$*" == *'{{.Config.Image}}'* ]]; then echo "ghcr.io/aliercankonus/dailybot:$(tagfor)"; exit 0; fi
+    exit 0;;
+  compose)
+    [[ "$*" == *" config -q"* ]] && exit \${STUB_CFG_RC:-0}
+    [[ "$*" == *" pull "* ]] && exit \${STUB_PULL_RC:-0}
+    if [[ "$*" == *" up -d"* ]]; then if grep -q '^GC_IMAGE_TAG=' "$S/proj/.env"; then touch "$S/gcup"; else rm -f "$S/gcup"; fi; echo " Container dailybot-engine-st-1  Recreated"; exit 0; fi
+    exit 0;;
+  exec) echo "\${STUB_EXEC:-mode=paper killSwitch=off open=0 withoutStopOrder=0}"; exit 0;;
+esac
+exit 0
+`;
+  function setup(o: { compose?: string } = {}) {
+    const t = setupRunner();
+    writeFileSync(join(t.bin, "docker"), GCSTUB); chmodSync(join(t.bin, "docker"), 0o755);
+    writeFileSync(join(t.bin, "curl"), `#!/usr/bin/env bash
+echo "curl $*" >> "$S/calls"
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift;; https://*) url=$1;; esac; shift; done
+case "$url" in *${NEW}/docker-compose.vps.yml) cp "${TARGET}" "$out";; *) exit 22;; esac
+`);
+    chmodSync(join(t.bin, "curl"), 0o755);
+    const p = join(t.s, "proj"); mkdirSync(p);
+    writeFileSync(join(p, ".env"), ENV);
+    writeFileSync(join(p, "docker-compose.yml"), o.compose ?? readFileSync(FIX, "utf8"));
+    return { t, p };
+  }
+  const go = (t: ReturnType<typeof setupRunner>, op: string, env: Record<string, string> = {}) =>
+    run(t, [op], { OPS_OLD_COMPOSE_SHA: sha(FIX), OPS_WAIT_S: "20", ...env });
+  const unchanged = (p: string) => {
+    expect(readFileSync(join(p, ".env"), "utf8")).toBe(ENV);
+    expect(readFileSync(join(p, "docker-compose.yml"), "utf8")).toBe(readFileSync(FIX, "utf8"));
+  };
+
+  it("deploys only the four GC services, keeps copies, adds GC_IMAGE_TAG once, prints no secret", () => {
+    const { t, p } = setup();
+    const r = go(t, "gc-deploy");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("RESULT: GC DEPLOYED (a211a67); A, TS and all other containers unchanged");
+    expect(sha(join(p, "docker-compose.yml"))).toBe(sha(TARGET));
+    expect(readFileSync(join(p, ".env"), "utf8")).toBe(`${ENV}\nGC_IMAGE_TAG=${NEW}\n`);
+    expect(readFileSync(join(t.s, "bk", "latest", ".env"), "utf8")).toBe(ENV);
+    expect(readFileSync(join(t.s, "bk", "latest", "docker-compose.yml"), "utf8")).toBe(readFileSync(FIX, "utf8"));
+    expect(statSync(join(t.s, "bk")).mode & 0o777).toBe(0o700);
+    expect(r.calls).toContain("docker compose -p dailybot -f docker-compose.yml.new --env-file .env.new config -q");
+    expect(r.calls).toContain("docker compose -p dailybot -f docker-compose.yml.new --env-file .env.new pull -q migrate engine-st api-st dashboard");
+    expect(r.calls).toContain("docker compose -p dailybot up -d migrate engine-st api-st dashboard");
+    expect(r.calls).not.toMatch(/up -d\s*$/m); // never the whole project
+    expect(r.calls).not.toMatch(/docker (rm|stop|kill|restart|network|volume|system)\b|compose -p dailybot (down|rm|stop|restart)/);
+    expect(r.calls).toContain(`raw.githubusercontent.com/aliercankonus/DailyBot/${NEW}/docker-compose.vps.yml`);
+    for (const x of [r.out, r.audit]) for (const v of [PW, TOK, "LongDashboardPass99"]) expect(x).not.toContain(v);
+    expect(r.audit).toMatch(/op=gc-deploy deployed a211a67/);
+    // a second run changes nothing
+    const r2 = go(t, "gc-deploy");
+    expect(r2.out).toContain("RESULT: ALREADY DEPLOYED");
+    expect(r2.calls.split("\n").filter((l) => l.includes(" up -d")).length).toBe(1);
+  });
+
+  it("rollback restores both kept files and recreates the same four services", () => {
+    const { t, p } = setup();
+    expect(go(t, "gc-deploy").status).toBe(0);
+    const r = go(t, "gc-rollback");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("RESULT: GC ROLLED BACK to 57591eb");
+    unchanged(p);
+    expect(r.calls.split("\n").filter((l) => l === "docker compose -p dailybot up -d migrate engine-st api-st dashboard").length).toBe(2);
+  });
+
+  it("rollback refuses without a kept copy or when the live compose is not the target", () => {
+    const { t, p } = setup();
+    const r = go(t, "gc-rollback");
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/no kept copy/);
+    unchanged(p);
+    expect(r.calls).not.toContain("compose");
+  });
+
+  it.each([
+    ["an unknown live compose", { compose: "services: {}\n" }, {}, /not the reviewed pre-deploy file/],
+    ["minute 57 (hourly close)", {}, { OPS_CLOCK: "20 57" }, /too close to an hourly close/],
+    ["minute 01 (hourly close)", {}, { OPS_CLOCK: "21 01" }, /too close to an hourly close/],
+    ["the backup window", {}, { OPS_CLOCK: "02 10" }, /daily backup window/],
+    ["a failed GC api check", {}, { STUB_EXEC: "check failed: http 401" }, /GC api check failed/],
+    ["an invalid target config", {}, { STUB_CFG_RC: "1" }, /does not validate/],
+    ["a failed image pull", {}, { STUB_PULL_RC: "1" }, /image pull failed; live files unchanged/],
+  ])("stops on %s and leaves the live files unchanged", (_n, o, env, msg) => {
+    const { t, p } = setup(o as { compose?: string });
+    const r = go(t, "gc-deploy", env as Record<string, string>);
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toMatch(msg as RegExp);
+    if (!(o as { compose?: string }).compose) unchanged(p);
+    expect(r.calls).not.toContain(" up -d");
+  });
+
+  it("stops when IMAGE_TAG is not 57591eb", () => {
+    const { t, p } = setup();
+    writeFileSync(join(p, ".env"), ENV.replace(OLD, NEW));
+    const r = go(t, "gc-deploy");
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/IMAGE_TAG is not the reviewed/);
+    expect(r.calls).not.toContain("compose");
+  });
+
+  it("stops loudly when another container changes, and when GC does not get healthy", () => {
+    let { t } = setup();
+    let r = go(t, "gc-deploy", { STUB_A_CHANGE: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("OTHER CONTAINERS CHANGED (see diff); run gc-rollback");
+    ({ t } = setup());
+    r = go(t, "gc-deploy", { STUB_HEALTH: "starting", OPS_WAIT_S: "0" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/GC services not healthy within 0s; run gc-rollback/);
+    ({ t } = setup());
+    r = go(t, "gc-deploy", { STUB_MIG_RC: "3" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/migrate: exited 3/);
+  });
+
+  it("pins the live and target compose hashes it accepts", () => {
+    const src = readFileSync(RUNNER, "utf8");
+    expect(src).toContain(`GC_COMPOSE_SHA=${sha(TARGET)}`);
+    expect(src).toContain("OLD_COMPOSE_SHA=bdf76727f7a75ea338c710ffda42aad1d95db11872533088ce114f98459c4037");
+    expect(src).toContain(`GC_TAG=${NEW}`);
+  });
+});
+
+// ---- ops-update (self-update from main) --------------------------------------------------------
+describe("dailybot-ops ops-update", () => {
+  const C = "0123456789abcdef0123456789abcdef01234567";
+  function setup(o: { tamper?: string; shaResp?: string } = {}) {
+    const t = setupRunner();
+    const sb = join(t.s, "sbin"); const sd = join(t.s, "sudoers.d"); mkdirSync(sb); mkdirSync(sd);
+    writeFileSync(join(sb, "dailybot-ops-gate"), "old gate\n"); writeFileSync(join(sb, "dailybot-ops"), "old runner\n");
+    writeFileSync(join(sd, "dailybot-ops"), "old sudoers\n");
+    const srv = join(t.s, "srv"); mkdirSync(srv);
+    for (const f of ["install.sh", "dailybot-ops-gate", "dailybot-ops", "sudoers.dailybot-ops"]) copyFileSync(join(OPS, f), join(srv, f));
+    if (o.tamper) writeFileSync(join(srv, o.tamper), readFileSync(join(srv, o.tamper), "utf8") + "\n# planted\n");
+    writeFileSync(join(t.bin, "curl"), `#!/usr/bin/env bash
+echo "curl $*" >> "$S/calls"
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift;; https://*) url=$1;; esac; shift; done
+case "$url" in
+  https://api.github.com/repos/aliercankonus/DailyBot/commits/main) echo "${o.shaResp ?? C}";;
+  https://raw.githubusercontent.com/aliercankonus/DailyBot/${C}/deploy/ops/*) cp "${srv}/\${url##*/}" "$out";;
+  *) exit 22;;
+esac
+`);
+    writeFileSync(join(t.bin, "visudo"), `#!/usr/bin/env bash\necho "visudo $*" >> "$S/calls"; exit \${STUB_VISUDO_RC:-0}\n`);
+    writeFileSync(join(t.bin, "sudo"), `#!/usr/bin/env bash\necho "sudo $*" >> "$S/calls"\nif [ "$1" = -u ]; then shift 2; exec "$@"; fi\nexit 1\n`);
+    for (const f of ["curl", "visudo", "sudo"]) chmodSync(join(t.bin, f), 0o755);
+    return { t, sb, sd };
+  }
+
+  it("installs the three files of the resolved main commit, keeps the old ones, self-tests; then reports current", () => {
+    const { t, sb, sd } = setup();
+    const r = run(t, ["ops-update"]);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}`);
+    expect(r.out).toContain("deny test OK"); expect(r.out).toContain("sudo scope OK");
+    expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe(readFileSync(RUNNER, "utf8"));
+    expect(readFileSync(join(sb, "dailybot-ops-gate"), "utf8")).toBe(readFileSync(GATE, "utf8"));
+    expect(readFileSync(join(sd, "dailybot-ops"), "utf8")).toBe(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8"));
+    expect(statSync(join(sd, "dailybot-ops")).mode & 0o777).toBe(0o440);
+    expect(r.calls).toMatch(/visudo -cf .*sudoers.dailybot-ops/); expect(r.calls).toContain("visudo -c\n");
+    const prev = join(t.s, "prev");
+    const d = spawnSync("ls", [prev], { encoding: "utf8" }).stdout.trim();
+    expect(readFileSync(join(prev, d, "dailybot-ops"), "utf8")).toBe("old runner\n");
+    expect(r.audit).toMatch(new RegExp(`op=ops-update updated ${C}`));
+    const r2 = run(t, ["ops-update"]);
+    expect(r2.out).toContain("RESULT: ALREADY CURRENT");
+  });
+
+  it.each(["dailybot-ops", "dailybot-ops-gate", "sudoers.dailybot-ops"])("refuses a %s that does not match the pin in install.sh; nothing changed", (f) => {
+    const { t, sb, sd } = setup({ tamper: f });
+    const r = run(t, ["ops-update"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/does not match its pin; nothing changed/);
+    expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
+    expect(readFileSync(join(sd, "dailybot-ops"), "utf8")).toBe("old sudoers\n");
+  });
+
+  it("refuses a non-sha main response and a sudoers that does not parse", () => {
+    let { t, sb } = setup({ shaResp: "main; rm -rf /" });
+    let r = run(t, ["ops-update"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/did not resolve to a commit sha/);
+    expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
+    ({ t, sb } = setup());
+    r = run(t, ["ops-update"], { STUB_VISUDO_RC: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/new sudoers does not parse; nothing changed/);
+    expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
+  });
+
+  it("uses only the pinned GitHub hosts and https", () => {
+    const src = readFileSync(RUNNER, "utf8").split("ops-update)\n")[1].split(";;\n")[0];
+    expect(src).toContain("https://api.github.com/repos/aliercankonus/DailyBot/commits/main");
+    expect(src).toContain("https://raw.githubusercontent.com/aliercankonus/DailyBot/$c/deploy/ops/$f");
+    expect(src).not.toMatch(/http:\/\/|eval|bash -c|source /);
+  });
+});
+
 // ---- allowlists, installer, workflow ---------------------------------------------------------
 describe("allowlists and installer", () => {
-  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
-  it("gate, sudoers, runner and workflow allow exactly the same six operations", () => {
+  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
+  it("gate, sudoers, runner and workflow allow exactly the same nine operations", () => {
     const want = [...OPSLIST].sort();
     expect(words(readFileSync(GATE, "utf8").split("case")[1].split(")")[0])).toEqual(want);
     expect(words(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8").split("NOPASSWD:")[1])).toEqual(want);

@@ -15,9 +15,16 @@ AUDIT=/var/log/dailybot-ops.log
 LOCK=/run/dailybot-ops.lock
 WAIT_S=900                               # how long backup-start waits for the first result
 PROJ=/docker/dailybot                    # live project (hPanel Docker Manager): .env + docker-compose.yml
+BK=/root/dailybot-deploy-backup          # copies of the live compose + .env taken by gc-deploy (root only)
+CLOCK=$(date -u '+%H %M')                # deploy window check
+# The live compose gc-deploy accepts (seen by compose-diff 2026-12-10: repo 57591eb + 2 dashboard lines).
+OLD_COMPOSE_SHA=bdf76727f7a75ea338c710ffda42aad1d95db11872533088ce114f98459c4037
+SBIN=/usr/local/sbin; SUDOD=/etc/sudoers.d; PREV=/root/dailybot-ops-prev   # ops-update targets
+OWN=(-o root -g root)
 # Test hook only: sudo env_reset (and sudoers !setenv) drop OPS_TEST and OPS_* in production.
 if [ "${OPS_TEST:-}" = 1 ]; then
-  PATH=$OPS_PATH; DIR=$OPS_DIR; SECRETS=$OPS_SECRETS; AUDIT=$OPS_AUDIT; LOCK=$OPS_LOCK; WAIT_S=$OPS_WAIT_S; PROJ=$OPS_PROJ
+  PATH=$OPS_PATH; DIR=$OPS_DIR; SECRETS=$OPS_SECRETS; AUDIT=$OPS_AUDIT; LOCK=$OPS_LOCK; WAIT_S=$OPS_WAIT_S; PROJ=$OPS_PROJ; BK=$OPS_BK; CLOCK=$OPS_CLOCK; OLD_COMPOSE_SHA=$OPS_OLD_COMPOSE_SHA
+  SBIN=$OPS_SBIN; SUDOD=$OPS_SUDOD; PREV=$OPS_PREV; OWN=()
 fi
 export PATH
 SRC=dailybot-engine-st-1                 # REGISTRY_DATABASE_URL = live main-database URL
@@ -52,7 +59,7 @@ stop() { say "RESULT: STOPPED: $*"; audit "stopped: $*"; exit 1; }
 brief() { sed -nE 's/.*"level":"([a-z]+)".*"msg":"([^"]{0,200})".*/\1 \2/p; t; s/.*/(non-json line)/p' | redact; }
 
 OP=${1:-}
-case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff) ;; *) OP=invalid; stop "unsupported operation";; esac
+case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update) ;; *) OP=invalid; stop "unsupported operation";; esac
 [ "$#" -eq 1 ] || stop "exactly one argument expected"
 
 exec 9>"$LOCK"
@@ -68,6 +75,23 @@ snapshot() {
   # shellcheck disable=SC2086
   docker inspect -f '{{.Name}} {{.Id}} {{.Config.Image}} {{.State.Status}} {{.State.StartedAt}} {{.RestartCount}}' $ids \
     | grep -E '^/(dailybot-|traefik-|r0-)' | grep -v '^/dailybot-backup-' | sort || true
+}
+# Value of a key in the live project env (last occurrence wins, like compose); never printed
+# except where the caller checks it is a commit sha.
+envval() { local v; v=$(grep "^$1=" "$PROJ/.env" 2>/dev/null | tail -n 1 | cut -d= -f2- || true); v=${v%$'\r'}
+  case "$v" in \"*\") v=${v#\"}; v=${v%\"};; \'*\') v=${v#\'}; v=${v%\'};; esac; printf '%s' "$v"; }
+# Kill switch / open positions of one API container, through its own token (GET only).
+api_sum() {
+  local out
+  out=$(timeout 30 docker exec "$1" node -e '
+    const h={authorization:"Bearer "+process.env.API_TOKEN},b="http://127.0.0.1:8080";
+    const g=async u=>{const r=await fetch(b+u,{headers:h});if(!r.ok)throw new Error("http "+r.status);return r.json()};
+    (async()=>{const s=await g("/status"),p=await g("/positions");
+    if(typeof s.mode!=="string"||!Array.isArray(p.open))throw new Error("unexpected body");
+    const k=s.killSwitch===undefined?"unknown":(s.killSwitch&&s.killSwitch.on?"ON":"off"),o=p.open;
+    console.log("mode="+s.mode+" killSwitch="+k+" open="+o.length+" withoutStopOrder="+o.filter(x=>!x.stopOrderId).length)})()
+    .catch(e=>console.log("check failed: "+e.message))' 2>/dev/null | head -n 1 || true)
+  printf '%s\n' "${out:-unreachable}"
 }
 health() {
   local h
@@ -85,8 +109,6 @@ gc-precheck)
   # shas (not secret), yes/no for the dashboard password length, image names and counts. It never
   # prints an env value other than a 40-hex commit sha, and changes nothing.
   PENV=$PROJ/.env
-  envval() { local v; v=$(grep "^$1=" "$PENV" 2>/dev/null | tail -n 1 | cut -d= -f2- || true) # last wins, like compose; v=${v%$'\r'}
-    case "$v" in \"*\") v=${v#\"}; v=${v%\"};; \'*\') v=${v#\'}; v=${v%\'};; esac; printf '%s' "$v"; }
   while IFS= read -r v; do v=${v#*=}; [ -n "$v" ] && SECRET_VALS+=("$v"); done \
     < <(grep -E '^[A-Z_]*(PASSWORD|TOKEN|SECRET|KEY)[A-Z_]*=' "$PENV" 2>/dev/null || true)
   tag() { local v; v=$(envval "$1")
@@ -120,17 +142,162 @@ gc-precheck)
   say "backup container: $(health)"
   # Kill switch and open positions through each API container's own token (it never leaves the container).
   for a in A:dailybot-api-1 GC:dailybot-api-st-1 TS:dailybot-api-gls-1; do
-    out=$(timeout 30 docker exec "${a#*:}" node -e '
-      const h={authorization:"Bearer "+process.env.API_TOKEN},b="http://127.0.0.1:8080";
-      const g=async u=>{const r=await fetch(b+u,{headers:h});if(!r.ok)throw new Error("http "+r.status);return r.json()};
-      (async()=>{const s=await g("/status"),p=await g("/positions");
-      if(typeof s.mode!=="string"||!Array.isArray(p.open))throw new Error("unexpected body");
-      const k=s.killSwitch===undefined?"unknown":(s.killSwitch&&s.killSwitch.on?"ON":"off"),o=p.open;
-      console.log("mode="+s.mode+" killSwitch="+k+" open="+o.length+" withoutStopOrder="+o.filter(x=>!x.stopOrderId).length)})()
-      .catch(e=>console.log("check failed: "+e.message))' 2>/dev/null | head -n 1 || true)
+    out=$(api_sum "${a#*:}")
     say "${a%%:*} api: ${out:-unreachable}"
   done
   audit "ok"; exit 0 ;;
+ops-update)
+  # Self-update from the CURRENT main commit (owner 2026-12-10: no more terminal steps). The commit
+  # is resolved once; install.sh, gate, runner and sudoers are fetched at that exact commit, and each
+  # file is accepted only with the sha256 pinned in that commit's install.sh (tests on main enforce
+  # that the pins match). Previous files are kept in $PREV. New files are moved into place by rename
+  # (this running script keeps its old copy); sudoers is checked with visudo before and after.
+  # User, key and authorized_keys are not touched. Trust note (docs/VPS_OPS_RUNNER.md S8): main
+  # merges need the owner's approval and this run needs the owner's GitHub approval.
+  T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+  c=$(curl -fsSL --proto =https --max-time 30 -H 'Accept: application/vnd.github.sha' \
+      https://api.github.com/repos/aliercankonus/DailyBot/commits/main) || stop "cannot resolve main"
+  [[ "$c" =~ ^[0-9a-f]{40}$ ]] || stop "main did not resolve to a commit sha"
+  say "main = $c"
+  for f in install.sh dailybot-ops-gate dailybot-ops sudoers.dailybot-ops; do
+    curl -fsSL --proto =https --proto-redir =https --max-filesize 1000000 --max-time 60 -o "$T/$f" \
+      "https://raw.githubusercontent.com/aliercankonus/DailyBot/$c/deploy/ops/$f" || stop "download of $f failed; nothing changed"
+  done
+  pin() { local v; v=$(grep -E "^$1=[0-9a-f]{64}$" "$T/install.sh" | head -n 1 | cut -d= -f2); [ -n "$v" ] || stop "install.sh at $c has no $1 pin"; printf '%s' "$v"; }
+  for x in dailybot-ops-gate:SHA_GATE dailybot-ops:SHA_RUNNER sudoers.dailybot-ops:SHA_SUDOERS; do
+    [ "$(sha256sum "$T/${x%%:*}" | cut -d' ' -f1)" = "$(pin "${x#*:}")" ] || stop "${x%%:*} at $c does not match its pin; nothing changed"
+  done
+  say "sha256 OK for gate, runner and sudoers at $c"
+  same=yes
+  cmp -s "$T/dailybot-ops-gate" "$SBIN/dailybot-ops-gate" || same=no
+  cmp -s "$T/dailybot-ops" "$SBIN/dailybot-ops" || same=no
+  cmp -s "$T/sudoers.dailybot-ops" "$SUDOD/dailybot-ops" || same=no
+  if [ "$same" = yes ]; then say "RESULT: ALREADY CURRENT (main $c); nothing changed"; audit "current $c"; exit 0; fi
+  visudo -cf "$T/sudoers.dailybot-ops" >/dev/null || stop "new sudoers does not parse; nothing changed"
+  d=$PREV/$(date -u +%Y%m%dT%H%M%SZ); mkdir -p "$PREV"; chmod 700 "$PREV"; mkdir -m 700 "$d"
+  cp -p "$SBIN/dailybot-ops-gate" "$SBIN/dailybot-ops" "$SUDOD/dailybot-ops" "$d/" 2>/dev/null || true
+  install ${OWN[@]+"${OWN[@]}"} -m 0755 "$T/dailybot-ops-gate" "$SBIN/.dailybot-ops-gate.new"
+  install ${OWN[@]+"${OWN[@]}"} -m 0755 "$T/dailybot-ops" "$SBIN/.dailybot-ops.new"
+  install ${OWN[@]+"${OWN[@]}"} -m 0440 "$T/sudoers.dailybot-ops" "$SUDOD/.dailybot-ops.new"   # a dot name is ignored by sudo
+  mv "$SUDOD/.dailybot-ops.new" "$SUDOD/dailybot-ops"
+  if ! visudo -c >/dev/null; then cp -p "$d/dailybot-ops" "$SUDOD/dailybot-ops" 2>/dev/null || true; rm -f "$SBIN/.dailybot-ops-gate.new" "$SBIN/.dailybot-ops.new"; stop "sudo config check failed; old sudoers restored"; fi
+  mv "$SBIN/.dailybot-ops-gate.new" "$SBIN/dailybot-ops-gate"
+  mv "$SBIN/.dailybot-ops.new" "$SBIN/dailybot-ops"
+  out=$(sudo -u dailybot-ops env SSH_ORIGINAL_COMMAND='status; id' "$SBIN/dailybot-ops-gate" 2>&1 || true)
+  case "$out" in *DENIED*) say "deny test OK";; *) stop "UPDATED but the deny test failed; previous files in $d";; esac
+  if sudo -u dailybot-ops sudo -n /bin/true 2>/dev/null; then stop "UPDATED but dailybot-ops can run other commands; previous files in $d"; fi
+  say "sudo scope OK"
+  say "RESULT: OPS UPDATED to main $c (previous files in $d)"
+  audit "updated $c"; exit 0 ;;
+gc-deploy|gc-rollback)
+  # GC paper deploy (docs/GC_PAPER_DEPLOYMENT_PLAN.md section 15), each run approved by the owner in
+  # GitHub. gc-deploy accepts ONLY the reviewed live state (compose sha below = the 57591eb file plus
+  # the two dashboard login lines, IMAGE_TAG = 57591eb) and installs ONLY the reviewed target
+  # (compose of main a211a67 by sha256, GC_IMAGE_TAG = a211a67). Copies of both live files are kept
+  # in $BK first. Only migrate, engine-st, api-st and dashboard are pulled and (re)created; every
+  # other container must stay identical (id, image, state, start time, restarts) or it STOPs.
+  # gc-rollback restores the kept copies and recreates the same four services on 57591eb.
+  GC_TAG=a211a6788f75cca272ccfddf47210d239b3208e2
+  GC_COMPOSE_SHA=5d63acee7f7d6e5373439b6a1c5f2e2813314fe07ba74c001a73c11c51c57187
+  OLD_TAG=57591ebd940b0f2bd24e06b3abda80963b2af68b
+  SVCS=(migrate engine-st api-st dashboard)
+  GCRE='^/dailybot-(migrate|engine-st|api-st|dashboard)-1 '
+  CF=$PROJ/docker-compose.yml; EF=$PROJ/.env
+  while IFS= read -r v; do v=${v#export }; v=${v#*=}; v=${v%$'\r'}; v=${v#[\"\']}; v=${v%[\"\']}
+    [ -n "$v" ] && SECRET_VALS+=("$v"); done < <(grep -E '^(export )?[A-Za-z_][A-Za-z0-9_]*=' "$EF" 2>/dev/null || true)
+  [ -f "$CF" ] && [ -f "$EF" ] || stop "live compose or .env absent"
+  dc() { (cd "$PROJ" && docker compose -p dailybot "$@"); }
+  snapall() { local ids; ids=$(docker ps -aq); [ -n "$ids" ] || return 0
+    # shellcheck disable=SC2086
+    docker inspect -f '{{.Name}} {{.Id}} {{.Config.Image}} {{.State.Status}} {{.State.StartedAt}} {{.RestartCount}}' $ids \
+      | grep -E '^/(dailybot-|traefik-|r0-)' | sort || true; }
+  others() { grep -Ev "$GCRE" || true; }
+  wait_gc() { # migrate exited 0, the other three healthy (rollback: or running without a healthcheck)
+    local t=0 st ok
+    while [ "$t" -lt "$WAIT_S" ]; do
+      ok=yes
+      st=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' dailybot-migrate-1 2>/dev/null || true)
+      case "$st" in "exited 0") ;; exited*) say "migrate: $st"; return 1;; *) ok=no;; esac
+      for c in engine-st api-st dashboard; do
+        st=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "dailybot-$c-1" 2>/dev/null || true)
+        case "$st" in healthy) ;; running) [ "$OP" = gc-rollback ] || ok=no;; *) ok=no;; esac # running = no healthcheck (old compose)
+      done
+      [ "$ok" = yes ] && return 0
+      sleep 10; t=$((t + 10))
+    done
+    return 1; }
+  gcstate() { for c in migrate engine-st api-st dashboard; do
+      say "dailybot-$c-1: $(docker inspect -f '{{.Config.Image}} {{.State.Status}} exit={{.State.ExitCode}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "dailybot-$c-1" 2>/dev/null || echo absent)"
+    done; }
+  cur=$(sha256sum "$CF" | cut -d' ' -f1)
+  itag=$(envval IMAGE_TAG); gtag=$(envval GC_IMAGE_TAG)
+  [ "$itag" = "$OLD_TAG" ] || stop "IMAGE_TAG is not the reviewed 57591eb value; nothing changed"
+  read -r hh mm <<<"$CLOCK"; hh=$((10#$hh)); mm=$((10#$mm))
+
+  if [ "$OP" = gc-rollback ]; then
+    L=$BK/latest
+    [ -f "$L/docker-compose.yml" ] && [ -f "$L/.env" ] || stop "no kept copy in $BK/latest; nothing changed"
+    [ "$cur" = "$GC_COMPOSE_SHA" ] || stop "live compose is not the gc-deploy target; nothing changed"
+    [ "$(sha256sum "$L/docker-compose.yml" | cut -d' ' -f1)" = "$OLD_COMPOSE_SHA" ] || stop "kept compose copy has an unexpected sha256; nothing changed"
+    before=$(snapall)
+    cp -p "$L/docker-compose.yml" "$CF.new"; cp -p "$L/.env" "$EF.new"
+    mv "$EF.new" "$EF"; mv "$CF.new" "$CF"
+    say "live compose and .env restored from $(readlink -f "$L" 2>/dev/null || echo "$L")"
+    dc up -d "${SVCS[@]}" 2>&1 | redact || stop "docker compose up failed during rollback (output above)"
+    wait_gc || { gcstate; stop "GC services not healthy within ${WAIT_S}s after rollback"; }
+    after=$(snapall)
+    [ "$(others <<<"$before")" = "$(others <<<"$after")" ] || { diff <(others <<<"$before") <(others <<<"$after") | redact || true; stop "OTHER CONTAINERS CHANGED during rollback"; }
+    gcstate
+    say "GC api: $(api_sum dailybot-api-st-1)"
+    say "RESULT: GC ROLLED BACK to 57591eb (dashboard has no login again); other containers unchanged"
+    audit "rolled back"; exit 0
+  fi
+
+  if [ "$cur" = "$GC_COMPOSE_SHA" ] && [ "$gtag" = "$GC_TAG" ]; then
+    gcstate; say "RESULT: ALREADY DEPLOYED (compose and GC_IMAGE_TAG are the target); nothing changed"; audit "already deployed"; exit 0
+  fi
+  [ "$cur" = "$OLD_COMPOSE_SHA" ] || stop "live compose sha256 $cur is not the reviewed pre-deploy file; nothing changed"
+  [ -z "$gtag" ] || stop "GC_IMAGE_TAG already set to another value; nothing changed"
+  if [ "$mm" -ge 55 ] || [ "$mm" -lt 3 ]; then stop "too close to an hourly close (UTC minute $mm); run again at minute 03-54"; fi
+  if { [ "$hh" -eq 1 ] && [ "$mm" -ge 45 ]; } || [ "$hh" -eq 2 ]; then stop "inside the daily backup window (01:45-03:00 UTC); nothing changed"; fi
+  for a in A:dailybot-api-1 GC:dailybot-api-st-1 TS:dailybot-api-gls-1; do say "before: ${a%%:*} api: $(api_sum "${a#*:}")"; done
+  case "$(api_sum dailybot-api-st-1)" in mode=*) ;; *) stop "GC api check failed before the deploy; nothing changed";; esac
+
+  trap 'rm -f "$CF.new" "$EF.new"' EXIT
+  curl -fsSL --proto =https --proto-redir =https --max-filesize 1000000 --max-time 60 -o "$CF.new" \
+    "https://raw.githubusercontent.com/aliercankonus/DailyBot/$GC_TAG/docker-compose.vps.yml" || stop "target compose download failed; nothing changed"
+  [ "$(sha256sum "$CF.new" | cut -d' ' -f1)" = "$GC_COMPOSE_SHA" ] || stop "target compose sha256 mismatch; nothing changed"
+  chmod --reference="$CF" "$CF.new"; chown --reference="$CF" "$CF.new" 2>/dev/null || true
+  cp -p "$EF" "$EF.new"
+  [ -z "$(tail -c 1 "$EF.new")" ] || printf '\n' >>"$EF.new"
+  printf 'GC_IMAGE_TAG=%s\n' "$GC_TAG" >>"$EF.new"
+  dc -f docker-compose.yml.new --env-file .env.new config -q 2>&1 | redact || stop "target compose does not validate with the live env; nothing changed"
+  say "target compose sha256 OK and valid with the live env"
+
+  d=$BK/$(date -u +%Y%m%dT%H%M%SZ); mkdir -p "$BK"; chmod 700 "$BK"; mkdir -m 700 "$d"
+  cp -p "$CF" "$EF" "$d/"; ln -sfn "$d" "$BK/latest"
+  say "kept copies of the live compose and .env in $d"
+  before=$(snapall)
+  say "containers before: $(grep -c . <<<"$before" || true)"
+  dc -f docker-compose.yml.new --env-file .env.new pull -q "${SVCS[@]}" 2>&1 | redact || stop "image pull failed; live files unchanged"
+  mv "$EF.new" "$EF"; mv "$CF.new" "$CF"
+  say "live compose and .env switched to the target (GC_IMAGE_TAG added)"
+  dc up -d "${SVCS[@]}" 2>&1 | redact || stop "docker compose up failed (output above); run gc-rollback"
+  if ! wait_gc; then gcstate; stop "GC services not healthy within ${WAIT_S}s; run gc-rollback"; fi
+  after=$(snapall)
+  if [ "$(others <<<"$before")" != "$(others <<<"$after")" ]; then
+    diff <(others <<<"$before") <(others <<<"$after") | redact || true
+    stop "OTHER CONTAINERS CHANGED (see diff); run gc-rollback"
+  fi
+  say "other containers unchanged ($(others <<<"$after" | grep -c . || true))"
+  for c in migrate engine-st api-st dashboard; do
+    img=$(docker inspect -f '{{.Config.Image}}' "dailybot-$c-1" 2>/dev/null || true)
+    [ "$img" = "ghcr.io/aliercankonus/dailybot:$GC_TAG" ] || stop "dailybot-$c-1 runs $img, not the target; run gc-rollback"
+  done
+  gcstate
+  for a in A:dailybot-api-1 GC:dailybot-api-st-1 TS:dailybot-api-gls-1; do say "after: ${a%%:*} api: $(api_sum "${a#*:}")"; done
+  say "RESULT: GC DEPLOYED (a211a67); A, TS and all other containers unchanged"
+  audit "deployed $GC_TAG"; exit 0 ;;
 compose-diff)
   # READ-ONLY: the live project compose against two reviewed repo versions (57591eb = deployed
   # 2026-12-06, main a211a67 = GC target), comments/blank lines/trailing spaces ignored. Each repo
