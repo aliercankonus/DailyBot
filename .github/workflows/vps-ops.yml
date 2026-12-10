@@ -4,15 +4,15 @@ name: vps-ops
 # never on push or pull_request, so no fork or branch code can reach the VPS key.
 # The job waits for the owner's approval on the `vps-ops` environment (required reviewer, deployment
 # branch = main only) before GitHub hands it the key. No checkout: no repository code runs here.
-# On the VPS the key can only run the gate, which accepts exactly these three words.
+# On the VPS the key can only run the gate, which accepts exactly these four words.
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "status | backup-logs | backup-start"
+        description: "status | backup-logs | backup-start | backup-update"
         type: choice
         required: true
-        options: [status, backup-logs, backup-start]
+        options: [status, backup-logs, backup-start, backup-update]
 
 permissions: {}
 
@@ -34,7 +34,7 @@ jobs:
           HOST: ${{ secrets.VPS_OPS_HOST }} # secrets: the IP is masked in the public log
         run: |
           set -euo pipefail
-          case "$OP" in status|backup-logs|backup-start) ;; *) echo "unsupported operation"; exit 64;; esac
+          case "$OP" in status|backup-logs|backup-start|backup-update) ;; *) echo "unsupported operation"; exit 64;; esac
           [ -n "$SSH_KEY" ] && [ -n "$KNOWN_HOSTS" ] && [ -n "$HOST" ] || { echo "environment vps-ops is not configured"; exit 1; }
           d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
           printf '%s\n' "$SSH_KEY" >"$d/id"; chmod 600 "$d/id"

@@ -46,14 +46,20 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   is not kept); production snapshot (name, id, image, state, StartedAt, RestartCount of every `dailybot-*`
   container except the backup project) before, after `up -d`, and after the first run; any
   difference = STOP. Waits up to 15 min for the first result line; `BACKUP OK` = success.
-  Already present = report, start nothing.
+  Already present = report, start nothing (use `backup-update`).
+- `backup-update` (added 2026-12-10 for the heartbeat): the project must exist. Downloads the
+  pinned compose file if the local one differs (old one kept as `docker-compose.backup.yml.prev`),
+  rebuilds `backup.env` (now also the optional `BACKUP_PING_URL` from /root/dailybot-backup.env,
+  https only), `up -d` recreates only the backup container, same production snapshot checks, waits
+  for the first result and reports whether a heartbeat ping failed.
+- The production snapshot covers `dailybot-*`, `traefik-*` and `r0-*` containers.
 - Changing an operation = a new reviewed runner, a new install with the owner's approval
   (install.sh pins each file's sha256; the runner pins the compose sha256).
 
 ## Threat model
 | Threat | Control |
 |---|---|
-| Agent runs arbitrary commands | Key can only run the gate; gate + sudoers + runner each allow only three words (test checks the four lists agree). |
+| Agent runs arbitrary commands | Key can only run the gate; gate + sudoers + runner each allow only four words (test checks the four lists agree). |
 | Injection via the operation text | Exact `case` match, no eval, no arguments; tests deny `;`, `&&`, newline, `$()`, backticks, spaces. |
 | Key edited to drop `restrict` | Home, `.ssh` and `authorized_keys` are root-owned. |
 | Secrets in output | Runner never prints values; every line through `redact()` (URL credentials, `*KEY/SECRET/PASSWORD/TOKEN/_URL=`); tests check no secret in output, calls or audit. |

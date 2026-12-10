@@ -49,27 +49,32 @@ stop() { say "RESULT: STOPPED: $*"; audit "stopped: $*"; exit 1; }
 brief() { sed -nE 's/.*"level":"([a-z]+)".*"msg":"([^"]{0,200})".*/\1 \2/p; t; s/.*/(non-json line)/p' | redact; }
 
 OP=${1:-}
-case "$OP" in status|backup-logs|backup-start) ;; *) OP=invalid; stop "unsupported operation";; esac
+case "$OP" in status|backup-logs|backup-start|backup-update) ;; *) OP=invalid; stop "unsupported operation";; esac
 [ "$#" -eq 1 ] || stop "exactly one argument expected"
 
 exec 9>"$LOCK"
 flock -n 9 || stop "another operation is running"
 audit "start"
 
-# Production containers: name, id, image, state, start time, restart count (the backup project excluded).
+# Production containers on this host (dailybot-*, traefik-*, r0-*): name, id, image, state, start
+# time, restart count. The backup project itself is excluded.
 snapshot() {
   local ids
   ids=$(docker ps -aq)
   [ -n "$ids" ] || return 0
   # shellcheck disable=SC2086
   docker inspect -f '{{.Name}} {{.Id}} {{.Config.Image}} {{.State.Status}} {{.State.StartedAt}} {{.RestartCount}}' $ids \
-    | grep '^/dailybot-' | grep -v '^/dailybot-backup-' | sort || true
+    | grep -E '^/(dailybot-|traefik-|r0-)' | grep -v '^/dailybot-backup-' | sort || true
 }
-health() { docker inspect -f '{{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}}' "$CTR" 2>/dev/null || echo "absent"; }
+health() {
+  local h
+  h=$(docker inspect -f '{{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}}' "$CTR" 2>/dev/null || true)
+  printf '%s\n' "${h:-absent}" | head -n 1
+}
 
 case "$OP" in
 status)
-  docker ps -a --format '{{.Names}}\t{{.Status}}' | grep '^dailybot' | sort | redact || true
+  docker ps -a --format '{{.Names}}\t{{.Status}}' | grep -E '^(dailybot|traefik|r0-)' | sort | redact || true
   say "backup container: $(health)"
   audit "ok"; exit 0 ;;
 backup-logs)
@@ -79,50 +84,56 @@ backup-logs)
   audit "ok"; exit 0 ;;
 esac
 
-# ---- backup-start ----------------------------------------------------------------------------
-names=$(docker ps -a --format '{{.Names}}')
-if grep -qx "$CTR" <<<"$names"; then
-  say "RESULT: ALREADY PRESENT: $CTR is $(health); nothing was started"
+# ---- backup-start / backup-update ------------------------------------------------------------
+# backup-start: the project must not exist yet. backup-update: it must exist; the pinned compose
+# file replaces the old one (kept as .prev) and only the backup container is recreated.
+present=no
+grep -qx "$CTR" <<<"$(docker ps -a --format '{{.Names}}')" && present=yes
+if [ "$OP" = backup-start ] && [ "$present" = yes ]; then
+  say "RESULT: ALREADY PRESENT: $CTR is $(health); nothing was started (use backup-update)"
   audit "already present"; exit 0
 fi
+[ "$OP" = backup-update ] && [ "$present" = no ] && stop "$CTR is absent; use backup-start"
 
 mkdir -p "$DIR"; chmod 700 "$DIR"
 F="$DIR/docker-compose.backup.yml"
 E="$DIR/backup.env"
 trap 'rm -f "$F.tmp" "$E.tmp"' EXIT
-if [ ! -f "$F" ]; then
+if [ ! -f "$F" ] || [ "$(sha256sum "$F" | cut -d' ' -f1)" != "$COMPOSE_SHA" ]; then
+  if [ -f "$F" ] && [ "$OP" = backup-start ]; then stop "compose sha256 mismatch ($(sha256sum "$F" | cut -d' ' -f1)); file left in place for inspection"; fi
   curl -fsSL --max-time 60 -o "$F.tmp" "https://raw.githubusercontent.com/aliercankonus/DailyBot/$COMPOSE_COMMIT/docker-compose.backup.yml" \
     || stop "compose download failed"
+  got=$(sha256sum "$F.tmp" | cut -d' ' -f1)
+  [ "$got" = "$COMPOSE_SHA" ] || stop "downloaded compose sha256 mismatch ($got); nothing changed"
+  [ -f "$F" ] && cp -p "$F" "$F.prev"
   mv "$F.tmp" "$F"
 fi
-got=$(sha256sum "$F" | cut -d' ' -f1)
-[ "$got" = "$COMPOSE_SHA" ] || stop "compose sha256 mismatch ($got); file left in place for inspection"
 say "compose sha256 OK ($COMPOSE_SHA, main ${COMPOSE_COMMIT:0:7})"
 
-# backup.env: built once from the live container and the owner's secrets file into a temp file,
-# validated, and only then moved into place; never printed.
-CHECK=$E
-if [ ! -f "$E" ]; then
-  [ -f "$SECRETS" ] || stop "$SECRETS missing"
-  envs=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$SRC") || stop "cannot read $SRC"
-  { sed -n 's/^REGISTRY_DATABASE_URL=/DATABASE_URL=/p' <<<"$envs" | head -n 1
-    grep -E '^(BACKUP_S3_URL|BACKUP_KEY)=' "$SECRETS" || true; } >"$E.tmp"
-  unset envs
-  chmod 600 "$E.tmp"; CHECK=$E.tmp
-fi
-add_secrets "$CHECK"
+# backup.env: rebuilt from the live container and the owner's secrets file into a temp file,
+# validated, and only then moved into place; never printed. BACKUP_PING_URL is optional.
+[ -f "$SECRETS" ] || stop "$SECRETS missing"
+envs=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$SRC") || stop "cannot read $SRC"
+{ sed -n 's/^REGISTRY_DATABASE_URL=/DATABASE_URL=/p' <<<"$envs" | head -n 1
+  grep -E '^(BACKUP_S3_URL|BACKUP_KEY|BACKUP_PING_URL)=' "$SECRETS" || true; } >"$E.tmp"
+unset envs
+chmod 600 "$E.tmp"
+add_secrets "$E.tmp"
 # Compose interpolates $ and treats quotes/backslashes/spaces specially: refuse such values.
-for k in DATABASE_URL BACKUP_S3_URL BACKUP_KEY; do
-  n=$(grep -c "^$k=" "$CHECK" || true)
-  [ "$n" = 1 ] || stop "backup.env: $k present $n times (expected 1); values not shown"
-  v=$(grep "^$k=" "$CHECK" | cut -d= -f2-)
-  [ -n "$v" ] || stop "backup.env: $k is empty"
-  case "$v" in *'$'*|*"'"*|*'"'*|*'\'*|*' '*|*'`'*) stop "backup.env: $k has a character compose would change; values not shown";; esac
-  say "backup.env: $k len=${#v} ok"
-done
-unset v
-if [ "$CHECK" != "$E" ]; then mv "$E.tmp" "$E"; say "backup.env written (mode 600)"; fi
-chmod 600 "$E"
+check_key() { # key required(yes|no)
+  local n v
+  n=$(grep -c "^$1=" "$E.tmp" || true)
+  if [ "$n" = 0 ] && [ "$2" = no ]; then say "backup.env: $1 not set"; return 0; fi
+  [ "$n" = 1 ] || stop "backup.env: $1 present $n times (expected 1); values not shown"
+  v=$(grep "^$1=" "$E.tmp" | cut -d= -f2-)
+  [ -n "$v" ] || stop "backup.env: $1 is empty"
+  case "$v" in *'$'*|*"'"*|*'"'*|*'\'*|*' '*|*'`'*) stop "backup.env: $1 has a character compose would change; values not shown";; esac
+  if [ "$1" = BACKUP_PING_URL ]; then case "$v" in https://*) ;; *) stop "backup.env: BACKUP_PING_URL must start with https://";; esac; fi
+  say "backup.env: $1 len=${#v} ok"
+}
+check_key DATABASE_URL yes; check_key BACKUP_S3_URL yes; check_key BACKUP_KEY yes; check_key BACKUP_PING_URL no
+mv "$E.tmp" "$E"; chmod 600 "$E"
+say "backup.env written (mode 600)"
 
 before=$(snapshot)
 say "production containers before: $(grep -c . <<<"$before" || true)"
@@ -134,7 +145,7 @@ if [ "$before" != "$after" ]; then
 fi
 say "production containers unchanged after start"
 
-# Wait for the first run's result line.
+# Wait for the first run's result line (a recreated container starts with an empty log).
 res=""; t=0
 while [ "$t" -lt "$WAIT_S" ]; do
   res=$(docker logs "$CTR" 2>&1 | grep -E '"msg":"BACKUP (OK|FAILED|[A-Z]+:)' | tail -n 1 || true)
@@ -147,9 +158,13 @@ say "production containers unchanged after the first run"
 say "backup container: $(health)"
 if [ -z "$res" ]; then stop "no result line within ${WAIT_S}s; check backup-logs"; fi
 brief <<<"$res"
+sleep 3
+if docker logs "$CTR" 2>&1 | grep -q '"msg":"BACKUP PING FAILED"'; then say "heartbeat: PING FAILED (see backup-logs)"
+elif grep -q '^BACKUP_PING_URL=' "$E"; then say "heartbeat: configured, no ping error"
+else say "heartbeat: not configured"; fi
 stamp=$(sed -nE 's/.*"stamp":"([0-9TZ]+)".*/\1/p' <<<"$res")
 dbs=$(grep -o '"name":' <<<"$res" | wc -l || true)
 case "$res" in
-  *'"msg":"BACKUP OK"'*) say "RESULT: BACKUP STARTED, FIRST RUN OK (stamp ${stamp:-?}, databases $dbs)"; audit "ok $stamp"; exit 0 ;;
+  *'"msg":"BACKUP OK"'*) say "RESULT: $( [ "$OP" = backup-start ] && echo "BACKUP STARTED" || echo "BACKUP UPDATED"), FIRST RUN OK (stamp ${stamp:-?}, databases $dbs)"; audit "ok $stamp"; exit 0 ;;
   *) stop "first run did not succeed (line above); project left running, it retries by itself" ;;
 esac
