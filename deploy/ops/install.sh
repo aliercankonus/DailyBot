@@ -12,9 +12,9 @@ COMMIT=${1:-}
 printf '%s' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$' || { echo "usage: bash install.sh <40-char main commit sha>"; exit 1; }
 
 # Reviewed file hashes (test/vpsOps.test.ts checks they match the files in this commit).
-SHA_GATE=bd7d5d9074cf6e52c30938488fdb2b43655e1f883c60b6f346d98c38326a58e9
-SHA_RUNNER=c3fa7e6494c0db798f406bba9aafb73ea2927504f7f7f7174e7c72605cf69fb4
-SHA_SUDOERS=c240d1b6c07ad7a65e0524b904f9693be50148d4ce253bcf1320d3747268bfb3
+SHA_GATE=6659e341f7bcac0a9721673665a03b7169a62d3ae7ae6a8e9e87be142d5fd377
+SHA_RUNNER=720d6a4e10c7c152d1068701ae3e9959d2359dd02bf0d52a48275c92575c9193
+SHA_SUDOERS=2c78fd9404174c927d5b6b3b2066ef5623ba1313966c53c455c6919d74e1d7d3
 
 U=dailybot-ops
 KEY=/root/dailybot-ops-key

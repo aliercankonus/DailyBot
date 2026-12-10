@@ -18,6 +18,7 @@ CONSTRAINTS (verbatim / binding):
 - Owner granted `mcp__hostinger__execute` (read-only VPS checks are fine; mutations still need per-action approval).
 
 ## Latest (2026-12-10 ~19:30 UTC)
+- gc-precheck (read-only vps-ops op) on branch, reviewed, tested; waiting: merge approval, reinstall approval, then the owner approves the gc-precheck run in GitHub (baseline for the GC deploy).
 - 2026-12-10 late: backup + heartbeat + vps-ops (with connect retry) DONE and on main (a211a67). Now: GC paper deploy final checklist in docs/GC_PAPER_DEPLOYMENT_PLAN.md §15 (proposed GC_IMAGE_TAG = a211a67, compose sha256 5d63acee…). Waiting for the owner: P3 IMAGE_TAG, P6 DASHBOARD_PASSWORD ≥16, P7 traefik version (document only, never pin/change), P8 Hostinger connector re-auth; then agent read-only baseline; then [APPROVAL] deploy (owner pastes in hPanel). Never enable the in-compose `backup` profile. Daily report trigger: disable after 2026-12-19.
 - 2026-12-10 12:53: daily backup RUNNING (dailybot-backup project, healthy, first run BACKUP OK stamp 20261210T125340Z, production unchanged). Started via vps-ops backup-start, approved by the owner in GitHub. Next: owner checks B2 lock on the new stamp; daily report watches backup health.
 - 2026-12-10: VPS ops channel MERGED (main 0d01a43, CI green), install.sh sha256 4c8bafdc…aaea4. Waiting: owner install approval, then GitHub environment vps-ops setup, then status / backup-start runs (each approved in GitHub).

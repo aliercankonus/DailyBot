@@ -14,9 +14,10 @@ SECRETS=/root/dailybot-backup.env        # BACKUP_S3_URL + BACKUP_KEY (made by t
 AUDIT=/var/log/dailybot-ops.log
 LOCK=/run/dailybot-ops.lock
 WAIT_S=900                               # how long backup-start waits for the first result
+PROJ=/docker/dailybot                    # live project (hPanel Docker Manager): .env + docker-compose.yml
 # Test hook only: sudo env_reset (and sudoers !setenv) drop OPS_TEST and OPS_* in production.
 if [ "${OPS_TEST:-}" = 1 ]; then
-  PATH=$OPS_PATH; DIR=$OPS_DIR; SECRETS=$OPS_SECRETS; AUDIT=$OPS_AUDIT; LOCK=$OPS_LOCK; WAIT_S=$OPS_WAIT_S
+  PATH=$OPS_PATH; DIR=$OPS_DIR; SECRETS=$OPS_SECRETS; AUDIT=$OPS_AUDIT; LOCK=$OPS_LOCK; WAIT_S=$OPS_WAIT_S; PROJ=$OPS_PROJ
 fi
 export PATH
 SRC=dailybot-engine-st-1                 # REGISTRY_DATABASE_URL = live main-database URL
@@ -51,7 +52,7 @@ stop() { say "RESULT: STOPPED: $*"; audit "stopped: $*"; exit 1; }
 brief() { sed -nE 's/.*"level":"([a-z]+)".*"msg":"([^"]{0,200})".*/\1 \2/p; t; s/.*/(non-json line)/p' | redact; }
 
 OP=${1:-}
-case "$OP" in status|backup-logs|backup-start|backup-update) ;; *) OP=invalid; stop "unsupported operation";; esac
+case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck) ;; *) OP=invalid; stop "unsupported operation";; esac
 [ "$#" -eq 1 ] || stop "exactly one argument expected"
 
 exec 9>"$LOCK"
@@ -78,6 +79,57 @@ case "$OP" in
 status)
   docker ps -a --format '{{.Names}}\t{{.Status}}' | grep -E '^(dailybot|traefik|r0-)' | sort | redact || true
   say "backup container: $(health)"
+  audit "ok"; exit 0 ;;
+gc-precheck)
+  # READ-ONLY GC paper deploy precheck (docs/GC_PAPER_DEPLOYMENT_PLAN.md section 15). Prints commit
+  # shas (not secret), yes/no for the dashboard password length, image names and counts. It never
+  # prints an env value other than a 40-hex commit sha, and changes nothing.
+  PENV=$PROJ/.env
+  envval() { local v; v=$(grep "^$1=" "$PENV" 2>/dev/null | tail -n 1 | cut -d= -f2- || true) # last wins, like compose; v=${v%$'\r'}
+    case "$v" in \"*\") v=${v#\"}; v=${v%\"};; \'*\') v=${v#\'}; v=${v%\'};; esac; printf '%s' "$v"; }
+  while IFS= read -r v; do v=${v#*=}; [ -n "$v" ] && SECRET_VALS+=("$v"); done \
+    < <(grep -E '^[A-Z_]*(PASSWORD|TOKEN|SECRET|KEY)[A-Z_]*=' "$PENV" 2>/dev/null || true)
+  tag() { local v; v=$(envval "$1")
+    if [ -z "$v" ]; then echo "$1: missing"
+    elif [[ "$v" =~ ^[0-9a-f]{40}$ ]]; then echo "$1: $v"
+    else echo "$1: set, not a 40-char commit sha (value not shown)"; fi; }
+  say "time: $(date -u +%FT%TZ), minutes to the next hourly close: $(( 60 - 10#$(date -u +%M) ))"
+  if [ -f "$PENV" ]; then
+    say "$(tag IMAGE_TAG)"; say "$(tag GC_IMAGE_TAG)"
+    pw=$(envval DASHBOARD_PASSWORD)
+    if [ -z "$pw" ]; then say "DASHBOARD_PASSWORD: missing or empty"
+    elif [ "${#pw}" -lt 16 ]; then say "DASHBOARD_PASSWORD: set, SHORTER than 16 characters"
+    else say "DASHBOARD_PASSWORD: set, 16 or more characters"; fi
+    unset pw
+  else say "project env: absent"; fi
+  if [ -f "$PROJ/docker-compose.yml" ]; then
+    c=$(sha256sum "$PROJ/docker-compose.yml" | cut -d' ' -f1)
+    case "$c" in
+      ca43e72afe7e522c047e0619f25bc60a083042b87fc6eca128a8ea61a5413682) k="= repo compose at 57591eb";;
+      5d63acee7f7d6e5373439b6a1c5f2e2813314fe07ba74c001a73c11c51c57187) k="= repo compose at main a211a67 (GC target)";;
+      *) k="= no known repo version";;
+    esac
+    say "live compose sha256 $c $k"
+    grep -q 'IMAGE_TAG:-main' "$PROJ/docker-compose.yml" && say "live compose: old IMAGE_TAG ':-main' fallback PRESENT"
+    grep -q 'GC_IMAGE_TAG' "$PROJ/docker-compose.yml" && say "live compose: uses GC_IMAGE_TAG" || say "live compose: no GC_IMAGE_TAG"
+  else say "live compose: absent"; fi
+  docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}' | grep -E '^(dailybot|traefik|r0-)' | sort | redact || true
+  ids=$(docker ps -aq --filter name=traefik)
+  # shellcheck disable=SC2086
+  [ -n "$ids" ] && docker inspect -f '{{.Name}} image={{.Config.Image}} version={{index .Config.Labels "org.opencontainers.image.version"}}' $ids | redact
+  say "backup container: $(health)"
+  # Kill switch and open positions through each API container's own token (it never leaves the container).
+  for a in A:dailybot-api-1 GC:dailybot-api-st-1 TS:dailybot-api-gls-1; do
+    out=$(timeout 30 docker exec "${a#*:}" node -e '
+      const h={authorization:"Bearer "+process.env.API_TOKEN},b="http://127.0.0.1:8080";
+      const g=async u=>{const r=await fetch(b+u,{headers:h});if(!r.ok)throw new Error("http "+r.status);return r.json()};
+      (async()=>{const s=await g("/status"),p=await g("/positions");
+      if(typeof s.mode!=="string"||!Array.isArray(p.open))throw new Error("unexpected body");
+      const k=s.killSwitch===undefined?"unknown":(s.killSwitch&&s.killSwitch.on?"ON":"off"),o=p.open;
+      console.log("mode="+s.mode+" killSwitch="+k+" open="+o.length+" withoutStopOrder="+o.filter(x=>!x.stopOrderId).length)})()
+      .catch(e=>console.log("check failed: "+e.message))' 2>/dev/null | head -n 1 || true)
+    say "${a%%:*} api: ${out:-unreachable}"
+  done
   audit "ok"; exit 0 ;;
 backup-logs)
   [ -f "$DIR/backup.env" ] && add_secrets "$DIR/backup.env"
