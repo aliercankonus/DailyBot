@@ -248,6 +248,14 @@ describe("dailybot-ops runner", () => {
     expect(r.out).toMatch(/first run did not succeed/);
   });
 
+  it("backup-logs masks the ping URL path even outside KEY=value form", () => {
+    const t = setupRunner();
+    writeFileSync(join(t.dir, "backup.env"), `DATABASE_URL=${t.dburl}\nBACKUP_S3_URL=${S3}\nBACKUP_KEY=${KEY}\nBACKUP_PING_URL=https://hc-ping.com/SECRETPINGUUID-1234\n`);
+    const r = run(t, ["backup-logs"], { STUB_LOGS: '{"level":"error","msg":"bad line hc-ping.com/SECRETPINGUUID-1234 in env"}\\nraw SECRETPINGUUID-1234\\n' });
+    expect(r.status).toBe(0);
+    expect(r.out).not.toContain("SECRETPINGUUID");
+  });
+
   it("health prints a single 'absent' line when the backup container does not exist", () => {
     const t = setupRunner();
     const r = run(t, ["status"]);

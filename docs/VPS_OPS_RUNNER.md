@@ -51,7 +51,8 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   pinned compose file if the local one differs (old one kept as `docker-compose.backup.yml.prev`),
   rebuilds `backup.env` (now also the optional `BACKUP_PING_URL` from /root/dailybot-backup.env,
   https only), `up -d` recreates only the backup container, same production snapshot checks, waits
-  for the first result and reports whether a heartbeat ping failed.
+  for the first result and reports whether a heartbeat ping failed. No automatic rollback:
+  `.prev` (compose only, no secrets) is for manual recovery.
 - The production snapshot covers `dailybot-*`, `traefik-*` and `r0-*` containers.
 - Changing an operation = a new reviewed runner, a new install with the owner's approval
   (install.sh pins each file's sha256; the runner pins the compose sha256).

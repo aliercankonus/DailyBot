@@ -32,7 +32,8 @@ add_secrets() { # literal values from an env file, plus the userinfo parts of UR
     v=${v#*=}; [ -n "$v" ] || continue
     SECRET_VALS+=("$v")
     case "$v" in *://*@*) u=${v#*://}; u=${u%@*}; SECRET_VALS+=("$u" "${u#*:}");; esac
-  done < <(grep -E '^(DATABASE_URL|BACKUP_S3_URL|BACKUP_KEY)=' "$1" 2>/dev/null || true)
+    case "$v" in https://*/?*) u=${v#https://}; SECRET_VALS+=("${u#*/}");; esac # path part of the ping URL
+  done < <(grep -E '^(DATABASE_URL|BACKUP_S3_URL|BACKUP_KEY|BACKUP_PING_URL)=' "$1" 2>/dev/null || true)
 }
 redact() {
   local l v

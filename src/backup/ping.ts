@@ -24,7 +24,9 @@ export async function ping(hb: Heartbeat, kind: "success" | "fail", log: Log, fe
   if (!hb) return false;
   const target = kind === "fail" ? new URL(`${hb.url.href.replace(/\/+$/, "")}/fail`) : hb.url;
   try {
-    const r = await fetchImpl(target, { method: "POST", signal: AbortSignal.timeout(timeoutMs) });
+    // redirect: "error" so a redirecting monitor cannot carry the secret URL to another host.
+    const r = await fetchImpl(target, { method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+    await r.body?.cancel().catch(() => {});
     if (!r.ok) { log("warn", "BACKUP PING FAILED", { kind, status: r.status }); return false; }
     return true;
   } catch (e) {

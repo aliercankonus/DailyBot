@@ -6,10 +6,10 @@ import { parsePingUrl, ping } from "../src/backup/ping.js";
 const URL_S = "https://hc-ping.com/0f3c1a2b-SECRETUUID-4d5e";
 
 function rec(status = 200, fail?: Error) {
-  const calls: { url: string; method?: string; hasSignal: boolean }[] = [];
+  const calls: { url: string; method?: string; hasSignal: boolean; redirect?: string }[] = [];
   const logs: string[] = [];
   const fetchImpl = (async (u: URL | string, init?: RequestInit) => {
-    calls.push({ url: String(u), method: init?.method, hasSignal: !!init?.signal });
+    calls.push({ url: String(u), method: init?.method, hasSignal: !!init?.signal, redirect: init?.redirect });
     if (fail) throw fail;
     return new Response("", { status });
   }) as typeof fetch;
@@ -37,7 +37,7 @@ describe("ping", () => {
   it("success pings the URL itself with a timeout signal", async () => {
     const r = rec();
     expect(await ping(hb, "success", r.log, r.fetchImpl)).toBe(true);
-    expect(r.calls).toEqual([{ url: URL_S, method: "POST", hasSignal: true }]);
+    expect(r.calls).toEqual([{ url: URL_S, method: "POST", hasSignal: true, redirect: "error" }]);
     expect(r.logs).toEqual([]);
   });
 
