@@ -9,11 +9,11 @@ Owner request 2026-12-10. Illustrative only (no files, agents or tools are creat
 | 2 | Product discovery | PO Analyst | `brief.md` | - |
 | 3 | Reuse search | SkillFinder | reuse section in `brief.md` | - |
 | 4 | One challenge round | Planner, Security, design/domain specialist | fixed-schema critiques (agree/disagree + reason + evidence, <= ~1,000 tokens each) | - |
-| 5 | Decision | Owner | `decision.md` with dissent table | Gate 1 |
+| 5 | Decision | Owner | `decision.md` with dissent table | owner checkpoint 1 |
 | 6 | Tickets | Planner | design + 5-8 tickets with EARS acceptance criteria | - |
-| 7 | Ticket review | Owner | approved list, synced to GitHub Issues | Gate 2 |
+| 7 | Ticket review | Owner | approved list, synced to GitHub Issues | owner checkpoint 2 |
 | 8 | Build | Manager -> Developer; Tester, Reviewer, Security, Verifier | diffs + evidence per ticket; merge recommendation | - |
-| 9 | Preview, merge, publish | Owner; agent executes the deploy through a controlled channel (secrets never in model context) | preview link, merge, deploy | Gates 3 and 4 |
+| 9 | Preview, merge, publish | Owner; agent executes the deploy through a controlled channel (secrets never in model context) | preview link, merge, deploy | owner checkpoints 3 and 4 |
 | 10 | Outcome review | PO Analyst | metrics vs success criteria; lessons recorded | - |
 
 ## Step 2: discovery (where "mobile" and similar sites are handled)

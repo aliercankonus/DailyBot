@@ -8,7 +8,7 @@ registry details for them are U. Repo last-commit dates were not visible in the 
 
 | Tool | Kind | Licence | Search | Auto-install / scripts | Telemetry | Licence/security info shown | Read-only mode | Verdict |
 |---|---|---|---|---|---|---|---|---|
-| vercel-labs/skills CLI (`npx skills`) | CLI | MIT (V) | `find` -> remote (skills.sh) (V cmd, backend U) | `add` installs; `find` does not | anonymous, opt-out via `DISABLE_TELEMETRY`/`DO_NOT_TRACK`; also "security-audit requests" (V) | install counts, third-party audit badges (U) | `find`/`list` only; but needs `npx` (our rule: no npx) | Reference (do not run) |
+| vercel-labs/skills CLI (`npx skills`) | CLI | MIT (V) | `find` -> remote (skills.sh) (V cmd, backend U) | `add` installs; `find` does not | anonymous, opt-out via `DISABLE_TELEMETRY`/`DO_NOT_TRACK`; also "security-audit requests" (V) | install counts, third-party audit badges (U) | `find`/`list` only; but needs `npx` (we do not run remote npx packages: unreviewed code) | Reference (do not run) |
 | find-skills skill (in that repo) | SKILL.md | MIT (V) | calls skills.sh leaderboard + `npx skills find` | suggests `add -g -y` (auto-yes) | via CLI | install count, source, stars heuristics (V) | yes, if its install step is stripped | Adapt (take the heuristics, drop install) |
 | skills.sh | registry/leaderboard | n/a | remote web, install-count ranked | no | site analytics U | install counts, audit results (U) | web read only | Reference as one source |
 | secure-skills (`skillsio`) | fork of skills CLI | MIT (V) | same as upstream | installs after scan; `--skip-scan` exists (V) | removed (V, per own changelog) | 81 regex rules, URL list, VT lookup, skills.sh audits (V) | scan-then-install only; 14 stars (V) | Reference (rule ideas); do not adopt |
@@ -28,7 +28,7 @@ registry details for them are U. Repo last-commit dates were not visible in the 
 - **vercel-labs/skills** (https://github.com/vercel-labs/skills, V): `find`, `add`, `list`, `use` (use without installing),
   `check`, `update`, `init`. Node >= 22.20. `skills-lock.json` stores `computedHash` and git commit per skill; `install
   --frozen-lockfile` fails on mismatch (V). Good model for our pinning. Does not vet content (V). Reads and writes
-  agent dirs on `add`. Our rule bans `npx`, so SkillFinder must not call it; same effect is achievable with `git clone` + grep.
+  agent dirs on `add`. We do not run remote `npx` packages (unreviewed code), so SkillFinder must not call it; same effect is achievable with `git clone` + grep.
 - **find-skills** (https://github.com/vercel-labs/skills/blob/main/skills/find-skills/SKILL.md, V): heuristics worth copying:
   do not recommend on search hit alone; prefer 1K+ installs, caution under 100; trust owners vercel-labs/anthropics/microsoft;
   repo under 100 stars = skeptical. Weak spots: popularity as proxy for safety, and it offers `add -g -y` (unattended global

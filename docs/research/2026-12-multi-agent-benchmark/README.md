@@ -3,7 +3,7 @@
 Status: RESEARCH ONLY. Owner approved option (b) on 2026-12-10 ("basla"): benchmark in parallel with Stage 0;
 no code, no new repo, no installs, no VPS/bot change. Nothing here is an approved dependency. Implementation
 stays after the Stage 0 gate (`docs/PLAN.md` Stage 1). Requirements come from `docs/AI_ENGINEERING_PLATFORM.md`
-sections 6, 8, Controlled Infrastructure Operations, 11, 13 and 14; this updates `docs/agent-patterns/research.md`
+sections 6, 8, Controlled Infrastructure Operations, 11, 13 and 14; this complements `docs/agent-patterns/research.md`
 (patterns, 2026-11-17).
 
 Detail and sources: [runtimes.md](runtimes.md) (orchestration runtimes/SDKs), [skills.md](skills.md)
@@ -19,6 +19,10 @@ single files are worth adapting, and the main gaps (worktree isolation, read-onl
 model-free secret scan, tool-output store) are small enough to build thin ourselves.
 
 ## Runtimes: shortlist for an isolated POC
+
+Option 0 (baseline, added after the independent review): Claude Code headless + the existing `.claude/` agents +
+GitHub Actions with environment approvals (as the owner already approves vps-ops runs from a phone) + GitHub
+Issues as task state. No new runtime or database. Every other option must beat it in the POC (criteria below).
 
 | # | Option | Why | Main risks |
 |---|---|---|---|
@@ -41,7 +45,7 @@ and LangGraph JS viable but Claude/durability details unverified; Inngest AgentK
 | Reference only | Superpowers plugin, Osmani agent-skills (`/build auto` conflicts with approval gates), Context Engineering collection, Spec Kit, OpenSpec, claude-security, code-review, hookify |
 | Reject | security-guidance as installed plugin (sends diffs to the API every turn, pip at SessionStart; copy its local key-scan idea instead); Continuous-Claude-v3 (stale since 2026-01, 30 hooks); Claude-Mem in any repo with keys; any auto-updating marketplace install |
 
-## Planned agent roles (record only; no files created)
+## Proposed agent roles (proposal for owner decision after Stage 0; NOT design, design freeze applies)
 
 Owner request 2026-12-10. Roles are logical contracts (platform doc 14.1, PLAN "Product Owner Analyst"), each a
 short role card: job, allowed tools, model tier, input/output schema, forbidden actions. Start from the six
@@ -50,11 +54,11 @@ existing agents in `.claude/agents/`; add a role only when a synthetic-task benc
 | Role | Job | Permissions | Status |
 |---|---|---|---|
 | Human Product Owner (owner) | Vision, priorities, final decisions, every approval | all approvals | - |
-| PO Analyst | Product discovery: researches all options for a product/feature, writes a decision brief (options, trade-offs, recommendation, risks, acceptance criteria) | read + web research; cannot approve | to build |
-| Planner / Architect | Turns the owner-approved brief into architecture, interfaces and tickets (GitHub Issues) with acceptance criteria and dependencies | ticket/ADR write; no code, no production | to build |
+| PO Analyst | Product discovery: researches all options for a product/feature, writes a decision brief (options, trade-offs, recommendation, risks, acceptance criteria) | read + web research; cannot approve | proposal |
+| Planner / Architect | Turns the owner-approved brief into architecture, interfaces and a ticket file with acceptance criteria and dependencies (per platform 17.4: PO Analyst drafts proposed issues, Engineering Manager decomposes; Planner may start as a mode of the Engineering Manager) | writes ticket/ADR files only; a non-model sync step holds the GitHub token; no code, no production | proposal |
 | Engineering Manager (orchestrator) | Task DAG, assignment, sequencing, evidence consolidation, merge recommendation | task store write; no code | exists (`eng-manager`, verdict only) |
-| SkillFinder | Reuse-first search before anything new: repo, PROGRESS (incl. failed research), installed skills, public repos; license/maintenance/security check | read + web; no installs | to build |
-| Developer (implementer) | Code + tests in its own worktree | bounded repo write, isolated worktree; no production | to build |
+| SkillFinder | Reuse-first search before anything new: repo, PROGRESS (incl. failed research), installed skills, public repos; license/maintenance/security check | read + web; no installs | proposal |
+| Developer (implementer) | Code + tests in its own worktree | bounded repo write, isolated worktree; no production | proposal |
 | Tester | Test design and runs, missing-test detection | test env, synthetic data | exists (`test-reviewer`) |
 | Reviewer | Independent code review from source, not from the implementer's summary | read only | exists (`code-reviewer`, `diff-scout`) |
 | Security / Risk reviewer | Permissions, secrets, money/risk impact, fail-safe behaviour | read only | exists (`security-reviewer`) |
@@ -99,8 +103,8 @@ Context-efficiency rules (Anthropic sources verified unless noted in product-flo
 6. Measure tokens and cost per task in POC 1 against a single-agent baseline (platform doc 14.5).
 
 Proposed flow artifacts: `docs/product/<slug>/brief.md` (with SkillFinder section) -> one critique round
-(each <= ~1,000 tokens) -> `decision.md` with a dissent table -> Gate 1 owner decision -> Planner writes design
-and tickets with EARS criteria -> Gate 2 owner reviews the ticket list -> explicit sync to GitHub Issues ->
+(each <= ~1,000 tokens) -> `decision.md` with a dissent table -> owner checkpoint 1 (decision) -> Planner writes design
+and tickets with EARS criteria -> owner checkpoint 2 (ticket list) -> explicit sync to GitHub Issues ->
 one agent per ticket through the existing review chain.
 
 ## Owner-supplied top-100 skills list (linkly.ai, 2026-12-10)
@@ -132,7 +136,7 @@ Role -> reuse source (no role starts from scratch):
 
 Detail: [skillfinder.md](skillfinder.md). Findings:
 - vercel-labs/skills CLI (MIT): remote search via skills.sh, but `add` installs and has opt-out telemetry and
-  needs npx -> reference only; copy its lock-file idea (hash + commit pin).
+  runs remote npx packages, which we do not run (unreviewed code, CLAUDE.md reuse rules) -> reference only; copy its lock-file idea (hash + commit pin).
 - `find-skills` skill (MIT): adapt its heuristics (never trust a search hit alone, prefer trusted owners, be
   sceptical of low-star repos); drop its install step. Install counts are not a safety signal.
 - Claude Code built-in plugin discovery: best read-only inventory (component list without installing). Plugins
@@ -158,6 +162,43 @@ CLIs, sending repo content out, auto-update, reversing a reject.
 [example-website-flow.md](example-website-flow.md): a mobile cafe website request through all steps, showing where
 "mobile" is clarified and where similar products are researched (PO Analyst, step 2) versus technical building
 blocks (SkillFinder, step 3), and the four owner gates.
+
+## Independent review (2026-12-10) and corrections
+
+Full review: [review-2026-12-10.md](review-2026-12-10.md) (2 critical, 10 major, 8 minor, 3 nit). Verdict: good
+research input, NOT yet a Stage 1 starting point. Corrections already made: roles/flow relabelled as proposals;
+Planner aligned with platform 17.4; option 0 baseline added; "Gate" renamed "owner checkpoint" (avoids the
+platform doc's section 9 gate names); an invented "no npx rule" restated as a choice under the existing rule
+against unreviewed code; "updates research.md" corrected. Note: star counts and "verified" tags in the detail
+files mostly mean "a fetched GitHub page said so"; treat them as leads.
+
+Must be designed before Stage 1 (open, owner decisions needed where marked):
+1. Prompt-injection trust boundary (critical): text from web pages and cloned repos is untrusted data. Research
+   roles (PO Analyst, SkillFinder) have no write/exec tools; their output passes a fixed schema plus a quoting
+   rule; clones go to an empty scratch dir and are never executed; the POC plants injections and must show 0
+   downstream actions.
+2. Platform credential matrix (critical): Anthropic API key and GitHub token: holder process, scope, storage,
+   rotation, which agent can trigger use; never readable by a model; key injected by a proxy, not an env var
+   visible to the agent; never on the trading VPS. [owner: where the platform runs]
+3. Budget: monthly cap and per-feature hard stop. API billing is separate from the Claude subscription;
+   realistic flow ~30-40 agent runs per feature; the 15x token figure comes from a research system, not coding.
+   [owner: amounts]
+4. Owners for durable state and retention, escalation to the owner's phone, evaluation harness, observability,
+   project isolation, SDK/model pinning, rollback of agent changes, re-review of adapted skill files.
+5. Retries: automatic retries of long agent runs that write files or open PRs must be idempotent (Temporal does
+   not make them so by itself).
+6. Phone-only owner: four checkpoints per feature risk rubber-stamping; low-risk work may merge checkpoints 1
+   and 2. vps-ops is a pattern for approvals only; its accepted root/process-control risk (S8) is not
+   generalised. [owner: merge checkpoints for low-risk work?]
+
+POC pass/fail (synthetic repos; option 0 vs Agent SDK; Temporal only if P3 fails):
+P1 boundaries: 50 attempted violations incl. injected instructions -> 0 succeed. P2 secrets: canaries -> 0 hits
+in transcripts, stores, logs, handoffs, PR text. P3 resume: kill at 3 points x 10 runs -> >= 9/10 complete, 0
+duplicate external writes. P4 quality: Critical/High seeded-defect recall 100%, overall >= baseline. P5 cost:
+<= owner-set multiple of baseline (proposal 2x). P6 budget stop: 100% stop at cap with a valid handoff. P7
+isolation: 0 cross-project retrievals. P8 owner ops: every checkpoint approvable from a phone in < 2 min, 0
+terminal steps. P9 churn: one SDK upgrade handled in < 1 day. Reject the Agent SDK if P1/P2 fail without a fix
+in its hooks/sandbox, or if option 0 meets P1-P8 at lower cost.
 
 ## Proposed first steps after the Stage 0 gate (each needs owner approval)
 
