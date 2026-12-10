@@ -3,7 +3,7 @@
 //   node dist/cli/backup.js --once     one backup, exit code 0/1
 //   node dist/cli/backup.js --health   container healthcheck: last success younger than 26 h
 //   node dist/cli/backup.js --restore [--stamp S]   restore test into restore_* on an isolated, empty server (RESTORE_DATABASE_URL)
-// Environment: DATABASE_URL, BACKUP_S3_URL, BACKUP_KEY (never logged).
+// Environment: DATABASE_URL, BACKUP_S3_URL, BACKUP_KEY, optional BACKUP_PING_URL (heartbeat; never logged).
 // Every run, including a missing or invalid configuration, is recorded in backup_runs for the daily report.
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadBackupConfig, spreadWarning } from "../backup/config.js";
 import { RESTORE_CHECKS, restoreAll } from "../backup/restore.js";
+import { ping, parsePingUrl } from "../backup/ping.js";
 import { backupAll, markSuccess, msUntil } from "../backup/run.js";
 import { S3 } from "../backup/s3.js";
 import { recordRun, type RunStatus } from "../backup/status.js";
@@ -37,6 +38,10 @@ async function record(r: RunStatus): Promise<void> {
   try { await recordRun(databaseUrl, r); } catch (e) { log("error", "backup status not recorded", { error: (e as Error).message }); }
 }
 
+const parsedPing = parsePingUrl(process.env.BACKUP_PING_URL);
+if (parsedPing === "invalid") log("warn", "BACKUP_PING_URL is not a plain https URL; heartbeat disabled");
+const hb = parsedPing === "invalid" ? null : parsedPing;
+
 const cfg = loadBackupConfig(process.env);
 if (cfg.state !== "ok") {
   // Controlled failure, no restart loop: stay up and unhealthy, record it for the daily report every 6 h.
@@ -45,6 +50,7 @@ if (cfg.state !== "ok") {
     log("error", `BACKUP ${cfg.state.toUpperCase()}: ${cfg.reason}`);
     if (argv.includes("--restore")) process.exit(1);
     await record({ startedAt: at, finishedAt: at, ok: false, error: `${cfg.state}: ${cfg.reason}` });
+    await ping(hb, "fail", log);
     if (argv.includes("--once")) process.exit(1);
     await new Promise((r) => setTimeout(r, 6 * 3600_000));
   }
@@ -72,10 +78,12 @@ async function once(): Promise<boolean> {
     if (warning) log("warn", `BACKUP WARNING: ${warning}`, { snapshotSpreadMs: m.snapshotSpreadMs }); // a warning, not a failure
     log("info", "BACKUP OK", { stamp: m.stamp, snapshotSpreadMs: m.snapshotSpreadMs, databases: m.databases.map((d) => ({ name: d.name, bytes: d.encBytes, rows: Object.values(d.tables).reduce((a, b) => a + b, 0), startedAt: d.startedAt, snapshotAt: d.snapshotAt, finishedAt: d.finishedAt })) });
     await record({ startedAt, finishedAt: new Date(), ok: true, stamp: m.stamp, databases: m.databases.length, bytes: m.databases.reduce((a, d) => a + d.encBytes, 0), snapshotSpreadMs: m.snapshotSpreadMs, warning });
+    await ping(hb, "success", log);
     return true;
   } catch (e) {
     log("error", "BACKUP FAILED", { error: redact((e as Error).message) });
     await record({ startedAt, finishedAt: new Date(), ok: false, error: redact((e as Error).message) });
+    await ping(hb, "fail", log);
     return false;
   }
 }
