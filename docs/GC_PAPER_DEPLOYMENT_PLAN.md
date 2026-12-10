@@ -1,6 +1,6 @@
 # GC paper deployment plan (draft for owner approval)
 
-Status: **PLAN ONLY, 2026-12-09.** Nothing in this document has been done on the VPS. Every step
+Status: **PLAN ONLY, 2026-12-09; final checklist refreshed 2026-12-10 (section 15).** Nothing in this document has been done on the VPS. Every step
 marked [OWNER] or [APPROVAL] needs the owner's separate explicit approval (CLAUDE.md → Authority).
 Order stays GC → TS → A. TS and A are out of scope until GC paper results have been evaluated.
 
@@ -217,3 +217,43 @@ the same 57591eb image, and positions are re-adopted at startup.
 5. [APPROVAL] Final GC paper deployment approval → the owner pastes and Updates (D-3).
 5. Agent: health checks at +5 min, +2 h, +24 h. Report in Turkish.
 6. Weekly GC paper report → owner review → only then a TS plan.
+
+## 15. Final checklist (refreshed 2026-12-10; nothing done on the VPS)
+
+What changed since sections 0-14 were written:
+- Step 2 is DONE: compose (GC_IMAGE_TAG) + dashboard login merged as 8eff1df (owner-approved 2026-12-09).
+- Step 3 (backup) is DONE differently: the daily backup runs as the **separate** compose project
+  `dailybot-backup` (since 2026-12-10, heartbeat live). The `backup` service under profile `backup` in
+  `docker-compose.vps.yml` must **never** be enabled (it would be a second, unmonitored backup).
+
+**Proposed `GC_IMAGE_TAG` = `a211a6788f75cca272ccfddf47210d239b3208e2`** (current main).
+- Main CI on it: test success, image success. ghcr `:a211a67…` = `:main` = sha256:edd4032f5f72fc3161726fcc20f582eafa97e3bad9ebf08a3fd26e938ab22543.
+- Code diff against 8eff1df: only `src/backup/*`, `src/cli/backup.ts` and one dependency (pg-connection-string); the GC engine, API and dashboard code is the same as 8eff1df.
+- Schema diff against the live 57591eb: additive only (`candle_confirmations`, `backup_runs`, one index; all `IF NOT EXISTS`).
+- Rollback stays `57591ebd940b0f2bd24e06b3abda80963b2af68b` (sha256:65c9a5c2ad9dc3af4a8a346327a65a0bf0bd41aff45fc76fd68c135dbe2f7f80); the dashboard would lose its login on rollback (section 13 item 6).
+
+**File to paste:** `docker-compose.vps.yml` from main a211a67, sha256 `5d63acee7f7d6e5373439b6a1c5f2e2813314fe07ba74c001a73c11c51c57187` (unchanged since 8eff1df).
+
+**Open preconditions (owner):**
+| # | Check | Who |
+|---|---|---|
+| P3 | hPanel env `IMAGE_TAG` = `57591ebd940b0f2bd24e06b3abda80963b2af68b` | owner reads it in hPanel, says only yes/no |
+| P6 | `DASHBOARD_PASSWORD` exists and is ≥ 16 random characters | owner (value never sent) |
+| P7 | running traefik version (unpinned `traefik:latest`; not to be pinned or changed, owner rule) | owner reads it in hPanel; only documented |
+| P8 (new) | agent read access for the baseline and the +5 min/+2 h/+24 h checks: the Hostinger connector needs to be signed in again (refused 2026-12-10) | owner |
+| P9 (new) | time window: not 01:45-03:00 UTC (daily backup 02:17), and no 1h close within 5 minutes | owner + agent |
+
+**New risk to watch (backup project on the shared network):** `dailybot-backup` is attached to the
+external network `dailybot_default`. A normal pull + `up -d` keeps the network. If hPanel's Update tears
+the project down (`down`), Docker cannot remove a network with an active endpoint, and the Update may
+fail midway. Rule: if the Update reports a network error, stop and tell the agent; do not delete
+the network or the backup container. After the Update, `dailybot-backup-db-backup-1` must still be
+running and healthy (the vps-ops `status` op shows this, or the read-only container list), and the next
+healthchecks.io ping must arrive.
+
+**Order (each [APPROVAL] separate):**
+1. [OWNER] P3, P6, P7, P8 answered.
+2. [agent, read-only] baseline (section 13 "Before Update" items 1-3) plus backup container health.
+3. [APPROVAL] final GC paper deploy approval (not real money; A and TS stay on 57591eb).
+4. [OWNER] hPanel: paste the compose, add `GC_IMAGE_TAG`, Update (D-3).
+5. [agent, read-only] section 13 "After Update" + backup container still healthy; +2 h and +24 h report in Turkish.
