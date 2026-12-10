@@ -377,6 +377,7 @@ gc-health)
         const st = (await c.query("SELECT status, count(*)::int n, percentile_disc(0.5) WITHIN GROUP (ORDER BY confirm_delay_ms)::bigint p50, percentile_disc(0.95) WITHIN GROUP (ORDER BY confirm_delay_ms)::bigint p95, max(confirm_delay_ms)::bigint mx FROM candle_confirmations WHERE first_observed_at > $1 GROUP BY status ORDER BY status", [since])).rows;
         const sy = (await c.query("SELECT symbol, count(*)::int n FROM candle_confirmations WHERE first_observed_at > $1 GROUP BY symbol ORDER BY symbol", [since])).rows;
         const ev = (await c.query("SELECT kind, level, count(*)::int n FROM events WHERE created_at > $1 GROUP BY 1, 2 ORDER BY 3 DESC, 1 LIMIT 40", [since])).rows;
+        const vk = (await c.query("SELECT kind, count(*)::int n FROM events WHERE created_at > $1 AND kind = ANY($2) GROUP BY 1", [since, BAD.concat(WATCH)])).rows;
         const sg = (await c.query("SELECT count(*)::int n, max(created_at)::bigint last FROM signals WHERE created_at > $1", [since])).rows[0];
         await c.query("ROLLBACK");
         const safe = (x) => String(x).replace(/[^A-Za-z0-9_.:-]/g, "?").slice(0, 40);
@@ -386,18 +387,21 @@ gc-health)
         console.log("candles per symbol: " + (sy.map((r) => safe(r.symbol) + "=" + r.n).join(" ") || "none yet"));
         console.log("decisions (signals rows): " + sg.n + (sg.last ? ", last " + new Date(Number(sg.last)).toISOString() : ""));
         const kinds = {};
-        for (const r of ev) { kinds[r.kind] = (kinds[r.kind] || 0) + r.n; console.log("event " + safe(r.level) + " " + safe(r.kind) + ": " + r.n); }
+        for (const r of vk) kinds[r.kind] = r.n;
+        for (const r of ev) { console.log("event " + safe(r.level) + " " + safe(r.kind) + ": " + r.n); }
         const why = [];
         for (const k of BAD) if (kinds[k]) why.push(k + "=" + kinds[k]);
         if (total >= 4 && conf / total < 0.95) why.push("CONFIRMED share " + Math.round(100 * conf / total) + "%");
         if (p95 > 120000) why.push("p95 delay " + Math.round(p95 / 1000) + "s");
         const note = WATCH.filter((k) => kinds[k]).map((k) => k + "=" + kinds[k]);
-        console.log("VERDICT: " + (why.length ? "ATTENTION (" + why.join(", ") + ")" : "OK") + (note.length ? "; watch: " + note.join(", ") : "") + (total === 0 ? "; no closed candle confirmed yet" : ""));
+        console.log("VERDICT: " + (why.length ? "ATTENTION (" + why.join(", ") + ")" : total === 0 ? "NO DATA" : "OK") + (note.length ? "; watch: " + note.join(", ") : "") + (total === 0 ? "; no closed candle confirmed yet" : ""));
       } finally { await c.end(); }
     })().catch((e) => { console.log("VERDICT: CHECK FAILED (" + e.name + ")"); });' 2>/dev/null || true)
   [ -n "$out" ] || out="VERDICT: CHECK FAILED (no output from api-st)"
   printf '%s\n' "$out" | redact
   say "GC api: $(api_sum dailybot-api-st-1)"
+  # The job fails unless the query produced a verdict (security review SEC-01); ATTENTION/NO DATA stay exit 0.
+  printf '%s\n' "$out" | grep -qE '^VERDICT: (OK|ATTENTION|NO DATA)' || { audit "check failed"; say "RESULT: CHECK FAILED"; exit 1; }
   audit "ok"; exit 0 ;;
 compose-diff)
   # READ-ONLY: the live project compose against two reviewed repo versions (57591eb = deployed

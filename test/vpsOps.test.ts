@@ -431,10 +431,23 @@ exit 0
     expect(r.audit).toMatch(/op=gc-health ok/);
   });
 
-  it("says CHECK FAILED when the DB query gives no output", () => {
-    const r = run(setup(), ["gc-health"], { STUB_DBFAIL: "1" });
+  it.each([["no output", { STUB_DBFAIL: "1" }, "VERDICT: CHECK FAILED (no output from api-st)"], ["a query error", { STUB_DB: "VERDICT: CHECK FAILED (Error)\\n" }, "VERDICT: CHECK FAILED (Error)"]])(
+    "fails the job (exit 1, audit) on %s", (_n, env, msg) => {
+      const r = run(setup(), ["gc-health"], env as Record<string, string>);
+      expect(r.status, r.out).toBe(1);
+      expect(r.out).toContain(msg);
+      expect(r.out).toContain("RESULT: CHECK FAILED");
+      expect(r.audit).toMatch(/op=gc-health check failed/);
+    });
+
+  it.each(["ATTENTION (KILL_SWITCH_ON=1)", "NO DATA; no closed candle confirmed yet"])("reports VERDICT: %s with exit 0", (v) => {
+    const r = run(setup(), ["gc-health"], { STUB_DB: `VERDICT: ${v}\\n` });
     expect(r.status, r.out).toBe(0);
-    expect(r.out).toContain("VERDICT: CHECK FAILED (no output from api-st)");
+    expect(r.out).toContain(`VERDICT: ${v}`);
+  });
+
+  it("counts BAD/WATCH kinds in an unbounded query, separate from the LIMITed display list", () => {
+    expect(readFileSync(RUNNER, "utf8")).toContain("AND kind = ANY($2) GROUP BY 1\", [since, BAD.concat(WATCH)]");
   });
 
   it.each([["absent", { STUB_ABSENT: "1" }, /engine-st absent/], ["garbage start time", { STUB_START: "$(id)" }, /start time unreadable/]])(
@@ -861,7 +874,7 @@ esac
 
   it("each runner content has its own OPS_VERSION (a change without a version bump fails here)", () => {
     // When the runner changes: raise OPS_VERSION in deploy/ops/dailybot-ops and add its sha256 here.
-    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "1ca4d9748fcaafac3dafa0f25bcb1b2540c169bb295f01e0495e55ec5fde2271" };
+    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc" };
     const v = Number(readFileSync(RUNNER, "utf8").match(/^OPS_VERSION=(\d+)/m)![1]);
     expect(VERSIONS[v], `OPS_VERSION ${v} not recorded`).toBe(sha(RUNNER));
     expect(v).toBe(Math.max(...Object.keys(VERSIONS).map(Number)));

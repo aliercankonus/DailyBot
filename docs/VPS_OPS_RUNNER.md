@@ -115,7 +115,9 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   any of CANDLE_REVISED_AFTER_CONFIRM, CANDLE_STATE_INVALID, CANDLE_AUDIT_FAILED, KILL_SWITCH_ON,
   STOP_PLACEMENT_FAILED, PROTECTION_UNKNOWN, STOP_MISSING, DATA_STALE appears, the CONFIRMED share is
   below 95 % (4+ rows) or p95 delay exceeds 120 s; watch kinds are listed but do not change the verdict.
-  `CHECK FAILED` when the query gives no output. Then the GC API summary. Output goes through redact().
+  `NO DATA` when no candle was confirmed yet. BAD/WATCH kinds are counted in a separate query without a
+  row limit (security review SEC-02). `CHECK FAILED` when the query fails or gives no output; then the
+  job exits 1 and the audit says so (SEC-01). Then the GC API summary. Output goes through redact().
   Installed with `ops-update`. It changes nothing.
 - Changing an operation = a new reviewed runner, a new install with the owner's approval
   (install.sh pins each file's sha256; the runner pins the compose sha256).
