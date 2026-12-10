@@ -1,0 +1,59 @@
+# Multi-agent platform: reuse-first benchmark (2026-12-10)
+
+Status: RESEARCH ONLY. Owner approved option (b) on 2026-12-10 ("basla"): benchmark in parallel with Stage 0;
+no code, no new repo, no installs, no VPS/bot change. Nothing here is an approved dependency. Implementation
+stays after the Stage 0 gate (`docs/PLAN.md` Stage 1). Requirements come from `docs/AI_ENGINEERING_PLATFORM.md`
+sections 6, 8, Controlled Infrastructure Operations, 11, 13 and 14; this updates `docs/agent-patterns/research.md`
+(patterns, 2026-11-17).
+
+Detail and sources: [runtimes.md](runtimes.md) (orchestration runtimes/SDKs), [skills.md](skills.md)
+(Claude Code skills, plugins, context/memory tools). Facts are tagged verified/unverified there; several official
+doc sites and the GitHub API were unreachable from the research environment, so re-verify before any POC.
+
+## Answer in one paragraph
+
+No single product covers the platform. The simplest combination that fits our rules is: **Claude Agent SDK
+(TypeScript) as the agent runtime + a small own Postgres task/handoff/audit store**, with **Temporal** as the
+option to add if durable multi-step workflows prove necessary. Skills/plugins: **nothing is used as is**; a few
+single files are worth adapting, and the main gaps (worktree isolation, read-only spec/ticket stage, local
+model-free secret scan, tool-output store) are small enough to build thin ourselves.
+
+## Runtimes: shortlist for an isolated POC
+
+| # | Option | Why | Main risks |
+|---|---|---|---|
+| 1 | Claude Agent SDK (TS) + own Postgres task/handoff store | Strongest verified permission model (hooks and deny rules hold in every mode; `dontAsk` + allowlist = fail-closed headless); OTel audit events; documented credential-proxy pattern (secrets outside the model); `SessionStore` to Postgres; same engine as today's Claude Code agents | Not a workflow engine (DAG, retries, handoffs are ours); commercial terms, not open source; near-daily releases (pin and test upgrades) |
+| 2 | Temporal (TS, MIT) wrapping Agent SDK calls as activities | Only candidate with real durable replay, bounded retries and signal-based approvals; secrets stay in workers | Needs a Temporal server (ops burden); no first-party Agent SDK integration |
+| 3 | Mastra (challenger) | TS-native, suspend/resume, approvals, Anthropic caching | Breaking changes every minor release; `ee/` under a paid license |
+
+Not suitable now: CrewAI, Microsoft Agent Framework, AG2, OpenHands (no TS or Claude fit); Claude Code agent teams
+(experimental, no resume, no per-teammate permissions); Managed Agents (beta, server-side session retention,
+secret vaults not on self-hosted sandboxes); Vercel AI SDK (model adapter only, no durability); OpenAI Agents SDK
+and LangGraph JS viable but Claude/durability details unverified; Inngest AgentKit slower cadence.
+
+## Skills and plugins
+
+| Decision | Items |
+|---|---|
+| Use as is | none (each adds hooks, network paths or auto-update; `.claude/` changes go via bootstrap) |
+| Adapt single files, pinned, read in full | pr-review-toolkit `silent-failure-hunter`, `type-design-analyzer` (MIT; review lanes we lack); feature-dev explorer/architect prompts (license to confirm); Pocock `to-spec` / `to-tickets`; Superpowers `systematic-debugging`, `using-git-worktrees` |
+| Experiment only (isolated, synthetic data) | Context Mode (ELv2, Node 24+, `ctx_execute` runs code with host env: deny it); Claude-Mem as a memory baseline with telemetry off |
+| Reference only | Superpowers plugin, Osmani agent-skills (`/build auto` conflicts with approval gates), Context Engineering collection, Spec Kit, OpenSpec, claude-security, code-review, hookify |
+| Reject | security-guidance as installed plugin (sends diffs to the API every turn, pip at SessionStart; copy its local key-scan idea instead); Continuous-Claude-v3 (stale since 2026-01, 30 hooks); Claude-Mem in any repo with keys; any auto-updating marketplace install |
+
+## Proposed first steps after the Stage 0 gate (each needs owner approval)
+
+1. Separate platform repo (per PLAN Stage 1); no access to DailyBot production or keys.
+2. POC 1: Agent SDK + Postgres store on 3-5 synthetic engineering tasks (implement, review, verify), measured
+   against a single-agent baseline with the scorecard in platform doc 14.5 (quality, seeded-defect recall,
+   resume after interruption, tokens/cost, latency, boundary violations).
+3. Add Temporal only if POC 1 shows the own store cannot handle retries/resume reliably.
+4. Adapt the listed skill files; build the thin gaps (worktree isolation, spec/ticket stage, secret scan,
+   tool-output store).
+5. Controlled Infrastructure Operations: generalise the existing vps-ops pattern (agent dispatches, owner
+   approves, secrets never in model context) as the first provider adapter.
+
+## Re-verify before any POC
+
+Release dates and licenses (four Anthropic plugin licenses unconfirmed); OpenAI Agents SDK / LangGraph / Mastra
+docs (sites were unreachable); hooks contents of Superpowers, Osmani, claude-security; pricing.
