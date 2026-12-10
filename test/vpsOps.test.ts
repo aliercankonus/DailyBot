@@ -62,7 +62,8 @@ started() { [ -f "$S/up" ]; }
 case "$1" in
   ps)
     if [ "$2" = -aq ]; then echo aaa; echo bbb; echo ccc; started && echo ddd; exit 0; fi
-    if [[ "$*" == *'{{.Names}}\\t'* ]]; then printf 'dailybot-engine-1\\tghcr.io/x:57591eb\\tUp 3 days (healthy)\\ndailybot-postgres-1\\tpostgres:16\\tUp 3 days\\n'; exit 0; fi
+    if [[ "$*" == *'{{.Names}}\\t{{.Image}}'* ]]; then printf 'dailybot-engine-1\\tghcr.io/x:57591eb\\tUp 3 days (healthy)\\n'; exit 0; fi
+    if [[ "$*" == *'{{.Names}}\\t'* ]]; then printf 'dailybot-engine-1\\tUp 3 days (healthy)\\ndailybot-postgres-1\\tUp 3 days\\n'; exit 0; fi
     printf 'dailybot-engine-1\\ndailybot-postgres-1\\nother-thing\\n'; { started || [ -n "$STUB_PRESENT" ]; } && echo dailybot-backup-db-backup-1; exit 0;;
   inspect)
     if [[ "$*" == *'.Config.Env'* ]]; then printf 'PATH=/usr/bin\\nREGISTRY_DATABASE_URL=%s\\nMODE=paper\\n' "$STUB_DBURL"; exit 0; fi
@@ -101,7 +102,7 @@ function setupRunner(o: { compose?: "repo" | "bad" | "none"; secrets?: string | 
 function run(t: ReturnType<typeof setupRunner>, args: string[], env: Record<string, string> = {}) {
   const r = spawnSync("bash", [RUNNER, ...args], {
     encoding: "utf8",
-    env: { OPS_PATH: `${t.bin}:/usr/bin:/bin`, OPS_DIR: t.dir, OPS_SECRETS: t.secrets, OPS_AUDIT: join(t.s, "audit"), OPS_LOCK: join(t.s, "lock"),
+    env: { OPS_TEST: "1", OPS_PATH: `${t.bin}:/usr/bin:/bin`, OPS_DIR: t.dir, OPS_SECRETS: t.secrets, OPS_AUDIT: join(t.s, "audit"), OPS_LOCK: join(t.s, "lock"),
       OPS_WAIT_S: "20", S: t.s, STUB_DBURL: t.dburl, STUB_LOGS: OK_LOGS, STUB_COMPOSE_SRC: COMPOSE, ...env },
   });
   const calls = existsSync(join(t.s, "calls")) ? readFileSync(join(t.s, "calls"), "utf8") : "";
@@ -129,12 +130,28 @@ describe("dailybot-ops runner", () => {
     expect(r.audit).toMatch(/op=status ok/);
   });
 
-  it("backup-logs redacts URLs with credentials and secret-like keys", () => {
+  it("backup-logs prints only level and msg, redacted (patterns and literal values)", () => {
     const t = setupRunner();
-    const r = run(t, ["backup-logs"], { STUB_LOGS: `{"msg":"x","url":"postgres://trader:${PW}@db/trader"}\\nBACKUP_KEY=${KEY}\\nBACKUP_S3_URL=${S3}\\n` });
+    writeFileSync(join(t.dir, "backup.env"), `DATABASE_URL=${t.dburl}\nBACKUP_S3_URL=${S3}\nBACKUP_KEY=${KEY}\n`);
+    const r = run(t, ["backup-logs"], { STUB_LOGS: `{"level":"error","msg":"connect postgres://trader:${PW}@db/trader failed","error":"x"}\\n{"level":"info","msg":"key ${KEY} and ${PW} raw","bytes":5}\\nBACKUP_S3_URL=${S3}\\nplain text ${PW}\\n` });
     expect(r.status).toBe(0);
-    expect(r.out).toContain("postgres://***@db/trader");
+    expect(r.out).toContain("error connect postgres://***@db/trader failed");
+    expect(r.out).toContain("info key *** and *** raw");
+    expect(r.out).toContain("(non-json line)");
+    expect(r.out).not.toContain('"bytes"');
     noSecret(r.out);
+  });
+
+  it("status shows names and states only, no images", () => {
+    const t = setupRunner();
+    const r = run(t, ["status"]);
+    expect(r.out).not.toContain("ghcr.io");
+  });
+
+  it("ignores OPS_* overrides unless OPS_TEST=1 (production paths stay fixed)", () => {
+    expect(readFileSync(RUNNER, "utf8")).toMatch(/if \[ "\$\{OPS_TEST:-\}" = 1 \]; then\n  PATH=\$OPS_PATH/);
+    expect(readFileSync(RUNNER, "utf8")).toMatch(/^#!\/bin\/bash\n/);
+    expect(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8")).toMatch(/Defaults!\/usr\/local\/sbin\/dailybot-ops env_reset, !setenv, secure_path=/);
   });
 
   it("backup-start: verifies sha, writes backup.env 600, production unchanged, first run OK, no secret printed", () => {
@@ -145,7 +162,9 @@ describe("dailybot-ops runner", () => {
     expect(r.out).toMatch(/backup.env: DATABASE_URL len=\d+ ok/);
     expect(r.out).toContain("production containers unchanged after start");
     expect(r.out).toContain("production containers unchanged after the first run");
-    expect(r.out).toContain("RESULT: BACKUP STARTED, FIRST RUN OK");
+    expect(r.out).toContain("RESULT: BACKUP STARTED, FIRST RUN OK (stamp 20261210T101500Z, databases 1)");
+    expect(r.out).toContain("info BACKUP OK");
+    expect(r.out).not.toMatch(/"bytes"|"rows"/); // public job log: no sizes or row counts
     expect(r.calls).toContain("docker compose -f docker-compose.backup.yml up -d");
     expect(r.calls).toContain("envmode 600");
     const env = readFileSync(join(t.dir, "backup.env"), "utf8");
@@ -189,6 +208,8 @@ describe("dailybot-ops runner", () => {
     expect(r.status).toBe(1);
     expect(r.out).toMatch(/BACKUP_KEY present 0 times/);
     expect(r.calls).not.toContain("compose");
+    expect(existsSync(join(t.dir, "backup.env"))).toBe(false); // a bad build is not kept
+    expect(existsSync(join(t.dir, "backup.env.tmp"))).toBe(false);
     t = setupRunner({ secrets: null });
     r = run(t, ["backup-start"]);
     expect(r.status).toBe(1);
@@ -252,6 +273,8 @@ describe("allowlists and installer", () => {
     expect(s).toContain(`SHA_RUNNER=${sha(RUNNER)}`);
     expect(s).toContain(`SHA_SUDOERS=${sha(join(OPS, "sudoers.dailybot-ops"))}`);
     expect(s).toContain('restrict,command="/usr/local/sbin/dailybot-ops-gate"');
+    expect(s).not.toMatch(/if \[ ! -s .*authorized_keys/); // always rewritten to exactly one restricted line
+    expect(s).toMatch(/-e root -e docker -e sudo -e wheel -e adm -e disk -e lxd -e shadow/);
     expect(s).not.toMatch(/usermod|-G docker|ufw|iptables|sshd_config|systemctl/);
   });
 
@@ -274,6 +297,9 @@ describe("allowlists and installer", () => {
     expect(code).toContain("StrictHostKeyChecking=yes");
     expect(code).not.toMatch(/StrictHostKeyChecking=(no|accept-new)/);
     expect(code).toContain('"dailybot-ops@$HOST" "$OP"');
+    expect(code).toContain("secrets.VPS_OPS_HOST");
+    expect(code).toContain("secrets.VPS_OPS_KNOWN_HOSTS");
+    expect(code).not.toContain("vars.");
     expect(code).not.toMatch(/\$\{\{[^}]*\}\}[^\n]*\brun:|run: \|[^]*\$\{\{/); // no expression inside the shell script
   });
 });

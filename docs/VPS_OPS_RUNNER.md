@@ -32,14 +32,18 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
          -> sudo -n /usr/local/sbin/dailybot-ops <word>   (sudoers allows only these three argv)
          -> root runner: default-deny, flock, audit line in /var/log/dailybot-ops.log, output redacted
 ```
-- `status`: dailybot containers (name, image, status) and the backup container health.
-- `backup-logs`: backup container health and its last 40 log lines, redacted.
+- Job logs are PUBLIC (public repository): output is limited to names, states, counts, the
+  `level msg` of log lines and the backup stamp; no images, sizes, rows or error bodies. Every
+  line is redacted by pattern and by the literal secret values (review S2/S6).
+- `status`: dailybot containers (name, status) and the backup container health.
+- `backup-logs`: backup container health and `level msg` of its last 40 log lines.
 - `backup-start`: compose file from main ce17cf8 (downloaded if absent; sha256 must equal
   143e7ed1…3903, else stop and keep the file); `backup.env` built once (DATABASE_URL from
   `docker inspect dailybot-engine-st-1`, BACKUP_S3_URL and BACKUP_KEY from
   /root/dailybot-backup.env), mode 600, checked by key name, count, length and character class
   only (values with `$ ' " \ space backtick` are refused because compose would change them);
-  production snapshot (name, id, image, state, StartedAt, RestartCount of every `dailybot-*`
+  `backup.env` is built into a temp file and moved into place only after it passes (a bad build
+  is not kept); production snapshot (name, id, image, state, StartedAt, RestartCount of every `dailybot-*`
   container except the backup project) before, after `up -d`, and after the first run; any
   difference = STOP. Waits up to 15 min for the first result line; `BACKUP OK` = success.
   Already present = report, start nothing.
@@ -56,7 +60,10 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
 | Branch/fork code gets the key | `workflow_dispatch` only; environment limited to `main`; no checkout. |
 | Man in the middle | Pinned host key (`StrictHostKeyChecking=yes`, known_hosts from the owner's install output). |
 | Production disturbed | Snapshot compare before/after/after-first-run; STOP on any change. |
-| **Agent approves its own run** | **Open, process control only.** This session's GitHub token acts as the owner (admin). It could call the pending-deployments API or edit the environment. The agent must never do so (CLAUDE.md authority rule). To make it technical, the owner would narrow the Claude GitHub App/connector permissions (no Administration/Deployments write) or approve only runs the owner starts in the GitHub app. |
+| **Agent approves its own run** (review S1, major) | **Open: process control only.** This session's GitHub token acts as the owner with admin rights: it could approve its own pending deployment, change or remove the environment rules, or (with admin bypass on) skip the reviewer. The agent must never do any of these (CLAUDE.md authority rule; every run is visible in the Actions history with its approver). Blast radius if broken: the three operations only, and the restricted key could be exfiltrated by a workflow change. Making it technical needs an owner-side change: give the agent a separate GitHub identity or token with only actions:write + contents:read (no Administration/Deployments write), turn off "Allow administrators to bypass", and protect `main` with a ruleset. Until then: owner decision whether the process control is acceptable for these three operations. |
+| Malicious installer (review S5) | install.sh pins the three files it installs, but install.sh itself is checked against a hash the agent gives. The owner can compare with the file on GitHub (commit page) or read it (about 70 lines); an independent security review read it. |
+| Root runner env overrides (review S3) | Paths and PATH are hard-coded; the test-only overrides work only with OPS_TEST=1, which `sudo` drops (env_reset, `!setenv`, `secure_path`). |
+| Stale or planted key line (review S4) | install.sh always rewrites authorized_keys to exactly one restricted line; refuses an existing user with another home/shell or in a privileged group. |
 | Leaked SSH key | It can only run the three operations, each idempotent; revoke = delete one line in authorized_keys. |
 
 ## Setup [each step with owner approval]
@@ -65,10 +72,11 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
    `curl -fsSL -o /root/ops-install.sh https://raw.githubusercontent.com/aliercankonus/DailyBot/<main-sha>/deploy/ops/install.sh && sha256sum /root/ops-install.sh`
    (hash given by the agent), then `bash /root/ops-install.sh <main-sha>`. Expect `RESULT: INSTALL OK`,
    the deny test, the sudo-scope test, and the printed sshd settings and known_hosts line.
-3. [owner, GitHub app/web] Settings → Environments → New `vps-ops`: Required reviewers = owner;
-   Deployment branches = `main` only; secret `VPS_OPS_SSH_KEY` = output of `cat /root/dailybot-ops-key`,
-   then on the VPS `shred -u /root/dailybot-ops-key`; variables `VPS_OPS_HOST` = VPS IP,
-   `VPS_OPS_KNOWN_HOSTS` = the printed line.
+3. [owner, GitHub web] Settings → Environments → New `vps-ops`: Required reviewers = owner;
+   untick "Allow administrators to bypass configured protection rules"; Deployment branches =
+   `main` only; environment SECRETS (all three, so the IP is masked in the public log):
+   `VPS_OPS_SSH_KEY` = output of `cat /root/dailybot-ops-key` (then on the VPS
+   `shred -u /root/dailybot-ops-key`), `VPS_OPS_HOST` = VPS IP, `VPS_OPS_KNOWN_HOSTS` = the printed line.
 4. [agent → owner approves in GitHub] run `status` first (proves the channel, read only).
 5. **[APPROVAL] operation** `backup-start` (the daily backup start already approved 2026-12-10, now
    through this channel); the owner approves the run in GitHub; the agent reads the job log.

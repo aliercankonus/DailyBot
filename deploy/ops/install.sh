@@ -13,8 +13,8 @@ printf '%s' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$' || { echo "usage: bash install
 
 # Reviewed file hashes (test/vpsOps.test.ts checks they match the files in this commit).
 SHA_GATE=03ddd4e517d9b6adad8800a391ea787b15db6e1183edf86fd5cad7ff4ee2c28f
-SHA_RUNNER=cdfc32dc4510c1db477bab2f295dca826206e75fa3a28296e89a8d13b9ce0164
-SHA_SUDOERS=5204b34c8e47c8e8760b8121a0d48969db07c6258ed19af2865e1272fc8747cc
+SHA_RUNNER=1ddcf722b1f5f3c7de26eb53f1550cf015b5ff83f7d99d783b86ca0511f338e6
+SHA_SUDOERS=4a0a3d0e9f69a4f2576af34655b31f6978c20b958d031b9034db2ba8e8aed956
 
 U=dailybot-ops
 KEY=/root/dailybot-ops-key
@@ -28,8 +28,12 @@ check dailybot-ops-gate "$SHA_GATE"
 check dailybot-ops "$SHA_RUNNER"
 check sudoers.dailybot-ops "$SHA_SUDOERS"
 
-id "$U" >/dev/null 2>&1 || useradd --system --create-home --home-dir "/home/$U" --shell /bin/sh "$U"
-if id -nG "$U" | tr ' ' '\n' | grep -qx -e docker -e sudo -e wheel -e adm; then echo "STOP: $U is in a privileged group"; exit 1; fi
+if id "$U" >/dev/null 2>&1; then
+  [ "$(getent passwd "$U" | cut -d: -f6,7)" = "/home/$U:/bin/sh" ] || { echo "STOP: existing user $U has another home or shell"; exit 1; }
+else
+  useradd --system --create-home --home-dir "/home/$U" --shell /bin/sh "$U"
+fi
+if id -nG "$U" | tr ' ' '\n' | grep -qx -e root -e docker -e sudo -e wheel -e adm -e disk -e lxd -e shadow; then echo "STOP: $U is in a privileged group"; exit 1; fi
 
 install -o root -g root -m 0755 "$T/dailybot-ops-gate" /usr/local/sbin/dailybot-ops-gate
 install -o root -g root -m 0755 "$T/dailybot-ops" /usr/local/sbin/dailybot-ops
@@ -41,10 +45,14 @@ touch /var/log/dailybot-ops.log; chmod 600 /var/log/dailybot-ops.log
 # Home, .ssh and authorized_keys are root-owned: the user cannot drop the restrict/command options.
 chown root:root "/home/$U"; chmod 755 "/home/$U"
 install -o root -g root -m 0755 -d "/home/$U/.ssh"
-if [ ! -s "/home/$U/.ssh/authorized_keys" ]; then
-  [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C dailybot-ops-github -f "$KEY"
-  printf 'restrict,command="/usr/local/sbin/dailybot-ops-gate" %s\n' "$(cat "$KEY.pub")" >"/home/$U/.ssh/authorized_keys"
-fi
+# Always exactly ONE restricted line (an older or planted unrestricted line is dropped). On a re-run
+# the existing public key is kept, so the GitHub secret stays valid.
+AK="/home/$U/.ssh/authorized_keys"
+pub=""
+[ -f "$KEY.pub" ] && pub=$(cut -d' ' -f1-2 "$KEY.pub")
+[ -z "$pub" ] && [ -s "$AK" ] && pub=$(grep -o 'ssh-ed25519 [A-Za-z0-9+/=]*' "$AK" | head -n 1 || true)
+if [ -z "$pub" ]; then ssh-keygen -q -t ed25519 -N '' -C dailybot-ops-github -f "$KEY"; pub=$(cut -d' ' -f1-2 "$KEY.pub"); fi
+printf 'restrict,command="/usr/local/sbin/dailybot-ops-gate" %s dailybot-ops-github\n' "$pub" >"$AK"
 chown root:root "/home/$U/.ssh/authorized_keys"; chmod 644 "/home/$U/.ssh/authorized_keys"
 
 echo "--- self-test"
@@ -58,6 +66,6 @@ echo "--- sshd (read only; nothing changed)"
 sshd -T 2>/dev/null | grep -Ei '^(port|pubkeyauthentication|allowusers|allowgroups|denyusers|authorizedkeysfile) ' || true
 echo "--- for GitHub (environment vps-ops)"
 echo "VPS_OPS_KNOWN_HOSTS line: $(hostname -I | awk '{print $1}') $(cut -d' ' -f1-2 /etc/ssh/ssh_host_ed25519_key.pub)"
-echo "key fingerprint: $(ssh-keygen -lf "$KEY.pub" 2>/dev/null || echo 'existing key kept')"
-echo "NEXT: show the private key with  cat $KEY  , paste it into the GitHub secret VPS_OPS_SSH_KEY, then delete it:  shred -u $KEY"
+echo "key fingerprint: $(ssh-keygen -lf "$AK" 2>/dev/null | head -n 1)"
+if [ -f "$KEY" ]; then echo "NEXT: show the private key with  cat $KEY  , paste it into the GitHub secret VPS_OPS_SSH_KEY, then delete it:  shred -u $KEY"; else echo "private key already removed; the GitHub secret stays valid"; fi
 echo "RESULT: INSTALL OK"

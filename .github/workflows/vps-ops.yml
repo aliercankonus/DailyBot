@@ -30,8 +30,8 @@ jobs:
         env:
           OP: ${{ inputs.operation }}
           SSH_KEY: ${{ secrets.VPS_OPS_SSH_KEY }}
-          KNOWN_HOSTS: ${{ vars.VPS_OPS_KNOWN_HOSTS }}
-          HOST: ${{ vars.VPS_OPS_HOST }}
+          KNOWN_HOSTS: ${{ secrets.VPS_OPS_KNOWN_HOSTS }}
+          HOST: ${{ secrets.VPS_OPS_HOST }} # secrets: the IP is masked in the public log
         run: |
           set -euo pipefail
           case "$OP" in status|backup-logs|backup-start) ;; *) echo "unsupported operation"; exit 64;; esac
