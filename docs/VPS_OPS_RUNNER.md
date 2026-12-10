@@ -72,7 +72,8 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   are printed only from an allow-list (security review: a deny-list of key names leaked block scalars,
   lowercase/digit keys and list items): a compose variable reference (`${VAR}`, `${VAR:?msg}`, or
   `${VAR:-default}` under a non-secret key), a number/boolean/mode word, a value that also appears in the
-  public repo version, or a known-safe key (image, restart, ...). Everything else prints `<withheld>`;
+  public repo version, or a strict per-key pattern (image reference without userinfo, restart policy,
+  durations, short numbers; re-review SEC-06/07). Everything else prints `<withheld>`;
   lines under a block scalar or an empty secret-looking key and lines that are not `key: value` or
   `- item` print `<line withheld>`. Every value of the project env is also redacted literally (quotes,
   `export` and CR stripped). Used before the GC deploy (the live file matched no repo

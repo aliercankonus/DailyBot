@@ -145,16 +145,21 @@ compose-diff)
   # a plain number/boolean/mode word, or under a known-safe key; everything else is "<withheld>".
   # Block-scalar continuation lines and any line that is not "key: value" or "- item" are withheld.
   safe() { awk '
-    function secretish(k) { return tolower(k) ~ /pass|pwd|token|secret|key|cred|auth|dsn|private|cookie|salt|cert|user/ }
+    function secretish(k) { return tolower(k) ~ /pass|pwd|token|secret|key|cred|auth|dsn|private|cookie|salt|cert|user|pin|hmac|sig|jwt|seed|mnemonic|bearer|session|hook/ }
     function unq(v) { gsub(/^["\047]|["\047]$/, "", v); return v }
+    # Re-review SEC-06/07: strict per-key patterns; `${VAR:?msg}` only when the repo has it.
     function okval(k, v) {
       v = unq(v); if (v in known) return 1
-      if (v ~ /^\$\{[A-Za-z0-9_]+(:?\?[^}]*)?\}$/) return 1
-      if (v ~ /^\$\{[A-Za-z0-9_]+:?-[A-Za-z0-9._:\/@-]*\}$/) return !secretish(k)
+      if (v ~ /^\$\{[A-Za-z0-9_]+\}$/) return 1
       if (secretish(k)) return 0
-      if (v ~ /^(true|false|yes|no|paper|testnet|live|[0-9][0-9.]*[a-z]*)$/) return 1
-      if (k ~ /^(image|container_name|restart|profiles|condition|interval|timeout|retries|start_period|driver|external|name|service)$/ && v ~ /^[A-Za-z0-9._:\/@${}?() -]+$/) return 1
-      return 0
+      if (v ~ /^\$\{[A-Za-z0-9_]+:?-[A-Za-z0-9._:\/-]*\}$/) return 1
+      if (k == "image") return v ~ /^[a-z0-9._\/-]+(:[A-Za-z0-9._-]*\$\{[A-Za-z0-9_]+(:\?[^}@]*)?\}|:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]+)?$/
+      if (k == "restart") return v ~ /^(no|always|unless-stopped|on-failure(:[0-9]+)?)$/
+      if (k == "condition") return v ~ /^service_(healthy|started|completed_successfully)$/
+      if (k ~ /^(interval|timeout|start_period|start_interval)$/) return v ~ /^[0-9]+(ms|s|m|h)$/ && length(v) <= 6
+      if (k == "external") return v ~ /^(true|false)$/
+      if (v ~ /^(true|false|paper|testnet|live)$/) return 1
+      return v ~ /^[0-9]+(\.[0-9]+)?(ms|s|m|h|d)?$/ && length(v) <= 5
     }
     function split_line(l) { ind = l; sub(/[^ ].*$/, "", ind); body = substr(l, length(ind) + 1) }
     BEGIN { hide = -1 }

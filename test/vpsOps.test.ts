@@ -438,18 +438,19 @@ case "$url" in *57591eb*) cp "${serve57}" "$out";; *a211a67*) cp "${TARGET}" "$o
       "    environment:",
       "      KEY: |", "        - blockcanary1", "        blockcanary2: x",
       "      SECRET:", "        - nextlinecanary",
-      "      api_key: lowercasecanary", "      PIN_PASSWORD: 98765432", "      PASSWORD_1: digitcanary", "      PLAIN: plaincanary",
+      "      api_key: lowercasecanary", "      PIN_PASSWORD: 98765432", "      NAME2: 12345678abcanaryx", "      KEY3: ${X:?msgcanary}", "      WEBHOOK: 4321987", "      PASSWORD_1: digitcanary", "      PLAIN: plaincanary",
       "      DB: postgres://u:urlcanary@db/x", "      QUOTED: \"quotedcanary\"",
       "      X_TOKEN: ${X_TOKEN:-defaultcanary}", "      MODE: ${GC_MODE:-paper}", "      API_TOKEN: ${API_TOKEN:?set API_TOKEN}",
       "      RETRIES: 5",
       "    command:", "      - listsinglecanary", "      - BINANCE_KEY=listcanary", "      - sh",
       "    ports:", "      - \"127.0.0.1:9999:8080\"",
+      "  canary2:", "    image: user:pw@host/img", "    restart: restartcanary", "    restart: unless-stopped",
     ].join("\n") + "\n";
     const r = run(setup(live), ["compose-diff"]);
     expect(r.status, r.out).toBe(0);
-    for (const c of ["98765432", "blockcanary", "nextlinecanary", "lowercasecanary", "digitcanary", "plaincanary", "urlcanary", "quotedcanary", "defaultcanary", "listsinglecanary", "listcanary"])
+    for (const c of ["98765432", "12345678abcanaryx", "msgcanary", "4321987", "restartcanary", "pw@host", "blockcanary", "nextlinecanary", "lowercasecanary", "digitcanary", "plaincanary", "urlcanary", "quotedcanary", "defaultcanary", "listsinglecanary", "listcanary"])
       expect(r.out, c).not.toContain(c);
-    for (const shown of ["MODE: ${GC_MODE:-paper}", "API_TOKEN: ${API_TOKEN:", "RETRIES: 5", '- "127.0.0.1:9999:8080"', "- sh", "image: ghcr.io/aliercankonus/dailybot:${GC_IMAGE_TAG:?set}"])
+    for (const shown of ["MODE: ${GC_MODE:-paper}", "API_TOKEN: ${API_TOKEN:", "RETRIES: 5", "restart: unless-stopped", '- "127.0.0.1:9999:8080"', "- sh", "image: ghcr.io/aliercankonus/dailybot:${GC_IMAGE_TAG:?set}"])
       expect(r.out, shown).toContain(shown);
     expect(r.out).toMatch(/- BINANCE_KEY=(<withheld>|\*\*\*)/);
   });
