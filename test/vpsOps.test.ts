@@ -179,7 +179,7 @@ describe("dailybot-ops runner", () => {
     const t = setupRunner({ compose: "none" });
     const r = run(t, ["backup-start"]);
     expect(r.status, r.out).toBe(0);
-    expect(r.calls).toContain("https://raw.githubusercontent.com/aliercankonus/DailyBot/ce17cf85cd7e9104bd1b8ed5e1783be51645f99b/docker-compose.backup.yml");
+    expect(r.calls).toContain("https://raw.githubusercontent.com/aliercankonus/DailyBot/main/docker-compose.backup.yml");
   });
 
   it("pins the same compose sha256 as the reviewed file on main", () => {

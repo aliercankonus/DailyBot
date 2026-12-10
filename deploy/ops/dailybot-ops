@@ -21,9 +21,10 @@ fi
 export PATH
 SRC=dailybot-engine-st-1                 # REGISTRY_DATABASE_URL = live main-database URL
 CTR=dailybot-backup-db-backup-1
-# Pinned artifact: docker-compose.backup.yml from main ce17cf8 (owner-approved merge 2026-12-10).
-COMPOSE_COMMIT=ce17cf85cd7e9104bd1b8ed5e1783be51645f99b
-COMPOSE_SHA=143e7ed18dda2326bd7e7e8667a22f1949140d5863ddc5ce3b539ef98b643903
+# Pinned artifact: docker-compose.backup.yml with the heartbeat image (main 46267e0). It is fetched
+# from main and accepted only with exactly this sha256 (fail-closed if main changes the file).
+COMPOSE_REF=main
+COMPOSE_SHA=9552d07a2674a63e57d7fc8acd24dc97ed59d83e6c030da9dd4a26c05de0aead
 
 SECRET_VALS=()
 add_secrets() { # literal values from an env file, plus the userinfo parts of URLs
@@ -102,14 +103,14 @@ E="$DIR/backup.env"
 trap 'rm -f "$F.tmp" "$E.tmp"' EXIT
 if [ ! -f "$F" ] || [ "$(sha256sum "$F" | cut -d' ' -f1)" != "$COMPOSE_SHA" ]; then
   if [ -f "$F" ] && [ "$OP" = backup-start ]; then stop "compose sha256 mismatch ($(sha256sum "$F" | cut -d' ' -f1)); file left in place for inspection"; fi
-  curl -fsSL --max-time 60 -o "$F.tmp" "https://raw.githubusercontent.com/aliercankonus/DailyBot/$COMPOSE_COMMIT/docker-compose.backup.yml" \
+  curl -fsSL --max-time 60 -o "$F.tmp" "https://raw.githubusercontent.com/aliercankonus/DailyBot/$COMPOSE_REF/docker-compose.backup.yml" \
     || stop "compose download failed"
   got=$(sha256sum "$F.tmp" | cut -d' ' -f1)
   [ "$got" = "$COMPOSE_SHA" ] || stop "downloaded compose sha256 mismatch ($got); nothing changed"
   [ -f "$F" ] && cp -p "$F" "$F.prev"
   mv "$F.tmp" "$F"
 fi
-say "compose sha256 OK ($COMPOSE_SHA, main ${COMPOSE_COMMIT:0:7})"
+say "compose sha256 OK ($COMPOSE_SHA)"
 
 # backup.env: rebuilt from the live container and the owner's secrets file into a temp file,
 # validated, and only then moved into place; never printed. BACKUP_PING_URL is optional.

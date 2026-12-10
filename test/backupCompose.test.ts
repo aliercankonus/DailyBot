@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 const FILE = "docker-compose.backup.yml";
 const text = readFileSync(FILE, "utf8");
-const DIGEST = "sha256:5b826f9a96fea8e9252f7c97af915cbfd9bea52d9503b6f358ff53747d30b8fc";
+const DIGEST = "sha256:c6945bbf30dd0e57e8d66521ce532b02eb78150fc435b2e3ca82e93c904fa122";
 const hasCompose = (() => {
   try { execFileSync("docker", ["compose", "version"], { stdio: "ignore" }); return true; } catch { return false; }
 })();
@@ -29,7 +29,7 @@ const ENV = "DATABASE_URL=postgres://trader:SECRETPW@db:5432/trader\nBACKUP_S3_U
 describe("daily backup compose (separate project)", () => {
   it("fixed project name, digest-pinned restore-proven image, no secret and no live volume in the file", () => {
     expect(text).toMatch(/^name: dailybot-backup$/m);
-    expect(text).toContain(`dailybot:a5f43a502944460ef007c35f92f36c75a7751df6@${DIGEST}`);
+    expect(text).toContain(`dailybot:46267e05b308c347b9453b348ba204e68c12a038@${DIGEST}`);
     expect(text).not.toMatch(/dailybot:main\b/);
     expect(text).not.toMatch(/\$\{/); // no interpolation: secrets come only from ./backup.env
     expect(text).not.toMatch(/^\s*(DATABASE_URL|BACKUP_S3_URL|BACKUP_KEY|POSTGRES_PASSWORD)\s*:/m);

@@ -37,8 +37,9 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   line is redacted by pattern and by the literal secret values (review S2/S6).
 - `status`: dailybot containers (name, status) and the backup container health.
 - `backup-logs`: backup container health and `level msg` of its last 40 log lines.
-- `backup-start`: compose file from main ce17cf8 (downloaded if absent; sha256 must equal
-  143e7ed1…3903, else stop and keep the file); `backup.env` built once (DATABASE_URL from
+- `backup-start`: compose file fetched from `main` (if absent) and accepted only with the pinned
+  sha256 (since 2026-12-10: 9552d07a…0aead, heartbeat image 46267e0; first start used ce17cf8
+  143e7ed1…3903), else stop and keep the file; `backup.env` built (DATABASE_URL from
   `docker inspect dailybot-engine-st-1`, BACKUP_S3_URL and BACKUP_KEY from
   /root/dailybot-backup.env), mode 600, checked by key name, count, length and character class
   only (values with `$ ' " \ space backtick` are refused because compose would change them);
