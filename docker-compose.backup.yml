@@ -1,0 +1,35 @@
+# Daily off-host database backup as its own project (docs/DAILY_BACKUP_PLAN.md, owner 2026-12-10: option B).
+# It joins the live project's network only to reach `db`; it creates, changes or restarts nothing in the
+# `dailybot` project and mounts none of its volumes (test/backupCompose.test.ts).
+# One backup at start, then daily at BACKUP_AT (UTC). Unhealthy after 26 h without a successful backup.
+# Secrets only from ./backup.env (mode 600, written on the VPS by the owner): DATABASE_URL, BACKUP_S3_URL, BACKUP_KEY.
+# Image: main a5f43a5, the image of the first backup and of the passed restore test, pinned by digest.
+name: dailybot-backup
+services:
+  # Not named `backup`: that name is the live compose's own (profile, off) service; on the shared network it
+  # would resolve to two containers. Never enable the live `backup` profile while this project runs.
+  db-backup:
+    image: ghcr.io/aliercankonus/dailybot:a5f43a502944460ef007c35f92f36c75a7751df6@sha256:5b826f9a96fea8e9252f7c97af915cbfd9bea52d9503b6f358ff53747d30b8fc
+    command: ["node", "dist/cli/backup.js"]
+    env_file: ./backup.env
+    environment:
+      BACKUP_AT: "02:17"
+      BACKUP_MARK: /data/backup-ok.json # success mark on the volume: survives a container restart
+    volumes: [work:/data]
+    networks: [live]
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "dist/cli/backup.js", "--health"]
+      interval: 5m
+      start_period: 2h
+networks:
+  live:
+    external: true
+    name: dailybot_default
+volumes:
+  work:
