@@ -17,7 +17,8 @@ CONSTRAINTS (verbatim / binding):
 - Reply in Turkish, short and plain. Branch `claude/handoff-continuation-4dg4ec` only. No model IDs in commits. Trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` + `Claude-Session: https://claude.ai/code/session_01RG8CDuBMqgAZoTr52bLSbw`.
 - Owner granted `mcp__hostinger__execute` (read-only VPS checks are fine; mutations still need per-action approval).
 
-## Latest (2026-12-10 08:30 UTC)
+## Latest (2026-12-10 09:10 UTC)
+- 2026-12-10 09:06: first backup WRITTEN (stamp 20261210T090615Z, 7 dbs, exit 0, production unchanged). Not proven restorable. Next: owner checks retention on all 8 B2 objects; isolated restore needs approval.
 - 2026-12-10 08:27: preflight OK on the VPS (real password, exit 0, 9 containers unchanged). Waiting for the owner's approval of the first backup.
 - 2026-12-09: --preflight-only MERGED (main 38e064b, CI green), script sha256 bcce28a9…efabb9. B2 + env file done by the owner. Waiting for the owner's approval of the read-only preflight; then first backup and restore each need their own approval.
 - 2026-12-09: image pin MERGED (main 738d86b, CI green); script sha256 4ba6577b…690d = main; digest verified against ghcr. Next: owner B2 + Object Lock; preflight / first backup / restore each need approval.
