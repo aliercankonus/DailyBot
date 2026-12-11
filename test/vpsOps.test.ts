@@ -23,7 +23,7 @@ const COMPOSE = join(ROOT, "docker-compose.backup.yml");
 const PW = "SECRETPW0rd";
 const KEY = "SECRETKEYVALUE0123456789abcdefABCDEF0123456=";
 const S3 = "https://KEYID123:SECRETS3VALUE@s3.us-east-005.backblazeb2.com/b?region=us-east-005&prefix=dailybot";
-const READLIST = ["status", "backup-logs", "gc-health"]; // read key: change nothing
+const READLIST = ["status", "backup-logs", "gc-health", "account-summary"]; // account-summary: option B output // read key: change nothing
 const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck", "compose-diff", "gc-deploy", "gc-rollback", "ops-update", "gc-health", "account-summary"];
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
@@ -547,6 +547,15 @@ exit 0
     expect(r.calls).not.toContain("exec");
   });
 
+  it("option B (owner 2026-12-11): the embedded script prints no amount, quantity, price, symbol or side", () => {
+    const src = readFileSync(RUNNER, "utf8").split("account-summary)\n")[1].split(";;\n")[0];
+    const logs = src.match(/console\.log\(`[^`]*`\)/g)!.join("\n");
+    expect(logs).not.toMatch(/p\.(symbol|side|quantity|entryPrice|stop)\b|\bf\(e\.|\bf\(margin|\bf\(risk|f\(st\.netPnl|equity \$\{f/);
+    expect(logs).not.toMatch(/\bqty\b|\bentry\b|\bstop \$\{f|est\. available/);
+    expect(src).not.toMatch(/for \(const p of s\.open\)/); // no per-position lines
+    for (const w of ["killSwitch", "PnL today", "drawdown now", "open positions", "without stop", "of equity"]) expect(logs).toContain(w);
+  });
+
   it("the embedded script only reads: no INSERT/UPDATE/DELETE, no network, no env dump", () => {
     const src = readFileSync(RUNNER, "utf8").split("account-summary)\n")[1].split(";;\n")[0];
     expect(src).toContain("default_transaction_read_only=on");
@@ -847,7 +856,7 @@ describe("dailybot-ops ops-update", () => {
     const srv = join(t.s, "srv"); mkdirSync(srv);
     const files: Record<string, string> = {};
     for (const f of ["dailybot-ops-gate", "dailybot-ops", "sudoers.dailybot-ops"]) files[f] = readFileSync(join(OPS, f), "utf8");
-    files["dailybot-ops"] = files["dailybot-ops"].replace(/^OPS_VERSION=\d+/m, `OPS_VERSION=${o.version ?? 5}`);
+    files["dailybot-ops"] = files["dailybot-ops"].replace(/^OPS_VERSION=\d+/m, `OPS_VERSION=${o.version ?? 6}`);
     for (const [f, fn] of Object.entries(o.pinned ?? {})) files[f] = fn(files[f]);
     const h = (x: string) => createHash("sha256").update(x).digest("hex");
     for (const [f, x] of Object.entries(files)) writeFileSync(join(srv, f), x);
@@ -876,7 +885,7 @@ esac
     const { t, sb, sd } = setup();
     const r = run(t, ["ops-update"]);
     expect(r.status, r.out).toBe(0);
-    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}, OPS_VERSION 4 -> 5`);
+    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}, OPS_VERSION 5 -> 6`);
     expect(r.out).toContain("new gate deny test OK"); expect(r.out).toContain("sudo scope OK");
     expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe(readFileSync(join(t.s, "srv", "dailybot-ops"), "utf8"));
     expect(readFileSync(join(sb, "dailybot-ops-gate"), "utf8")).toBe(readFileSync(GATE, "utf8"));
@@ -914,10 +923,10 @@ esac
   });
 
   it("refuses a runner whose OPS_VERSION is not higher (no downgrade/replay); nothing changed", () => {
-    const { t, sb } = setup({ version: 4 });
+    const { t, sb } = setup({ version: 5 });
     const r = run(t, ["ops-update"]);
     expect(r.status).toBe(1);
-    expect(r.out).toMatch(/OPS_VERSION 4, not above the installed 4; nothing changed/);
+    expect(r.out).toMatch(/OPS_VERSION 5, not above the installed 5; nothing changed/);
     expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
   });
 
@@ -969,7 +978,7 @@ esac
 
   it("each runner content has its own OPS_VERSION (a change without a version bump fails here)", () => {
     // When the runner changes: raise OPS_VERSION in deploy/ops/dailybot-ops and add its sha256 here.
-    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f" };
+    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "87364afed5717366dfa1015f14218f20c5e2a3915fa66042480c2186bbf6e085" };
     const v = Number(readFileSync(RUNNER, "utf8").match(/^OPS_VERSION=(\d+)/m)![1]);
     expect(VERSIONS[v], `OPS_VERSION ${v} not recorded`).toBe(sha(RUNNER));
     expect(v).toBe(Math.max(...Object.keys(VERSIONS).map(Number)));
@@ -996,7 +1005,7 @@ describe("allowlists and installer", () => {
     const r = [...READLIST].sort();
     expect(words(readFileSync(GATER, "utf8").split("\ncase")[1].split(")")[0])).toEqual(r);
     // review QA-06: read ops are a subset of the sudoers rule; install.sh writes exactly the documented forced commands
-    for (const op of READLIST) expect(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8")).toContain(`/usr/local/sbin/dailybot-ops ${op},`);
+    for (const op of READLIST) expect(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8")).toMatch(new RegExp(`/usr/local/sbin/dailybot-ops ${op}(,|\\n)`));
     const inst = readFileSync(INSTALL, "utf8");
     expect(inst).toContain(`printf 'restrict,command="/usr/local/sbin/dailybot-ops-gate" %s dailybot-ops-github\\n'`);
     expect(inst).toContain(`printf 'restrict,command="/usr/local/sbin/dailybot-ops-gate-read" %s dailybot-ops-read\\n'`);
@@ -1155,10 +1164,9 @@ ${blk.replaceAll("/usr/local/sbin/dailybot-ops-gate-read", g)}echo PASSED
     expect(code).not.toContain("vars.");
     expect(code).not.toMatch(/\$\{\{[^}]*\}\}[^\n]*\brun:|run: \|[^]*\$\{\{/); // no expression inside the shell script
   });
-  it("the read workflow runs only from main (review SEC-02) and never offers account-summary (review SEC-01)", () => {
+  it("the read workflow runs only from main (review SEC-02)", () => {
     const w = readFileSync(WFR, "utf8");
     expect(w).toMatch(/\n    if: github\.ref == 'refs\/heads\/main'\n    environment: vps-ops-read\n/);
-    expect(w.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n")).not.toContain("account-summary");
   });
   it("the read workflow has its own concurrency group (never replaces a vps-ops run waiting for approval)", () => {
     expect(readFileSync(WFR, "utf8")).toMatch(/concurrency:\n  group: vps-read\n/);
