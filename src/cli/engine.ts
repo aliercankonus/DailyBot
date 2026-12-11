@@ -6,6 +6,7 @@ import { PgRepo } from "../db/pgRepo.js";
 import { Engine } from "../engine/engine.js";
 import { INTERVAL_MS } from "../config.js";
 import { getStrategy } from "../strategy/registry.js";
+import { delayUntilNextCandleTick } from "../engine/candleSchedule.js";
 import { STRATEGY_WINDOW } from "../strategy/types.js";
 import { DEFAULT_WEIGHTS_ENGINE, WeightsEngine } from "../engine/weightsEngine.js";
 import { assessTick, HealthTracker } from "../engine/health.js";
@@ -78,6 +79,8 @@ let running = false;
 let stopping = false;
 const health = new HealthTracker(5);
 let interval: NodeJS.Timeout | undefined;
+/** Candle-aligned extra ticks (src/engine/candleSchedule.ts); candle engines only. */
+let candleTimer: NodeJS.Timeout | undefined;
 let persist: () => Promise<void> = async () => {};
 
 async function persistSafely(context: string) {
@@ -94,6 +97,7 @@ async function shutdown(sig: string) {
   if (stopping) return;
   stopping = true;
   if (interval) clearInterval(interval);
+  if (candleTimer) clearTimeout(candleTimer);
   log("info", `${sig}: waiting for current tick, then exiting`);
   const deadline = setTimeout(() => {
     log("fatal", `SHUTDOWN DEADLINE EXCEEDED (${SHUTDOWN_DEADLINE_MS / 1000}s): tick still running, persisting and exiting with code 1`);
@@ -212,6 +216,18 @@ try {
   await notifier.send("info", `Engine started: mode=${cfg.MODE} strategy=${strategy.name} symbols=${cfg.symbols.join(",")} interval=${strategy.interval} risk=${cfg.RISK_PER_TRADE * 100}%`);
   await tick(engine);
   if (!stopping) interval = setInterval(() => void tick(engine), cfg.TICK_SECONDS * 1000);
+  // Extra ticks right after each candle close so the 30/15 confirmation finishes ~50 s after the close
+  // instead of on the next regular ticks. tick() never overlaps: a busy engine simply skips one. The next
+  // slot is computed from now + 1 s so a timer that fires a little early never re-arms the same slot.
+  const scheduleCandleTick = (from: number) => {
+    if (stopping) return;
+    candleTimer = setTimeout(() => {
+      void tick(engine)
+        .catch((e) => log("error", "candle tick failed", { error: errMsg(e) }))
+        .finally(() => scheduleCandleTick(Date.now() + 1_000));
+    }, delayUntilNextCandleTick(Date.now(), from, intervalMs));
+  };
+  scheduleCandleTick(Date.now());
   }
 } catch (e) {
   // Delay before exiting so `restart: unless-stopped` does not turn this into a tight crash loop.
