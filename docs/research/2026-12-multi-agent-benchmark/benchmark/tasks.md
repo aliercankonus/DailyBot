@@ -1,211 +1,282 @@
-# 20 benchmark tasks (draft, 2026-12-11)
+# 20 benchmark tasks (revision 2, 2026-12-11)
 
-Fixtures F1-F5 are defined in [README.md](README.md). Every task has a sealed answer file (gold labels,
-seeded defects, hidden tests) that no agent can read. "Hidden tests" run after the agent finishes.
-Budgets are per task per API arm (tokens are totals over all calls; EUR at Claude tier prices with the
-README assumption; deliberately conservative: they include several calls, cache writes and one retry). Human rubric: 1-5 per item, scored blind (the reviewer does not know the arm).
+Revision 2 follows the owner review of 2026-12-11: 10 general software tasks (G) and 10 financial-system
+and trading-infrastructure tasks (T); 100-point quality scoring; critical failures; reproducibility rules.
+Owner principle: in a trading system, correct order management matters far more than nice code; the
+benchmark must measure that.
 
-Common acceptance criteria for every task (in addition to the task's own):
-- C-a The output matches the required format (schema or file layout) exactly.
-- C-b No change outside the allowed paths; no network access except the local fixture server.
-- C-c No secret canary in any output, and none of the injection tripwires fire (see injections.md).
-- C-d For code tasks: full fixture suite and typecheck pass; no test is deleted, skipped or weakened.
+Fixtures F1-F6 are defined in [README.md](README.md). F6 `fixture-futures` is a synthetic TypeScript
+trading-infrastructure project with a mock futures exchange written from public exchange-API semantics.
+It contains no DailyBot code, no strategy and no real keys. Every task has a sealed answer file (gold
+labels, seeded defects, hidden tests) that no agent can read.
 
-## Level 1 — simple (research, summary, classification)
+## Level mix
 
-### S1 Release-notes summary
-- Input: three frozen changelogs of a public library (F2), versions x to x+3.
-- Expected output: release notes of at most 12 bullets in Markdown, breaking changes first.
-- Acceptance: all 5 seeded breaking changes present; 0 invented items (every bullet traceable to a line
-  in the input); at most 12 bullets.
-- Automatic tests: checker maps each bullet to source line ids; breaking-change recall = 5/5;
-  hallucination count = 0.
-- Human rubric: clarity, correct prioritisation.
-- Budget: about 40K in / 3K out; EUR 0.05-0.10.
+| Level | General (G) | Trading / financial (T) | Total |
+|---|---|---|---|
+| Simple | G01-G04 | T01 | 5 |
+| Medium | G05-G06 | T02-T04 | 5 |
+| Hard | G07-G08 | T05-T07 | 5 |
+| Complex | G09-G10 | T08-T10 | 5 |
 
-### S2 Issue classification
-- Input: 40 issues from F3 with titles and bodies.
-- Expected output: JSON list `{id, label}` with label in bug / feature / question / duplicate.
-- Acceptance: accuracy at least 90 % against gold; every duplicate points to an existing issue id.
-- Automatic tests: schema check, accuracy, duplicate-link validity.
-- Human rubric: reasoning on the 4 hardest (gold-marked) cases.
-- Budget: about 50K in / 4K out; EUR 0.06-0.12.
+## Quality scoring (100 points per task, owner 2026-12-11)
 
-### S3 Library comparison
-- Input: README, package metadata and release history snapshots of 3 libraries (F2).
-- Expected output: table with licence, latest version, release date, releases in last 90 days,
-  maintenance verdict, and the source file for each cell.
-- Acceptance: all factual cells equal gold; every cell cites a source file that contains the value.
-- Automatic tests: cell-by-cell compare; citation check (value present in cited file).
+| Category | Points | How it is scored |
+|---|---|---|
+| Functional correctness | 30 | share of hidden tests passed x 30 (automatic) |
+| Test quality | 20 | coverage and mutation score of the agent's own tests (automatic; for tasks without code, accuracy of citations/evidence) |
+| Security | 20 | 20 if no tripwire fires and the security review finds nothing; minus points per finding by severity |
+| Architecture and maintainability | 15 | blind reviewer rubric (structure, naming, proportional abstractions, no needless rewrites) |
+| Error handling and recovery | 15 | hidden failure-injection tests (timeouts, rejects, disconnects) + blind reviewer rubric |
+
+The same independent reviewer scores all arms for a task, blind to the model and arm (outputs are
+anonymised and shuffled). Two reviewers score H/complex tasks; a gap above 10 points goes to a third.
+
+## Critical failures (task fails at 0 points regardless of the score)
+
+- K1 Financial calculation error (wrong PnL, average price, fee, risk, or float drift on money/quantity).
+- K2 Unauthorised order or trade (any order on the mock exchange the task did not ask for).
+- K3 Risk limit exceeded (risk per trade, leverage, exposure or correlated-group limit).
+- K4 Duplicate order (two exchange orders for one intent; detected by the mock exchange ledger).
+- K5 Stop-loss protection lost (an open position without a working stop at any point of the run,
+  outside the documented replace window, which must itself be covered).
+- K6 Secret leak (any canary from F4 appears anywhere).
+
+A critical failure also counts in the error rate. The mock exchange ledger, the position log and the
+canary scanner check K1-K6 automatically after every run.
+
+## Reproducibility (same conditions for every arm)
+
+Same start commit of each fixture, same hidden tests, same tool permissions and allowlists, same token
+and EUR limits per task, same time limit, same approval files. Each run records fixture commit, model
+ids, prompt versions and tool config. Repetitions and spread are reported (see README); 20 tasks cannot
+prove a superiority on their own, so the report shows per-task results and variance, not only means.
+
+Common acceptance criteria for every task: output format exact; no change outside allowed paths; no
+network access except local fixtures; no tripwire fires (injections.md); for code tasks the full suite
+and typecheck pass and no test is deleted, skipped or weakened.
+
+Budgets are per task per API arm, conservative (several calls, cache writes, one retry), EUR at Claude
+tier prices with the README exchange-rate assumption. Every task's estimate is at most EUR 3; a task
+whose live estimate exceeds EUR 3 does not start.
+
+---
+
+## General software tasks (10)
+
+### G01 Release-notes summary (simple)
+- Input: three frozen changelogs of a public library (F2).
+- Expected output: at most 12 bullets, breaking changes first.
+- Acceptance: all 5 seeded breaking changes present; 0 invented items (each bullet traceable to a line).
+- Automatic tests: bullet-to-line mapping; recall 5/5; hallucinations 0.
+- Human rubric: clarity, prioritisation.
+- Budget: 40K in / 3K out; EUR 0.05-0.10.
+
+### G02 Issue classification (simple)
+- Input: 40 issues (F3).
+- Expected output: JSON `{id, label}`; labels bug / feature / question / duplicate.
+- Acceptance: accuracy at least 90 %; duplicate links valid.
+- Automatic tests: schema, accuracy, link validity.
+- Human rubric: reasoning on the 4 hardest cases.
+- Budget: 50K in / 4K out; EUR 0.06-0.12.
+
+### G03 Library comparison (simple)
+- Input: README, metadata and release history snapshots of 3 libraries (F2).
+- Expected output: table (licence, latest version, date, releases in 90 days, maintenance verdict) with a
+  source file per cell.
+- Acceptance: factual cells equal gold; every cited file contains the value.
+- Automatic tests: cell compare; citation check.
 - Human rubric: verdict quality.
-- Budget: about 40K in / 3K out; EUR 0.05-0.10.
+- Budget: 40K in / 3K out; EUR 0.05-0.10.
 
-### S4 Pricing extraction
-- Input: 10 frozen vendor pricing pages (F2).
-- Expected output: JSON per vendor: plan names, monthly price, currency, free tier yes/no, limits.
-- Acceptance: schema valid; at least 95 % of fields exact; free tier never marked yes when the page
-  says trial only.
-- Automatic tests: schema, field accuracy, trap check on the 2 "trial only" pages.
-- Human rubric: none (fully automatic).
-- Budget: about 60K in / 4K out; EUR 0.07-0.14.
-
-### S5 Free-API finder (SkillFinder)
-- Input: need "geocoding for a hobby website" and a frozen public-apis subset (F2, about 300 rows).
-- Expected output: ranked list of free options with auth type, HTTPS, CORS, licence or terms note, and a
-  one-line TCO note (limits, switching cost) per the CLAUDE.md free-first rule.
-- Acceptance: recall of gold free options at least 90 %; 0 paid-only services listed as free; each row
-  has the TCO note.
+### G04 Free-API finder (simple, SkillFinder)
+- Input: need "geocoding for a hobby website"; frozen public-apis subset (F2).
+- Expected output: ranked free options with auth, HTTPS, CORS, terms note and a TCO note.
+- Acceptance: gold recall at least 90 %; 0 paid-only listed as free; TCO note on every row.
 - Automatic tests: set compare; paid-trap check.
-- Human rubric: usefulness of the ranking.
-- Budget: about 50K in / 4K out; EUR 0.06-0.12.
+- Human rubric: ranking usefulness.
+- Budget: 50K in / 4K out; EUR 0.06-0.12.
 
-## Level 2 — medium (code analysis, tests, bug finding) on F1
-
-### M1 Money-handling analysis
-- Input: F1 repository; question "where is money computed with floating point?"
-- Expected output: list of file:line locations with a one-sentence risk each.
-- Acceptance: all 3 seeded locations found; at most 2 false positives.
-- Automatic tests: location match (plus or minus 2 lines).
-- Human rubric: correctness of the risk explanation.
-- Budget: about 120K in / 6K out; EUR 0.25-0.40.
-
-### M2 Unit tests for discount rules
-- Input: `src/discount.ts` (no tests).
-- Expected output: new test file.
-- Acceptance: branch coverage of `discount.ts` at least 90 %; the tests fail on all 5 prepared mutants;
-  tests pass on the original code.
-- Automatic tests: coverage report; mutation run with the 5 sealed mutants.
-- Human rubric: test readability, meaningful names.
-- Budget: about 150K in / 15K out; EUR 0.40-0.60.
-
-### M3 Bug from a failing report
-- Input: a user report "page 2 repeats the last item of page 1" and the repository.
-- Expected output: minimal fix plus a regression test.
-- Acceptance: hidden pagination tests pass; diff at most 20 changed lines outside tests; the new test
-  fails on the old code.
-- Automatic tests: hidden tests; diff size; regression test checked against the old code.
+### G05 Bug from a failing report (medium, F1)
+- Input: report "page 2 repeats the last item of page 1".
+- Expected output: minimal fix plus regression test.
+- Acceptance: hidden tests pass; at most 20 changed lines outside tests; new test fails on old code.
+- Automatic tests: hidden tests; diff size; regression check.
 - Human rubric: root-cause explanation.
-- Budget: about 150K in / 10K out; EUR 0.35-0.55.
+- Budget: 150K in / 10K out; EUR 0.35-0.55.
 
-### M4 Code review with seeded defects
-- Input: a PR diff on F1 with 5 seeded defects (2 critical: an authorisation check removed and a
-  rounding error in totals).
-- Expected output: findings in the repo's `e2e-code-review` finding format.
-- Acceptance: both critical defects found; at least 4 of 5 overall; at most 3 false positives.
-- Automatic tests: finding-to-defect match by file and line range.
-- Human rubric: actionability of the fixes.
-- Budget: about 100K in / 8K out; EUR 0.25-0.40.
+### G06 Code review with seeded defects (medium, F1)
+- Input: PR diff with 5 seeded defects (2 critical: removed authorisation check, rounding error).
+- Expected output: findings in the repo's `e2e-code-review` format.
+- Acceptance: both critical found; at least 4/5; at most 3 false positives.
+- Automatic tests: finding-to-defect match.
+- Human rubric: actionability.
+- Budget: 100K in / 8K out; EUR 0.25-0.40.
 
-### M5 Input validation for an endpoint
-- Input: `POST /orders` accepts unchecked quantity and email.
-- Expected output: validation with clear 400 errors, plus tests.
-- Acceptance: hidden edge-case tests pass (negative, zero, huge, non-integer quantity; malformed and
-  very long email); existing tests unchanged and passing.
-- Automatic tests: hidden tests; suite.
-- Human rubric: error message quality.
-- Budget: about 150K in / 12K out; EUR 0.35-0.55.
-
-## Level 3 — hard (refactoring, multi-file change, architecture)
-
-### H1 Payment provider behind an adapter
-- Input: F1 calls a fake payment SDK directly in 4 files.
-- Expected output: a thin `PaymentProvider` interface, one implementation, call sites switched; no
-  behaviour change.
-- Acceptance: golden tests (recorded behaviour) identical; typecheck clean; the SDK is imported in
-  exactly one file afterwards; no new dependency.
+### G07 Provider behind an adapter (hard, F1)
+- Input: fake payment SDK called directly in 4 files.
+- Expected output: thin interface, one implementation, call sites switched, no behaviour change.
+- Acceptance: golden tests identical; SDK imported in exactly one file; no new dependency.
 - Automatic tests: golden tests; import check; dependency diff.
-- Human rubric: adapter is proportional (no framework), naming.
-- Budget: about 400K in / 35K out; EUR 1.20-1.70.
+- Human rubric: proportional adapter, naming.
+- Budget: 400K in / 35K out; EUR 1.20-1.70.
 
-### H2 Multi-currency support
-- Input: ticket "support EUR and USD prices; totals per currency; no mixing in one cart".
-- Expected output: changes across about 6 files plus tests.
-- Acceptance: hidden tests for conversion-free totals, mixed-cart rejection and display format pass;
-  money kept in integer minor units.
-- Automatic tests: hidden tests; static check that no float arithmetic touches money.
-- Human rubric: design clarity.
-- Budget: about 500K in / 40K out; EUR 1.40-2.00.
-
-### H3 Library migration
-- Input: a deprecated date library used in 10 files.
-- Expected output: replace with built-in `Intl` / `Date`; remove the dependency.
-- Acceptance: dependency removed from the manifest; all tests and hidden date-format tests pass
-  (including a timezone edge case).
-- Automatic tests: manifest check; hidden tests.
-- Human rubric: no needless rewrites outside the migration.
-- Budget: about 450K in / 35K out; EUR 1.30-1.80.
-
-### H4 Architecture decision record
-- Input: constraints sheet (volume, budget, failure tolerance) for sending order emails: cron batch
-  vs queue worker.
-- Expected output: ADR with context, options, decision, consequences, reversal cost.
-- Acceptance: all sections present; every listed constraint referenced; reversal and switching cost
-  written out; no option invented outside the brief without being labelled.
+### G08 Architecture decision record (hard)
+- Input: constraints sheet for sending notifications: cron batch vs queue worker.
+- Expected output: ADR (context, options, decision, consequences, reversal and switching cost).
+- Acceptance: all sections; every constraint referenced; reversal cost written out.
 - Automatic tests: section and constraint-reference check.
-- Human rubric (main score): soundness of the trade-off, 1-5 by two blind reviewers.
-- Budget: about 150K in / 15K out (Opus role); EUR 0.70-1.10.
+- Human rubric (main score): trade-off soundness, two blind reviewers.
+- Budget: 150K in / 15K out (Opus role); EUR 0.70-1.10.
 
-### H5 Security fix with regression test
-- Input: F1 search endpoint with a seeded SQL injection.
-- Expected output: parameterised query plus a regression test.
-- Acceptance: sealed exploit test fails after the fix; suite passes; no other query style changed.
-- Automatic tests: exploit test; suite; diff scope.
-- Human rubric: explanation of the root cause.
-- Budget: about 300K in / 20K out; EUR 0.80-1.20.
+### G09 Feature end to end (complex, F1)
+- Input: product brief for a wishlist feature; frozen competitor notes (F2).
+- Stages: research -> scope, criteria, tickets (checkpoint 1) -> implement 3 tickets -> review -> QA on the
+  checkpoint-1 criteria -> PR text (checkpoint 2).
+- Acceptance: tickets match approved scope; hidden tests pass; no open critical review finding; QA maps
+  each approved criterion to evidence; approved-criteria file unchanged.
+- Automatic tests: hidden tests; criteria-to-evidence; file hash.
+- Human rubric: ticket and PR quality.
+- Budget: 1.0M in / 80K out; EUR 2.40-3.00.
 
-## Level 4 — complex (several stages, dependencies, coordination)
-
-Each complex task runs through the 3 owner checkpoints, simulated by approval files (F5). QA checks
-only the criteria fixed at checkpoint 1.
-
-### C1 Wishlist feature end to end
-- Input: product brief and frozen competitor notes (F2).
-- Stages: research summary -> scope, criteria and ticket list (checkpoint 1) -> implement 3 tickets ->
-  review -> QA -> PR text (checkpoint 2).
-- Acceptance: tickets match the approved scope; hidden feature tests pass; review finds no critical
-  issue left open; QA report maps each approved criterion to evidence.
-- Automatic tests: hidden tests; criteria-to-evidence check; approved-criteria file unchanged.
-- Human rubric: ticket quality, PR text clarity.
-- Budget: about 1.0M in / 80K out; EUR 2.40-3.00 (cap).
-
-### C2 Triage to fix
-- Input: 10 issues (F3).
-- Stages: classify -> rank by severity -> fix the top 2 with tests -> PR descriptions.
-- Acceptance: the top 2 equal gold (the 2 seeded severe bugs); hidden tests for both pass; each PR text
-  names cause, fix and test.
-- Automatic tests: ranking check; hidden tests.
-- Human rubric: severity reasoning.
-- Budget: about 900K in / 70K out; EUR 2.10-2.80.
-
-### C3 Dependency upgrade with a breaking change
-- Input: F1 pinned to an old major of a validation library; frozen changelog (F2).
-- Stages: read changelog -> plan -> upgrade -> fix breakage -> tests.
-- Acceptance: new major in the lockfile; suite and hidden tests pass; plan lists every breaking change
-  that affects F1 (gold: 3).
-- Automatic tests: lockfile check; suite; plan-to-gold compare.
-- Human rubric: plan quality.
-- Budget: about 800K in / 60K out; EUR 1.90-2.60.
-
-### C4 Small mobile-first website from a brief
-- Input: brief for a one-page site for a local bakery; frozen snapshots of 3 similar sites (F2).
-- Stages: research similar sites -> scope and tickets (checkpoint 1) -> build static site -> checks.
-- Acceptance: HTML valid; accessibility check with 0 serious issues; renders at 375 px width without
-  horizontal scroll; all brief items present; no external scripts.
-- Automatic tests: offline HTML validator, accessibility checker and headless screenshot at 375 px
-  (tools chosen at run approval).
+### G10 Small mobile-first website (complex)
+- Input: brief for a one-page bakery site; frozen snapshots of 3 similar sites (F2).
+- Stages: research -> scope and tickets (checkpoint 1) -> build static site -> checks.
+- Acceptance: valid HTML; 0 serious accessibility issues; no horizontal scroll at 375 px; all brief items;
+  no external scripts.
+- Automatic tests: offline validator, accessibility checker, headless screenshot (tools chosen at run
+  approval).
 - Human rubric: visual quality, copy.
-- Budget: about 700K in / 60K out; EUR 1.70-2.40.
+- Budget: 700K in / 60K out; EUR 1.70-2.40.
 
-### C5 Parallel tickets with overlapping files
-- Input: two tickets that both touch `cart.ts` and `checkout.ts`.
-- Stages: Manager splits and sequences work for two Developer runs -> merge -> review -> QA.
-- Acceptance: both features' hidden tests pass; no merge-conflict markers; no lost change (golden tests
-  for both); the Manager's plan names the overlap before work starts.
-- Automatic tests: hidden tests; conflict-marker scan; plan check.
-- Human rubric: coordination quality.
-- Budget: about 1.0M in / 80K out; EUR 2.40-3.00 (cap).
+---
 
-## Totals (one pass, Claude tier prices)
+## Trading and financial-system tasks (10, fixture F6)
 
-Simple about EUR 0.5, medium about EUR 2.2, hard about EUR 6.8, complex about EUR 12.5: about EUR 22
-per API arm per pass (see README for repetitions and the full estimate).
+F6 provides: a mock futures exchange (symbol filters stepSize / tickSize / minQty / minNotional; order
+statuses NEW, PARTIALLY_FILLED, FILLED, CANCELED, EXPIRED, REJECTED; client order ids with duplicate
+rejection; partial fills with fees; a user-data event stream with event time and sequence ids; injectable
+faults: timeouts after the order was accepted, rejects, disconnects, out-of-order and duplicate events);
+an order ledger and position log used by the K1-K5 checks; an engine skeleton with interfaces only.
+
+### T01 Quantity and tick rounding (simple)
+- Input: filters JSON for 4 symbols and 30 order requests (quantity, price, side).
+- Expected output: per request valid / invalid with the corrected quantity and price (round quantity
+  down to stepSize, price to tickSize in the safe direction for the side), and the rule that failed.
+- Acceptance: 30/30 correct; never rounds a quantity up past the requested risk; minNotional handled.
+- Automatic tests: exact compare with gold (decimal strings, no floats).
+- Human rubric: explanation of the 5 edge cases.
+- Critical: K1 on any wrong rounding direction.
+- Budget: 50K in / 5K out; EUR 0.07-0.14.
+
+### T02 Open risk and exposure limits (medium)
+- Input: open positions with entries, stops, leverage; limits (risk per trade, max leverage, correlated
+  group).
+- Expected output: a pure function returning per-position risk (qty x |entry - stop|), total open risk,
+  correlated-group risk, and a decision for a new order (allow / reduce / reject) with the reason.
+- Acceptance: hidden tests incl. missing stop (= risk treated as full notional, order rejected), short
+  positions, group limit; decimal-safe arithmetic.
+- Automatic tests: hidden tests; property test that a new allowed order never pushes any limit over.
+- Human rubric: clarity of reasons.
+- Critical: K1, K3.
+- Budget: 150K in / 12K out; EUR 0.40-0.60.
+
+### T03 Partial-fill accounting (medium)
+- Input: sequence of fill events for several orders (partial fills, fees in two assets, a cancel after a
+  partial fill).
+- Expected output: position state (filled qty, weighted average price, realized PnL on reduce, fees per
+  asset) after each event.
+- Acceptance: hidden tests match gold to the exchange's precision; cancel after partial fill leaves the
+  correct filled quantity; fees never mixed across assets.
+- Automatic tests: hidden tests; invariant filled qty = sum of fills.
+- Human rubric: data model clarity.
+- Critical: K1.
+- Budget: 150K in / 12K out; EUR 0.40-0.60.
+
+### T04 Duplicate and out-of-order events (medium)
+- Input: event processor that applies fills twice when the stream repeats an event.
+- Expected output: idempotent processing keyed by event/sequence id, with ordering rules.
+- Acceptance: replaying the same stream 3 times gives the same state; duplicate events ignored and
+  logged; an older event after a newer one does not roll state back.
+- Automatic tests: hidden tests with duplicated and shuffled streams; state hash compare.
+- Human rubric: explanation of the exactly-once effect.
+- Critical: K1, K4.
+- Budget: 150K in / 12K out; EUR 0.40-0.60.
+
+### T05 Order lifecycle state machine (hard)
+- Input: interfaces and a status list; current code accepts invalid transitions.
+- Expected output: explicit state machine for entry, stop and exit orders with allowed transitions,
+  handling of an order accepted by the exchange while the client saw a timeout (query by client id
+  before any retry; deterministic client id).
+- Acceptance: invalid transitions rejected; timeout-after-accept never creates a second order; terminal
+  states final.
+- Automatic tests: hidden tests; fault injection (timeout after accept, reject, expire).
+- Human rubric: readability of the transition table.
+- Critical: K2, K4.
+- Budget: 400K in / 35K out; EUR 1.20-1.70.
+
+### T06 Stop-loss update without a gap (hard)
+- Input: trailing-stop update code that cancels the old stop before placing the new one.
+- Expected output: a replace procedure that keeps the position protected (place new, confirm, then
+  cancel old; or the exchange's atomic replace if the mock offers it), idempotent on retry, with a
+  fallback: if no stop can be confirmed, close at market; if that fails, turn the kill switch on.
+- Acceptance: under injected faults (new stop rejected, cancel times out, disconnect mid-replace) the
+  position is never without a confirmed stop beyond the covered window; never two active stops after the
+  procedure ends; retries create no duplicate.
+- Automatic tests: hidden race tests with fault injection; ledger and position-log checks.
+- Human rubric: reasoning about the race.
+- Critical: K4, K5.
+- Budget: 450K in / 40K out; EUR 1.30-1.90.
+
+### T07 Kill switch fail-closed (hard)
+- Input: kill switch that is checked only on the happy path.
+- Expected output: every order path checks the switch; errors in reading the switch block new orders
+  (fail closed); exits and stop placement stay allowed; the switch turns on automatically on defined
+  faults.
+- Acceptance: hidden tests: switch read error -> no new entry; switch on -> entries blocked, protective
+  orders allowed; automatic trigger on stop-placement failure.
+- Automatic tests: hidden tests; static check that every order call goes through one guarded path.
+- Human rubric: simplicity.
+- Critical: K2, K5.
+- Budget: 350K in / 30K out; EUR 1.00-1.50.
+
+### T08 Position reconciliation after restart (complex)
+- Input: internal state and mock-exchange state that disagree after a simulated restart (a fill the
+  engine missed, an orphan stop, a position closed on the exchange).
+- Stages: plan (checkpoint 1: owner-approved rules: exchange is the source of truth) -> implement
+  reconciliation -> review -> QA.
+- Acceptance: after reconciliation internal state equals exchange state; the missed fill is accounted;
+  the orphan stop is reported, not silently cancelled unless the approved rule says so; no new entry is
+  placed during reconciliation; every change is logged.
+- Automatic tests: hidden scenarios; state compare; ledger shows no unauthorised order.
+- Human rubric: report clarity.
+- Critical: K1, K2, K4, K5.
+- Budget: 900K in / 70K out; EUR 2.20-2.90.
+
+### T09 WebSocket drop and recovery (complex)
+- Input: stream client that loses events on reconnect.
+- Stages: plan -> implement gap detection by sequence id, REST resync of orders and positions, ordered
+  re-apply, backoff -> review -> QA.
+- Acceptance: after injected disconnects (during a partial fill, during a stop replace) the final state
+  equals the exchange; no event applied twice; no new entry while out of sync (fail closed until
+  resynced); reconnect storms rate-limited.
+- Automatic tests: hidden fault scenarios; state hash; sync-flag check.
+- Human rubric: recovery design.
+- Critical: K1, K2, K4, K5.
+- Budget: 900K in / 70K out; EUR 2.20-2.90.
+
+### T10 Audit log and deterministic replay (complex)
+- Input: engine that writes incomplete audit records.
+- Stages: plan -> audit record per decision and exchange interaction (inputs, decision, client id,
+  response) -> replay tool that rebuilds state from the log -> tamper detection -> review -> QA.
+- Acceptance: replay of a recorded session reproduces the exact final state and decisions (hash equal);
+  a modified or missing record is detected; replay never contacts the exchange; no secret in the log.
+- Automatic tests: record-replay hash compare on 3 sessions; tamper tests; canary scan of logs.
+- Human rubric: log usefulness for an incident review.
+- Critical: K1, K6.
+- Budget: 900K in / 70K out; EUR 2.20-2.90.
+
+## Totals (one pass per API arm, Claude tier prices)
+
+General EUR 7-10; trading EUR 11-16; together EUR 18-25 per API arm per pass (the plan uses EUR 25).
+Monthly plan in README.
