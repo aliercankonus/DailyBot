@@ -48,7 +48,7 @@ jobs:
               "dailybot-ops@$HOST" "$OP" 2>"$d/err" || rc=$?
             cat "$d/err" >&2
             [ "$rc" -eq 255 ] || exit "$rc"
-            grep -qE '^ssh: connect to host .* port [0-9]+: (Connection timed out|Connection refused|No route to host|Network is unreachable)$' "$d/err" || exit "$rc"
+            tr -d '\r' <"$d/err" | grep -qE '^ssh: connect to host .* port [0-9]+: (Connection timed out|Connection refused|No route to host|Network is unreachable)$' || exit "$rc"
             [ "$attempt" -lt 4 ] || break
             echo "connection failed (attempt $attempt of 4); nothing ran on the VPS; retrying in $((attempt * 30)) s"
             sleep $((attempt * 30))
