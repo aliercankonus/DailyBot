@@ -4,10 +4,10 @@
 # allowlist (no eval, no arguments); only then is the root runner called through one sudoers rule.
 # Owner: root:root 0755. The dailybot-ops user must not be able to write this file.
 case "${SSH_ORIGINAL_COMMAND:-}" in
-  status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health)
+  status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary)
     exec /usr/bin/sudo -n /usr/local/sbin/dailybot-ops "$SSH_ORIGINAL_COMMAND" ;;
   *)
     /usr/bin/logger -t dailybot-ops "gate denied an unsupported operation"
-    echo "DENIED: unsupported operation (allowed: status, backup-logs, backup-start, backup-update, gc-precheck, compose-diff, gc-deploy, gc-rollback, ops-update, gc-health)"
+    echo "DENIED: unsupported operation (allowed: status, backup-logs, backup-start, backup-update, gc-precheck, compose-diff, gc-deploy, gc-rollback, ops-update, gc-health, account-summary)"
     exit 64 ;;
 esac

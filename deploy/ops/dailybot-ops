@@ -22,7 +22,7 @@ OLD_COMPOSE_SHA=bdf76727f7a75ea338c710ffda42aad1d95db11872533088ce114f98459c4037
 SBIN=/usr/local/sbin; SUDOD=/etc/sudoers.d; PREV=/root/dailybot-ops-prev   # ops-update targets
 OWN=(-o root -g root)
 LOGF=/var/log/dailybot-ops-last.log      # full output of the last mutating run (survives a disconnect)
-OPS_VERSION=3                            # ops-update refuses a runner whose OPS_VERSION is not higher
+OPS_VERSION=4                            # ops-update refuses a runner whose OPS_VERSION is not higher
 # Test hook only: sudo env_reset (and sudoers !setenv) drop OPS_TEST and OPS_* in production.
 if [ "${OPS_TEST:-}" = 1 ]; then
   PATH=$OPS_PATH; DIR=$OPS_DIR; SECRETS=$OPS_SECRETS; AUDIT=$OPS_AUDIT; LOCK=$OPS_LOCK; WAIT_S=$OPS_WAIT_S; PROJ=$OPS_PROJ; BK=$OPS_BK; CLOCK=$OPS_CLOCK; OLD_COMPOSE_SHA=$OPS_OLD_COMPOSE_SHA
@@ -61,7 +61,7 @@ stop() { say "RESULT: STOPPED: $*"; audit "stopped: $*"; exit 1; }
 brief() { sed -nE 's/.*"level":"([a-z]+)".*"msg":"([^"]{0,200})".*/\1 \2/p; t; s/.*/(non-json line)/p' | redact; }
 
 OP=${1:-}
-case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health) ;; *) OP=invalid; stop "unsupported operation";; esac
+case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary) ;; *) OP=invalid; stop "unsupported operation";; esac
 [ "$#" -eq 1 ] || stop "exactly one argument expected"
 
 exec 9>"$LOCK"
@@ -402,6 +402,50 @@ gc-health)
   say "GC api: $(api_sum dailybot-api-st-1)"
   # The job fails unless the query produced a verdict (security review SEC-01); ATTENTION/NO DATA stay exit 0.
   printf '%s\n' "$out" | grep -qE '^VERDICT: (OK|ATTENTION|NO DATA)' || { audit "check failed"; say "RESULT: CHECK FAILED"; exit 1; }
+  audit "ok"; exit 0 ;;
+account-summary)
+  # READ-ONLY account summary for A/GC/TS (owner 2026-12-11), the numbers the dashboard shows, without its login.
+  # Runs in the dashboard container with its own DASH_DB_* URLs (never printed); every connection is opened with
+  # default_transaction_read_only=on, so the database refuses any write. Only SELECTs via the dashboard's
+  # own engineSnapshot; no API calls, no orders, no kill-switch access. Output: numbers and enum words only.
+  docker inspect -f '{{.State.Running}}' dailybot-dashboard-1 2>/dev/null | grep -qx true || stop "dashboard container not running"
+  out=$(timeout 90 docker exec -w /app dailybot-dashboard-1 node --input-type=module -e '
+import pg from "pg";
+import { engineSnapshot } from "/app/dist/dashboard/data.js";
+const safe = (x) => String(x).replace(/[^A-Za-z0-9_.:-]/g, "?").slice(0, 24);
+const f = (x, d = 2) => (x === null || x === undefined || !Number.isFinite(Number(x)) ? "n/a" : Number(x).toFixed(d));
+const pct = (x) => (x === null || x === undefined ? "n/a" : (100 * x).toFixed(2) + "%");
+let ok = 0, failed = 0;
+for (const key of ["A", "GC", "TS"]) {
+  const url = process.env["DASH_DB_" + key];
+  if (!url) { console.log(key + ": not configured"); continue; }
+  const pool = new pg.Pool({ connectionString: url, max: 2, options: "-c default_transaction_read_only=on -c statement_timeout=20000" });
+  try {
+    const now = Date.now();
+    const s = await engineSnapshot({ key, label: key, mode: process.env["DASH_MODE_" + key] || "paper", strategy: "", exitRule: "", pool }, now);
+    const all = (await pool.query("SELECT equity FROM equity ORDER BY time")).rows.map((r) => Number(r.equity));
+    let peak = -Infinity, mdd = 0;
+    for (const v of all) { peak = Math.max(peak, v); if (peak > 0) mdd = Math.max(mdd, (peak - v) / peak); }
+    const e = s.equity, st = s.stats;
+    const margin = s.open.reduce((a, p) => a + (p.quantity * p.entryPrice) / (p.leverage || 1), 0);
+    const risk = s.open.reduce((a, p) => a + p.quantity * Math.abs(p.entryPrice - p.stop), 0);
+    console.log(`${key} (${safe(s.mode)}): killSwitch=${s.killSwitch ? (s.killSwitch.on ? "ON" : "off") : "unknown"}`);
+    console.log(`  equity ${f(e.now)} | est. available ${f(e.now === null ? null : e.now - margin)} (equity - margin in use ${f(margin)}) | start ${f(e.start)}`);
+    console.log(`  PnL today ${f(e.now !== null && e.dayStart !== null ? e.now - e.dayStart : null)} | total ${f(e.now !== null && e.start !== null ? e.now - e.start : null)} | drawdown now ${pct(e.drawdownPct)} | max drawdown ${pct(all.length ? mdd : null)}`);
+    console.log(`  closed trades ${st.closedTrades} (${st.pendingPnl} pending) | win rate ${pct(st.winRate)} | profit factor ${f(st.profitFactor)} | net ${f(st.netPnl)}`);
+    console.log(`  open positions ${s.open.length} | total open risk ${f(risk)} (${e.now ? pct(risk / e.now) : "n/a"} of equity)`);
+    for (const p of s.open) {
+      const dist = Math.abs(p.entryPrice - p.stop);
+      console.log(`    ${safe(p.symbol)} ${safe(p.side)} qty ${f(p.quantity, 6)} entry ${f(p.entryPrice, 4)} stop ${f(p.stop, 4)} distance ${f(dist, 4)} (${pct(p.entryPrice ? dist / p.entryPrice : null)}) risk ${f(p.quantity * dist)}${p.stop ? "" : " NO STOP"}`);
+    }
+    ok++;
+  } catch (err) { console.log(`${key}: check failed (${safe(err && err.name)})`); failed++; }
+  finally { await pool.end().catch(() => {}); }
+}
+console.log(failed === 0 && ok > 0 ? "RESULT: OK" : `RESULT: CHECK FAILED (${failed} engine(s))`);' 2>/dev/null || true)
+  [ -n "$out" ] || out="RESULT: CHECK FAILED (no output from the dashboard container)"
+  printf '%s\n' "$out" | redact
+  printf '%s\n' "$out" | grep -qx 'RESULT: OK' || { audit "check failed"; exit 1; }
   audit "ok"; exit 0 ;;
 compose-diff)
   # READ-ONLY: the live project compose against two reviewed repo versions (57591eb = deployed

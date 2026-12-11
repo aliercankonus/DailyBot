@@ -21,7 +21,7 @@ const COMPOSE = join(ROOT, "docker-compose.backup.yml");
 const PW = "SECRETPW0rd";
 const KEY = "SECRETKEYVALUE0123456789abcdefABCDEF0123456=";
 const S3 = "https://KEYID123:SECRETS3VALUE@s3.us-east-005.backblazeb2.com/b?region=us-east-005&prefix=dailybot";
-const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck", "compose-diff", "gc-deploy", "gc-rollback", "ops-update", "gc-health"];
+const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck", "compose-diff", "gc-deploy", "gc-rollback", "ops-update", "gc-health", "account-summary"];
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
 // ---- gate ------------------------------------------------------------------------------------
@@ -459,6 +459,56 @@ exit 0
     });
 });
 
+// ---- account-summary (read-only) --------------------------------------------------------------
+describe("dailybot-ops account-summary", () => {
+  const ASTUB = `#!/usr/bin/env bash
+echo "docker $*" >> "$S/calls"
+case "$1" in
+  inspect) [ -n "$STUB_DOWN" ] && { echo false; exit 0; }; echo true; exit 0;;
+  exec) [ -n "$STUB_FAIL" ] && exit 1; printf '%b' "\${STUB_OUT:-A (testnet): killSwitch off\\\\n  equity 5197.00\\\\nRESULT: OK\\\\n}"; exit 0;;
+esac
+exit 0
+`;
+  function setup() {
+    const t = setupRunner();
+    writeFileSync(join(t.bin, "docker"), ASTUB); chmodSync(join(t.bin, "docker"), 0o755);
+    return t;
+  }
+
+  it("prints the summary from the dashboard container, read-only, and changes nothing", () => {
+    const r = run(setup(), ["account-summary"], { STUB_OUT: `A (testnet): killSwitch off\\n  equity 5197.00\\npostgres://u:${PW}@db/x\\nRESULT: OK\\n` });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("equity 5197.00");
+    expect(r.out).toContain("RESULT: OK");
+    expect(r.out).not.toContain(PW);
+    expect(r.calls).toMatch(/docker exec -w \/app dailybot-dashboard-1 node --input-type=module -e/);
+    expect(r.calls).toContain("default_transaction_read_only=on");
+    expect(r.calls).not.toMatch(/compose|docker (up|pull|restart|stop|rm)\b|kill-switch|POST|fetch\(/);
+    expect(r.audit).toMatch(/op=account-summary ok/);
+  });
+
+  it.each([["exec fails", { STUB_FAIL: "1" }], ["an engine check fails", { STUB_OUT: "A: check failed (error)\\nRESULT: CHECK FAILED (1 engine(s))\\n" }]])(
+    "exits 1 when %s", (_n, env) => {
+      const r = run(setup(), ["account-summary"], env as Record<string, string>);
+      expect(r.status).toBe(1);
+      expect(r.out).toMatch(/RESULT: CHECK FAILED/);
+      expect(r.audit).toMatch(/op=account-summary check failed/);
+    });
+
+  it("stops without exec when the dashboard container is not running", () => {
+    const r = run(setup(), ["account-summary"], { STUB_DOWN: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/dashboard container not running/);
+    expect(r.calls).not.toContain("exec");
+  });
+
+  it("the embedded script only reads: no INSERT/UPDATE/DELETE, no network, no env dump", () => {
+    const src = readFileSync(RUNNER, "utf8").split("account-summary)\n")[1].split(";;\n")[0];
+    expect(src).toContain("default_transaction_read_only=on");
+    expect(src).not.toMatch(/INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|fetch\(|http|process\.env\)|JSON\.stringify\(process/i);
+  });
+});
+
 // ---- compose-diff (read-only) -----------------------------------------------------------------
 describe("dailybot-ops compose-diff", () => {
   const FIX = join(ROOT, "test/fixtures/docker-compose.vps.57591eb.yml");
@@ -752,7 +802,7 @@ describe("dailybot-ops ops-update", () => {
     const srv = join(t.s, "srv"); mkdirSync(srv);
     const files: Record<string, string> = {};
     for (const f of ["dailybot-ops-gate", "dailybot-ops", "sudoers.dailybot-ops"]) files[f] = readFileSync(join(OPS, f), "utf8");
-    files["dailybot-ops"] = files["dailybot-ops"].replace(/^OPS_VERSION=\d+/m, `OPS_VERSION=${o.version ?? 4}`);
+    files["dailybot-ops"] = files["dailybot-ops"].replace(/^OPS_VERSION=\d+/m, `OPS_VERSION=${o.version ?? 5}`);
     for (const [f, fn] of Object.entries(o.pinned ?? {})) files[f] = fn(files[f]);
     const h = (x: string) => createHash("sha256").update(x).digest("hex");
     for (const [f, x] of Object.entries(files)) writeFileSync(join(srv, f), x);
@@ -781,7 +831,7 @@ esac
     const { t, sb, sd } = setup();
     const r = run(t, ["ops-update"]);
     expect(r.status, r.out).toBe(0);
-    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}, OPS_VERSION 3 -> 4`);
+    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}, OPS_VERSION 4 -> 5`);
     expect(r.out).toContain("new gate deny test OK"); expect(r.out).toContain("sudo scope OK");
     expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe(readFileSync(join(t.s, "srv", "dailybot-ops"), "utf8"));
     expect(readFileSync(join(sb, "dailybot-ops-gate"), "utf8")).toBe(readFileSync(GATE, "utf8"));
@@ -819,10 +869,10 @@ esac
   });
 
   it("refuses a runner whose OPS_VERSION is not higher (no downgrade/replay); nothing changed", () => {
-    const { t, sb } = setup({ version: 3 });
+    const { t, sb } = setup({ version: 4 });
     const r = run(t, ["ops-update"]);
     expect(r.status).toBe(1);
-    expect(r.out).toMatch(/OPS_VERSION 3, not above the installed 3; nothing changed/);
+    expect(r.out).toMatch(/OPS_VERSION 4, not above the installed 4; nothing changed/);
     expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
   });
 
@@ -874,7 +924,7 @@ esac
 
   it("each runner content has its own OPS_VERSION (a change without a version bump fails here)", () => {
     // When the runner changes: raise OPS_VERSION in deploy/ops/dailybot-ops and add its sha256 here.
-    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc" };
+    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f" };
     const v = Number(readFileSync(RUNNER, "utf8").match(/^OPS_VERSION=(\d+)/m)![1]);
     expect(VERSIONS[v], `OPS_VERSION ${v} not recorded`).toBe(sha(RUNNER));
     expect(v).toBe(Math.max(...Object.keys(VERSIONS).map(Number)));
@@ -890,8 +940,8 @@ esac
 
 // ---- allowlists, installer, workflow ---------------------------------------------------------
 describe("allowlists and installer", () => {
-  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
-  it("gate, sudoers, runner and workflow allow exactly the same ten operations", () => {
+  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
+  it("gate, sudoers, runner and workflow allow exactly the same eleven operations", () => {
     const want = [...OPSLIST].sort();
     expect(words(readFileSync(GATE, "utf8").split("case")[1].split(")")[0])).toEqual(want);
     expect(words(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8").split("NOPASSWD:")[1])).toEqual(want);
