@@ -168,6 +168,11 @@ limits, quotas, what happens when exceeded), terms of use (commercial use allowe
 is stored), reliability and deprecation risk, and the cost of switching later. "Free" never overrides security,
 terms or reliability; a paid option is chosen only with a stated reason, within the owner's budget rules.
 
+Owner approved and widened this on 2026-12-11 into a general rule for the platform and DailyBot (single source:
+`CLAUDE.md` "Reuse first"): adapter layer for every external service so a provider can be replaced, explicit
+owner approval for paid services (EUR 3 per feature, EUR 50 per month), and a total-cost-of-ownership section in
+every report: price, integration effort, maintenance, usage limits and provider switching cost.
+
 ## Worked example
 
 [example-website-flow.md](example-website-flow.md): a mobile cafe website request through all steps, showing where
