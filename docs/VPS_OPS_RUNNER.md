@@ -147,20 +147,21 @@ owner is involved only in decisions; routine read-only checks must not wait for 
   that waits for approval; the runner lock prevents overlap on the VPS (a read run that meets a
   running operation stops with "another operation is running", and the reverse: a changing run that
   meets a read run stops before doing anything; just start it again).
-- Operations: `status`, `backup-logs`, `gc-health` only. All three change nothing (each has a
-  "changes nothing" test). `account-summary` stays on vps-ops (review SEC-01): it prints open
-  positions with entry and stop prices and equity, and this repository's Actions logs are public;
-  owner decision pending (keep it approved per run, make its output private, or reduce it to counts
-  and percentages). `gc-precheck` and `compose-diff` stay on vps-ops: they are
+- Operations: `status`, `backup-logs`, `gc-health`, `account-summary`. All four change nothing (each
+  has a "changes nothing" test). account-summary joined after owner option B (2026-12-11, OPS_VERSION
+  5): its output is counts, states and percentages only (kill switch, PnL/drawdown %, win rate,
+  profit factor, open and stopless position counts, open risk and margin as % of equity); no
+  balance or amount, quantity, entry/stop price, symbol or side, because these job logs are public
+  (review SEC-01). A test fails if such a field returns to its output. `gc-precheck` and `compose-diff` stay on vps-ops: they are
   read-only too but show configuration, so they keep the per-run approval.
 - The limit is enforced ON THE VPS, not by the workflow: the read key is a separate key whose
   authorized_keys line is `restrict,command="/usr/local/sbin/dailybot-ops-gate-read"`, a SEPARATE
-  gate file that accepts only the three words and denies everything else (tests). Post-merge review
+  gate file that accepts only the four words and denies everything else (tests). Post-merge review
   U1-01: the first version used an argument of the full gate (`dailybot-ops-gate read`); a rollback
   of the full gate to an older, argument-blind version (ops-update restores old files on failure)
   would then have given the read key every operation. With its own file the full gate is unchanged
   from c0c72c1, ops-update never touches the read gate, and a missing read gate means the read key
-  runs nothing (fail-closed). A leaked read key, or a changed workflow, can therefore run only these three
+  runs nothing (fail-closed). A leaked read key, or a changed workflow, can therefore run only these four
   operations. Revoke: delete the `dailybot-ops-read` line in `/home/dailybot-ops/.ssh/authorized_keys`
   (root) and the GitHub environment.
 - Output: the same redacted output as before (container states, log levels/messages, GC health
@@ -202,11 +203,11 @@ Setup [owner approval: merge, then install]:
 | Branch/fork code gets the key | `workflow_dispatch` only; environment limited to `main`; no checkout. |
 | Man in the middle | Pinned host key (`StrictHostKeyChecking=yes`, known_hosts from the owner's install output). |
 | Production disturbed | Snapshot compare before/after/after-first-run; STOP on any change. |
-| **Agent approves its own run** (review S1, major) | **Open: process control only.** This session's GitHub token acts as the owner with admin rights: it could approve its own pending deployment, change or remove the environment rules, or (with admin bypass on) skip the reviewer. The agent must never do any of these (CLAUDE.md authority rule; every run is visible in the Actions history with its approver). Blast radius if broken: the three operations only, and the restricted key could be exfiltrated by a workflow change. Making it technical needs an owner-side change: give the agent a separate GitHub identity or token with only actions:write + contents:read (no Administration/Deployments write), turn off "Allow administrators to bypass", and protect `main` with a ruleset. Until then: owner decision whether the process control is acceptable for these three operations. |
-| Malicious installer (review S5) | install.sh pins the three files it installs, but install.sh itself is checked against a hash the agent gives. The owner can compare with the file on GitHub (commit page) or read it (about 70 lines); an independent security review read it. |
+| **Agent approves its own run** (review S1, major) | **Open: process control only.** This session's GitHub token acts as the owner with admin rights: it could approve its own pending deployment, change or remove the environment rules, or (with admin bypass on) skip the reviewer. The agent must never do any of these (CLAUDE.md authority rule; every run is visible in the Actions history with its approver). Blast radius if broken: the full-key operations only, and the restricted key could be exfiltrated by a workflow change. Making it technical needs an owner-side change: give the agent a separate GitHub identity or token with only actions:write + contents:read (no Administration/Deployments write), turn off "Allow administrators to bypass", and protect `main` with a ruleset. Until then: owner decision whether the process control is acceptable for these operations. |
+| Malicious installer (review S5) | install.sh pins the four files it installs, but install.sh itself is checked against a hash the agent gives. The owner can compare with the file on GitHub (commit page) or read it (about 70 lines); an independent security review read it. |
 | Root runner env overrides (review S3) | Paths and PATH are hard-coded; the test-only overrides work only with OPS_TEST=1, which `sudo` drops (env_reset, `!setenv`, `secure_path`). |
 | Stale or planted key line (review S4) | install.sh always rewrites authorized_keys to exactly two restricted lines (full key, read key); refuses an existing user with another home/shell or in a privileged group. |
-| Leaked SSH key | It can only run the three operations, each idempotent; revoke = delete one line in authorized_keys. |
+| Leaked SSH key | Full key: only the listed operations; read key: only the four read-only ones; revoke = delete one line in authorized_keys. |
 | **Scope of S1 after 2026-12-10 (S8)** | With `gc-deploy`, `gc-rollback` and `ops-update` the owner's GitHub approval now guards production changes and root code: a main commit pushed with the agent's token plus an approved `ops-update` run installs new root code. The agent's token can technically push to main and approve runs; the control stays a process control (never approve own runs; main merges only after the owner's explicit approval; every run and approver is in the Actions history). Recommended owner-side hardening (makes it technical): a separate agent token without admin/deployment rights, admin bypass off, a ruleset protecting `main`. Owner decision required for the wider scope. |
 | Deploy goes wrong | gc-deploy accepts one exact reviewed before-state and installs one exact reviewed target; copies are kept; only four services are touched; any change to another container = STOP; `gc-rollback` restores the copies. GC runs paper (no money). |
 

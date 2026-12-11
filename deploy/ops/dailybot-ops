@@ -22,7 +22,7 @@ OLD_COMPOSE_SHA=bdf76727f7a75ea338c710ffda42aad1d95db11872533088ce114f98459c4037
 SBIN=/usr/local/sbin; SUDOD=/etc/sudoers.d; PREV=/root/dailybot-ops-prev   # ops-update targets
 OWN=(-o root -g root)
 LOGF=/var/log/dailybot-ops-last.log      # full output of the last mutating run (survives a disconnect)
-OPS_VERSION=4                            # ops-update refuses a runner whose OPS_VERSION is not higher
+OPS_VERSION=5                            # ops-update refuses a runner whose OPS_VERSION is not higher
 # Test hook only: sudo env_reset (and sudoers !setenv) drop OPS_TEST and OPS_* in production.
 if [ "${OPS_TEST:-}" = 1 ]; then
   PATH=$OPS_PATH; DIR=$OPS_DIR; SECRETS=$OPS_SECRETS; AUDIT=$OPS_AUDIT; LOCK=$OPS_LOCK; WAIT_S=$OPS_WAIT_S; PROJ=$OPS_PROJ; BK=$OPS_BK; CLOCK=$OPS_CLOCK; OLD_COMPOSE_SHA=$OPS_OLD_COMPOSE_SHA
@@ -407,7 +407,9 @@ account-summary)
   # READ-ONLY account summary for A/GC/TS (owner 2026-12-11), the numbers the dashboard shows, without its login.
   # Runs in the dashboard container with its own DASH_DB_* URLs (never printed); every connection is opened with
   # default_transaction_read_only=on, so the database refuses any write. Only SELECTs via the dashboard's
-  # own engineSnapshot; no API calls, no orders, no kill-switch access. Output: numbers and enum words only.
+  # own engineSnapshot; no API calls, no orders, no kill-switch access. Output: counts, states and
+  # PERCENTAGES only (owner option B, 2026-12-11): job logs are public, so no balance or amount, no
+  # quantity, no entry or stop price, no symbol or side of an open position.
   docker inspect -f '{{.State.Running}}' dailybot-dashboard-1 2>/dev/null | grep -qx true || stop "dashboard container not running"
   out=$(timeout 90 docker exec -w /app dailybot-dashboard-1 node --input-type=module -e '
 import pg from "pg";
@@ -428,16 +430,14 @@ for (const key of ["A", "GC", "TS"]) {
     for (const v of all) { peak = Math.max(peak, v); if (peak > 0) mdd = Math.max(mdd, (peak - v) / peak); }
     const e = s.equity, st = s.stats;
     const margin = s.open.reduce((a, p) => a + (p.quantity * p.entryPrice) / (p.leverage || 1), 0);
-    const risk = s.open.reduce((a, p) => a + p.quantity * Math.abs(p.entryPrice - p.stop), 0);
+    // positions without a stop are counted separately ("without stop"), not as entry-to-zero risk
+    const risk = s.open.filter((p) => p.stop).reduce((a, p) => a + p.quantity * Math.abs(p.entryPrice - p.stop), 0);
+    const rel = (a, b) => (a === null || b === null || !b ? null : (a - b) / b);
+    const noStop = s.open.filter((p) => !p.stop).length;
     console.log(`${key} (${safe(s.mode)}): killSwitch=${s.killSwitch ? (s.killSwitch.on ? "ON" : "off") : "unknown"}`);
-    console.log(`  equity ${f(e.now)} | est. available ${f(e.now === null ? null : e.now - margin)} (equity - margin in use ${f(margin)}) | start ${f(e.start)}`);
-    console.log(`  PnL today ${f(e.now !== null && e.dayStart !== null ? e.now - e.dayStart : null)} | total ${f(e.now !== null && e.start !== null ? e.now - e.start : null)} | drawdown now ${pct(e.drawdownPct)} | max drawdown ${pct(all.length ? mdd : null)}`);
-    console.log(`  closed trades ${st.closedTrades} (${st.pendingPnl} pending) | win rate ${pct(st.winRate)} | profit factor ${f(st.profitFactor)} | net ${f(st.netPnl)}`);
-    console.log(`  open positions ${s.open.length} | total open risk ${f(risk)} (${e.now ? pct(risk / e.now) : "n/a"} of equity)`);
-    for (const p of s.open) {
-      const dist = Math.abs(p.entryPrice - p.stop);
-      console.log(`    ${safe(p.symbol)} ${safe(p.side)} qty ${f(p.quantity, 6)} entry ${f(p.entryPrice, 4)} stop ${f(p.stop, 4)} distance ${f(dist, 4)} (${pct(p.entryPrice ? dist / p.entryPrice : null)}) risk ${f(p.quantity * dist)}${p.stop ? "" : " NO STOP"}`);
-    }
+    console.log(`  PnL today ${pct(rel(e.now, e.dayStart))} | total ${pct(rel(e.now, e.start))} | drawdown now ${pct(e.drawdownPct)} | max drawdown ${pct(all.length ? mdd : null)}`);
+    console.log(`  closed trades ${st.closedTrades} (${st.pendingPnl} pending) | win rate ${pct(st.winRate)} | profit factor ${f(st.profitFactor)} | net ${pct(e.start ? st.netPnl / e.start : null)} of start`);
+    console.log(`  open positions ${s.open.length} | without stop ${noStop} | open risk (with stop) ${e.now ? pct(risk / e.now) : "n/a"} of equity | margin in use ${e.now ? pct(margin / e.now) : "n/a"} of equity`);
     ok++;
   } catch (err) { console.log(`${key}: check failed (${safe(err && err.name)})`); failed++; }
   finally { await pool.end().catch(() => {}); }
