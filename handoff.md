@@ -18,6 +18,7 @@ CONSTRAINTS (verbatim / binding):
 - Owner granted `mcp__hostinger__execute` (read-only VPS checks are fine; mutations still need per-action approval).
 
 ## Latest (2026-12-10 ~21:40 UTC)
+- 2026-12-11 owner decided the 5 multi-agent platform inputs (PROGRESS Decisions; research README). Research only; Stage 1 not started.
 - gc-health ~23:00 UTC: VERDICT OK (22:00 close confirmed for BTC and ETH, delay ~103 s, 2 decisions, kill switch off, 0 positions). +24 h check scheduled 2026-12-11 21:40 UTC; watch p95 delay vs 120 s.
 - gc-health merged to main a0ccae1 (owner approved); INSTALLED 21:55 UTC via ops-update run 48656593289 (owner-approved; OPS_VERSION 2 -> 3, all post-checks OK, previous files in /root/dailybot-ops-prev/20261210T215512Z). Next: run gc-health at +2 h / +24 h after 21:38 and report in Turkish.
 - GC PAPER DEPLOYED 21:38 UTC via vps-ops gc-deploy (a211a67; A/TS unchanged on 57591eb). Owner rule now: the agent executes all operations/deploys through the vps-ops channel; the owner only approves (message + GitHub run approval). Channel updates via `ops-update` (OPS_VERSION must increase), no more terminal installs. Rollback: gc-rollback. Next: read-only GC health op for candle_confirmations (+2 h/+24 h), weekly GC paper report; TS only after >=4 weeks and >=20 GC trades.

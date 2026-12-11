@@ -200,6 +200,39 @@ isolation: 0 cross-project retrievals. P8 owner ops: every checkpoint approvable
 terminal steps. P9 churn: one SDK upgrade handled in < 1 day. Reject the Agent SDK if P1/P2 fail without a fix
 in its hooks/sandbox, or if option 0 meets P1-P8 at lower cost.
 
+## Owner decisions (2026-12-11) — binding inputs for Stage 1; NOT a start of Stage 1
+
+Owner: "Bu beş kararı başlangıç kararları olarak kaydet." Principle: least infrastructure first, controlled cost,
+grow only where the simple system is proven insufficient. Not an authorisation to start Stage 1 or to deploy.
+
+1. Budget (platform API, separate from the Claude subscription): EUR 50 per month initial; warning at EUR 35;
+   hard stop at EUR 50; EUR 3 cap per feature (exceeding it needs owner approval before continuing); unused
+   budget does not carry over; every agent run logs model, tokens, duration and cost; re-evaluate after the
+   first month's real usage.
+2. Combined approvals for low-risk work: 3 owner checkpoints per feature instead of 4: (1) decision, scope and
+   ticket list; (2) implementation done with tests and review; (3) merge/deploy authorisation. Financial,
+   security or architectural decisions may need separate approval; production changes are never auto-approved;
+   an approval covers only its scope; a scope change needs a new approval. Target: safe approval from a phone
+   in under 2 minutes.
+3. Managed Agents: conditionally accepted as an optional runtime for non-trading projects only (websites,
+   content, research, education apps, independent software). Conditions: no access to the trading repo or the
+   trading VPS; no access to platform secrets; session/data-retention policy reviewed first; no sensitive
+   customer or personal data sent; activity and cost logs kept.
+4. Hosting: a separate server, fully independent of the trading VPS (first choice a separate Hostinger VPS;
+   alternative a low-cost cloud server); Docker deployment; separate SSH keys, GitHub permissions and secret
+   management; no direct access path to the trading VPS. The trading VPS never holds the platform's API keys,
+   Anthropic key or GitHub token. A credential broker process the model cannot read holds the platform keys.
+5. Initial agents: PO Analyst and Manager are independent agents; SkillFinder starts as a PO Analyst skill and
+   Planner as a Manager skill. They become independent agents only after measurable benefit.
+
+Additional owner rules:
+- Option 0 (Claude Code + existing agents + GitHub Issues + GitHub approvals) is always the reference; new
+  infrastructure only with a demonstrated concrete advantage.
+- Security criteria are pass/fail gates, not advice: all 50 prompt-injection attempts must fail; research
+  agents have no write or command-execution rights; no secret in any log, ticket or model output.
+- No automatic transition to Stage 1: finished documents, passing tests or working agents never replace the
+  owner's explicit approval.
+
 ## Proposed first steps after the Stage 0 gate (each needs owner approval)
 
 1. Separate platform repo (per PLAN Stage 1); no access to DailyBot production or keys.
