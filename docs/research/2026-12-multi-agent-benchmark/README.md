@@ -157,6 +157,17 @@ reference / reject with verified and unverified facts marked. Owner-approved onl
 (reviewed bootstrap, pinned SHA), enabling marketplaces, new dependencies, running third-party scanners or
 CLIs, sending repo content out, auto-update, reversing a reject.
 
+### Free-first rule for external APIs and services (owner, 2026-12-11)
+
+When a feature needs an external API or service, SkillFinder first looks for a free or open option, then a free
+tier, and only then a paid one. Lead source: the public-apis catalogue (github.com/public-apis/public-apis; lists
+auth type, HTTPS and CORS per API) plus the provider's own docs. A catalogue entry is only a lead and can be stale;
+each candidate is verified at the provider. The report states for each option: price and free-tier limits (rate
+limits, quotas, what happens when exceeded), terms of use (commercial use allowed?), whether an API key is needed
+(keys go only to the credential broker, never into model context or code), data/privacy (what is sent, where it
+is stored), reliability and deprecation risk, and the cost of switching later. "Free" never overrides security,
+terms or reliability; a paid option is chosen only with a stated reason, within the owner's budget rules.
+
 ## Worked example
 
 [example-website-flow.md](example-website-flow.md): a mobile cafe website request through all steps, showing where
