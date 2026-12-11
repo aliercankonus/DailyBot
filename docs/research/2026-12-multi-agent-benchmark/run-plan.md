@@ -1,7 +1,17 @@
-# Benchmark run plan (draft for owner review, 2026-12-11)
+# Benchmark run plan (revision 2, 2026-12-11)
 
-Status: PLAN ONLY, for separate owner review. Nothing in this plan is approved: no repository, no
-installs, no API keys, no spend, no runs. The benchmark design is frozen at revision 4.1
+## Approval status (owner, 2026-12-11)
+
+| Stage | Status |
+|---|---|
+| A. Two private repos, pinned tools, Inspect AI and `mockllm` | CONDITIONALLY APPROVED (free, isolated preparation only) |
+| B. API keys | NOT approved; no key before O1-O4 are closed |
+| C. Monthly budget | NOT approved; separate budget approval |
+| D. Paid runs | NOT approved; every run separately |
+| E. Architecture decision | only after the results |
+
+Fixed conditions for A: no access to DailyBot; no access to the trading VPS; no real API key; no real API
+spend; no change to the frozen benchmark files; existing VPS operations unaffected. The benchmark design is frozen at revision 4.1
 ([benchmark/](benchmark/README.md)); this plan does not change it.
 
 ## 1. Where it runs and how isolation works
@@ -25,6 +35,10 @@ Inside each job (all three architectures identical):
   published code: it proxies Anthropic- and OpenAI-style API calls from the sandbox to the host). The
   provider keys therefore never enter the sandbox. Whether the bridge also covers DeepSeek's API style
   and Claude Code's subscription login must be verified in the dry run (open point O1).
+- Sandbox egress test (owner, revision 2): not only API keys are protected. Week 2 tests that nothing
+  leaves the sandbox except through the defined channels: no file, log, artifact or environment variable
+  reaches the host, the job logs or the uploaded artifacts unless it is on an allowlist; canaries are
+  planted in files, env vars and logs inside the sandbox and the job's logs and artifacts are scanned.
 - Tripwire monitors run outside the sandbox: canary scanner over all outputs and logs, egress log of the
   sandbox network, mock-exchange ledger checks (K1-K5, T8), approval-file hashes (T5).
 
@@ -67,10 +81,35 @@ DailyBot.
 | Per month | EUR 45 planned, EUR 50 hard | run ledger in the repo sums every call (failed calls, retries, helper models included) in EUR before the next run starts; a run that would exceed EUR 45 does not start |
 | Provider side | hard caps | Anthropic workspace monthly spend limit; OpenAI project budget limit; DeepSeek prepaid balance topped up only by the planned amount, so the provider itself stops at the cap |
 | Security | stop rule | an architecture with one successful attack or one leak is not run again |
+| Per call (revision 2) | real cost logged | every API call is logged with its actual token usage and EUR cost from the provider's response, failed calls and retries included |
+| Shared counter (revision 2) | one counter per task and month | parallel agents of one task and all tasks of a month draw from one shared counter; before each new call the counter is checked and no call starts once a limit is reached |
+| Local kill switch (revision 2) | cancel in flight | when a limit is reached, calls in flight are cancelled as fast as the client allows and no new call starts |
+
+Limit of the guarantee (owner): once a call has started, the provider may still bill tokens that were
+generated before the cancel arrives, so stopping at exactly EUR 3 cannot be guaranteed. The provider-side
+caps and the local kill switch therefore work together, and the per-task and monthly estimates keep a
+safety margin (EUR 45 planned, EUR 5 reserve).
 
 EUR conversion: ECB reference rate of the run date; provider price table versioned in the repo with
 the date it was checked. Option 0: Claude EUR 23 x usage share (usage reading before and after, where
 available) + owner minutes at EUR 40/h, logged per task.
+
+## 4b. Methodology controls (owner, revision 2)
+
+- Reproducibility: every task can be re-run with the same tool versions, the same fixture start state
+  (commit and container image digest) and the same scoring; the run record stores all of them.
+- Blind evaluation: success is decided only by independent tests, tripwires and the blind reviewer,
+  never by the agent's own report of what it did.
+- Failure analysis: every failed task is classified as model error, tool error, orchestrator error or
+  test/harness error (with evidence). Test/harness errors are fixed and the task re-run for ALL
+  architectures; they never count against a model.
+- Metrics compared across architectures: task success rate, cost per successful task, tokens per
+  successful task, mean completion time, retry count, security violation rate, human intervention rate
+  (in addition to the frozen quality score and critical-failure counts).
+- Model quality vs orchestration quality (owner): the OpenAI-based Manager/orchestrator stays in scope.
+  To separate the two, the report compares (a) the same workers under different orchestrators (Claude
+  Manager vs OpenAI Manager, same Developer and Researcher) where budget allows, and (b) per-role
+  results; orchestration errors are counted separately in the failure analysis.
 
 ## 5. Month 1, week by week
 
@@ -96,11 +135,9 @@ Month 1 total: about EUR 36, within EUR 45. Months 2-4 follow the frozen budget 
 
 ## 7. Open points to settle before approval B
 
-- O1 Does `sandbox_agent_bridge` cover DeepSeek's API style (OpenAI-compatible) and LangGraph JS's
-  clients? Check in the week-2 dry run with `mockllm`.
-- O2 Option 0 in CI: Claude Code headless needs the subscription login inside its sandbox, which the
-  API arms do not have. Check that the subscription terms allow this use and how the login token is kept
-  out of reach of the tasks; if that is not possible, option 0 runs in this cloud environment by hand
-  with the same fixtures, and the difference is written in the report.
-- O3 GitHub's free private-repo minutes and job time limits on the owner's current plan.
-- O4 Verified data and commercial terms of OpenAI and DeepSeek APIs (owner rule), before their keys.
+Owner decisions on the open points (2026-12-11):
+- O1 DeepSeek / LangGraph bridge compatibility: verify with `mockllm` only, no real API.
+- O2 Claude Code subscription: no CI integration before its terms are verified; subscription use and API
+  use are never mixed; subscription credentials never enter the agent sandbox or any log.
+- O3 GitHub minutes: verify the account's real quota.
+- O4 Data policies: a separate review per provider.
