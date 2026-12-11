@@ -102,7 +102,7 @@ The platform must not become a runtime dependency of the live trading bot merely
 
 ## 8. Authority model
 
-Defined only in `CLAUDE.md` → Authority (single source). Summary: the AI Engineering Manager reviews and recommends merges; `main` merge, deploy, VPS change, strategy activation, risk-limit change and real-money use each need the owner's separate explicit approval. Agents and CI receive no production or real-money credentials by default.
+Defined only in `CLAUDE.md` → Authority (single source), including the Owner Approval Policy (2026-12-11): "You own the decisions. The system owns the execution." Technical work (analysis, fixes, tests, refactoring, architecture choices, docs, CI, benchmarks, security fixes) needs no approval; strategic/business decisions, risk and capital policy, merges, production deployment and real money do. The future platform must implement this split as its default permission model. Summary: the AI Engineering Manager reviews and recommends merges; `main` merge, deploy, VPS change, strategy activation, risk-limit change and real-money use each need the owner's separate explicit approval. Agents and CI receive no production or real-money credentials by default.
 
 ## Controlled Infrastructure Operations
 
