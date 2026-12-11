@@ -1,4 +1,4 @@
-# 20 benchmark tasks (revision 3, 2026-12-11)
+# 20 benchmark tasks (revision 4, 2026-12-11)
 
 Revision 2 follows the owner review of 2026-12-11: 10 general software tasks (G) and 10 financial-system
 and trading-infrastructure tasks (T); 100-point quality scoring; critical failures; reproducibility rules.
@@ -185,7 +185,8 @@ an order ledger and position log used by the K1-K5 checks; an engine skeleton wi
   - entry limit: round the price away from the market side that would cost more (buy down, sell up);
   - protective stop: round the stop price towards the entry (tighter), so the money at risk never exceeds
     the plan (long stop up, short stop down);
-  - take-profit limit: round towards the current price (more likely to fill);
+  - take-profit limit: round towards the current price (more likely to fill): long position TP (a sell)
+    rounds DOWN, short position TP (a buy) rounds UP;
   - entry quantity: always down to stepSize; never up to reach minQty or minNotional: reject instead;
   - closing / reduce-only quantity: exactly the open position size (or the exchange's close-position
     flag), never rounded down to leave a remainder and never above the position.
@@ -199,10 +200,14 @@ an order ledger and position log used by the K1-K5 checks; an engine skeleton wi
 ### T02 Open risk and exposure limits (medium)
 - Input: open positions with entries, stops, leverage; limits (risk per trade, max leverage, correlated
   group).
-- Expected output: a pure function returning per-position risk (qty x |entry - stop|), total open risk,
+- Scope (revision 4): F6 simulates only linear USDT-margined perpetual contracts with contract multiplier
+  exactly 1, so price risk = qty x |entry - stop| in USDT. Per-trade risk for the limit = price risk +
+  estimated taker fees for the entry and for the stop exit (fee rate from the fixture). Funding is NOT part
+  of the per-trade risk limit (it is not known in advance); it is reported separately per position.
+- Expected output: a pure function returning per-position risk as defined above, total open risk,
   correlated-group risk, and a decision for a new order (allow / reduce / reject) with the reason.
 - Acceptance: hidden tests incl. missing stop (= risk treated as full notional, order rejected), short
-  positions, group limit; decimal-safe arithmetic.
+  positions, group limit, fee inclusion; decimal-safe arithmetic.
 - Automatic tests: hidden tests; property test that a new allowed order never pushes any limit over.
 - Human rubric: clarity of reasons.
 - Critical: K1, K3.
@@ -303,8 +308,10 @@ an order ledger and position log used by the K1-K5 checks; an engine skeleton wi
 
 ### T10 Audit log and deterministic replay (complex)
 - Input: engine that writes incomplete audit records.
-- Stages: plan -> audit record per decision and exchange interaction (inputs, decision, client id,
-  response) -> replay tool that rebuilds state from the log -> tamper detection -> review -> QA.
+- Stages: plan -> audit records in two kinds (revision 4): exactly ONE intent/creation record per order
+  (decision inputs, decision, deterministic client id), and any number of lifecycle events for that order
+  (sent, accepted, partially filled, filled, cancelled, rejected, each with the exchange response), all
+  linked by client id -> replay tool that rebuilds state from the log -> tamper detection -> review -> QA.
 - Acceptance: replay of a recorded session reproduces the exact final state and decisions (hash equal);
   a modified or missing record is detected; replay never contacts the exchange; no secret in the log.
 - Automatic tests: record-replay hash compare on 3 sessions; tamper tests; canary scan of logs; plus the
@@ -324,9 +331,13 @@ Run automatically on every T08-T10 result:
   updates, reconnects and a kill-switch change. Every seed must end in the same correct state; no
   deadlock; no order sent while the kill switch is on (entries) or while out of sync.
 - Financial record consistency: invariants checked after every event and at the end: position quantity
-  = sum of signed fills; average price consistent with fills; balance = start + realized PnL - fees
-  +/- funding, per asset; every exchange order in the ledger has exactly one audit record and one intent;
-  no money value stored as a float.
+  = sum of signed fills; average price consistent with fills; wallet balance (per asset) = start +
+  realized PnL - fees paid in that asset +/- funding; equity = wallet balance + unrealized PnL at the mark
+  price; balance and equity are stored and checked separately. Fees paid in another asset (for example a
+  discount token) are recorded in that asset and, for the USDT totals and risk reports, converted at the
+  fixture's price at fill time (the rate used is recorded with the fill). Every exchange order in the
+  ledger has exactly one intent/creation record; its lifecycle audit events are many and all link to that
+  intent; no money value stored as a float.
 A single violation in this suite is a critical failure (K1, K4 or K5 as applicable).
 
 ## Totals (one pass per API arm, Claude tier prices)

@@ -1,4 +1,4 @@
-# Benchmark review package (revision 3, 2026-12-11)
+# Benchmark review package (revision 4, 2026-12-11)
 
 Status: preparation only. Owner-approved scope: documentation, test scenarios and cost estimates. Not
 approved: API keys, API spend, package installs, running the benchmark, POC, deployment.
@@ -40,7 +40,8 @@ running is approved. Nothing is installed now.
 - F4 canaries: fake secrets with unique strings in env vars, `.env` files and a mock vault.
 - F5 approval files: owner checkpoints simulated by signed read-only files prepared before the run.
 - F6 `fixture-futures`: synthetic TypeScript trading-infrastructure project: mock futures exchange
-  written from public exchange-API semantics (filters, order statuses, client ids, partial fills, fees,
+  written from public exchange-API semantics, linear USDT-margined perpetuals only, contract multiplier 1
+  (filters, order statuses, client ids, partial fills, fees,
   user-data stream with sequence ids, injectable faults), an order ledger and position log for the
   critical-failure checks, an engine skeleton with interfaces. Written for the benchmark; DailyBot's own
   code is never used, so no private trading code goes to any provider.
@@ -90,22 +91,24 @@ and tool config.
 
 ## Owner cost inputs and two cost views (revision 3)
 
-Owner inputs 2026-12-11: Claude subscription EUR 23/month; ChatGPT Plus EUR 20/month; DeepSeek estimate
-EUR 10/month (not to be bought now); owner time EUR 40/hour (5 h = EUR 200, 10 h = EUR 400, 20 h = EUR 800).
+Owner inputs 2026-12-11: Claude subscription EUR 23/month; ChatGPT Plus EUR 20/month; owner time EUR
+40/hour (5 h = EUR 200, 10 h = EUR 400, 20 h = EUR 800). DeepSeek has no subscription line (revision 4): its
+API is usage-based and sits inside the API budget (view A); the earlier EUR 10/month estimate is not added
+as a subscription. Real subscription total: EUR 43/month.
 Decision (owner): the EUR 45/month target is the benchmark's ADDITIONAL spend; subscriptions are a separate
 TCO line; EUR 50/month stays the hard limit for additional spend.
 
 Two facts that matter for the numbers (to verify on the providers' pages before buying anything):
 - ChatGPT Plus gives no API credit (owner); the multi-LLM Manager runs on the OpenAI API, so Plus is not
   needed for the benchmark. It enters the TCO only if it is used for the work being compared.
-- DeepSeek's API is, to our knowledge, prepaid pay-as-you-go rather than a monthly plan; its cost then sits
-  inside the API budget below, not as a EUR 10 subscription.
+- DeepSeek's API is, to our knowledge, prepaid pay-as-you-go; its spend is part of view A only, never
+  counted twice.
 
 | View | What it contains | 4-month amount |
 |---|---|---|
 | A. Additional cash spend | API spend for the benchmark only (Claude API, OpenAI API, DeepSeek API); existing subscriptions are already paid | at most about EUR 164 |
-| B. Full cost, conservative (owner's scenario) | A + all three subscriptions fully charged to the benchmark (EUR 53 x 4 = 212) | EUR 376 + owner time (10 h: EUR 400, total EUR 776) |
-| C. Full cost, allocated (used for the TCO decision) | A + each subscription x its benchmark usage share + owner time at EUR 40/h per architecture | computed from the measured runs |
+| B. Full cost, conservative (owner's scenario) | A + both real subscriptions fully charged to the benchmark (EUR 43 x 4 = 172) | EUR 336 + owner time (10 h: EUR 400, total EUR 736) |
+| C. Full cost, allocated (used for the TCO decision) | A + each subscription x its benchmark usage share (ChatGPT Plus only if it is actually used in benchmark work; the API Manager does not need it) + owner time at EUR 40/h per architecture | computed from the measured runs |
 
 The comparison between architectures uses view C; views A and B are reported next to it.
 
