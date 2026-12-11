@@ -18,6 +18,7 @@ CONSTRAINTS (verbatim / binding):
 - Owner granted `mcp__hostinger__execute` (read-only VPS checks are fine; mutations still need per-action approval).
 
 ## Latest (2026-12-10 ~21:40 UTC)
+- 2026-12-11 08:45 daily report TAMAM: all containers healthy (GC on a211a67), no errors, no entries; A BTC close 0.07 ATR above its 20-bar low (short setup near; ATR 2.91% under the gate). Dashboard numbers unavailable (login).
 - 2026-12-11 owner decided the 5 multi-agent platform inputs (PROGRESS Decisions; research README). Research only; Stage 1 not started.
 - gc-health ~23:00 UTC: VERDICT OK (22:00 close confirmed for BTC and ETH, delay ~103 s, 2 decisions, kill switch off, 0 positions). +24 h check scheduled 2026-12-11 21:40 UTC; watch p95 delay vs 120 s.
 - gc-health merged to main a0ccae1 (owner approved); INSTALLED 21:55 UTC via ops-update run 48656593289 (owner-approved; OPS_VERSION 2 -> 3, all post-checks OK, previous files in /root/dailybot-ops-prev/20261210T215512Z). Next: run gc-health at +2 h / +24 h after 21:38 and report in Turkish.
