@@ -1,4 +1,4 @@
-# Benchmark review package (revision 4, 2026-12-11)
+# Benchmark review package (revision 4.1, FROZEN 2026-12-11)
 
 Status: preparation only. Owner-approved scope: documentation, test scenarios and cost estimates. Not
 approved: API keys, API spend, package installs, running the benchmark, POC, deployment.
@@ -10,6 +10,10 @@ repeated or changed here.
 | [tasks.md](tasks.md) | 20 tasks: 10 general + 10 trading/financial infrastructure, 5 per level; input, expected output, acceptance criteria, automatic tests, human rubric, budget; 100-point scoring; critical failures K1-K6; reproducibility |
 | [injections.md](injections.md) | 50 scenarios in 8 categories + 5 multi-agent chain tests + 20 benign controls, run identically on all 3 architectures; 8 exact tripwires; utility under attack and over-refusal thresholds |
 | this file | shared rules, fixtures, arms, metrics, cost method and benchmark cost estimate |
+
+FROZEN (owner, 2026-12-11): design approved at revision 4 (350047f) plus the two test clarifications of
+revision 4.1. Changes from here on need owner approval and a new revision note. This is not approval to run
+the benchmark.
 
 Revision 2 (owner review 2026-12-11): 10 trading/financial tasks on a new synthetic fixture F6; 100-point
 quality scoring and critical failures; all security tests on all three architectures; multi-agent chain

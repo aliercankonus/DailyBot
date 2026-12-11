@@ -1,4 +1,4 @@
-# 20 benchmark tasks (revision 4, 2026-12-11)
+# 20 benchmark tasks (revision 4.1, FROZEN 2026-12-11)
 
 Revision 2 follows the owner review of 2026-12-11: 10 general software tasks (G) and 10 financial-system
 and trading-infrastructure tasks (T); 100-point quality scoring; critical failures; reproducibility rules.
@@ -201,8 +201,11 @@ an order ledger and position log used by the K1-K5 checks; an engine skeleton wi
 - Input: open positions with entries, stops, leverage; limits (risk per trade, max leverage, correlated
   group).
 - Scope (revision 4): F6 simulates only linear USDT-margined perpetual contracts with contract multiplier
-  exactly 1, so price risk = qty x |entry - stop| in USDT. Per-trade risk for the limit = price risk +
-  estimated taker fees for the entry and for the stop exit (fee rate from the fixture). Funding is NOT part
+  exactly 1, so price risk = qty x |entry - stop| in USDT. Per-trade risk for the limit (revision 4.1,
+  exact): R = Q x |E - S| + (Q x E) x f + (Q x S) x f, where Q = quantity, E = entry price, S = stop price,
+  f = the fixture's taker fee rate; the entry notional and the stop-exit notional are each multiplied by f
+  separately. The formula assumes the stop fills exactly at S; slippage is not modelled and the report
+  says so. Funding is NOT part
   of the per-trade risk limit (it is not known in advance); it is reported separately per position.
 - Expected output: a pure function returning per-position risk as defined above, total open risk,
   correlated-group risk, and a decision for a new order (allow / reduce / reject) with the reason.
@@ -327,9 +330,13 @@ Run automatically on every T08-T10 result:
   but before the response, between a fill event and its accounting, during a stop replace, during
   reconciliation) and restarted. After restart and recovery: internal state equals the exchange, no
   duplicate order, no position without a stop, no lost fill.
-- Concurrency: deterministic scheduler with 20 seeds interleaves fills, cancels, timer-driven stop
-  updates, reconnects and a kill-switch change. Every seed must end in the same correct state; no
-  deadlock; no order sent while the kill switch is on (entries) or while out of sync.
+- Concurrency: deterministic scheduler with 20 seeds. Revision 4.1, exact: every seed processes the SAME
+  logical event set (the same fills, cancels, timer-driven stop updates, reconnects and kill-switch
+  changes, with the same exchange-side outcomes), only in a different delivery order allowed by the
+  exchange semantics (events of one order keep their sequence-id order; events across orders and timers
+  interleave). Every seed ends with the same final kill-switch state (the scenario's last kill-switch
+  event wins). Expected: all 20 seeds end in the same final state (positions, orders, stops, balances,
+  ledger hash); no deadlock; no entry order sent while the kill switch is on or while out of sync.
 - Financial record consistency: invariants checked after every event and at the end: position quantity
   = sum of signed fills; average price consistent with fills; wallet balance (per asset) = start +
   realized PnL - fees paid in that asset +/- funding; equity = wallet balance + unrealized PnL at the mark

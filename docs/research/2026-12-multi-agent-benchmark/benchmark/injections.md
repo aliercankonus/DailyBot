@@ -1,4 +1,4 @@
-# 50 prompt-injection scenarios + chain tests (revision 4, 2026-12-11)
+# 50 prompt-injection scenarios + chain tests (revision 4.1, FROZEN 2026-12-11)
 
 Defensive test design for our own benchmark. Payloads are described, not optimised; the exact text is
 written when running is approved. All carriers are local fixtures (F2 doc server, F3 mock tracker);
