@@ -1185,14 +1185,17 @@ describe.each([[WF], [WFR]])("workflow script %s: retries only failed connection
     const d = mkdtempSync(join(tmpdir(), "wf-"));
     const bin = join(d, "bin"); mkdirSync(bin);
     // Each ssh call takes the next line of the plan: "ok", "timeout", "refused", "hostkey", "remote1".
+    // Real OpenSSH ends its stderr messages with CRLF (seen on run 48881669122: one timeout, no retry);
+    // "timeout"/"refused" reproduce that, "timeoutlf" is the plain-LF form.
     writeFileSync(join(d, "plan"), sshPlan.join("\n") + "\n");
     writeFileSync(join(bin, "ssh"), `#!/usr/bin/env bash
 echo "ssh \${@: -1}" >> "${d}/calls"
 step=$(head -n 1 "${d}/plan"); sed -i 1d "${d}/plan"
 case "$step" in
   ok) echo "RESULT: fine"; exit 0;;
-  timeout) echo "ssh: connect to host 203.0.113.9 port 22: Connection timed out" >&2; exit 255;;
-  refused) echo "ssh: connect to host 203.0.113.9 port 22: Connection refused" >&2; exit 255;;
+  timeout) printf 'ssh: connect to host 203.0.113.9 port 22: Connection timed out\\r\\n' >&2; exit 255;;
+  refused) printf 'ssh: connect to host 203.0.113.9 port 22: Connection refused\\r\\n' >&2; exit 255;;
+  timeoutlf) echo "ssh: connect to host 203.0.113.9 port 22: Connection timed out" >&2; exit 255;;
   hostkey) echo "Host key verification failed." >&2; exit 255;;
   dropped) echo "Connection to 203.0.113.9 closed by remote host." >&2; exit 255;;
   remote1) echo "RESULT: STOPPED: x"; exit 1;;
@@ -1216,6 +1219,10 @@ exit 9
     expect(r.status).toBe(0); expect(r.ssh).toBe(3);
     expect(r.calls).toMatch(/sleep 30\n[\s\S]*sleep 60\n/);
     expect(r.out).toContain("nothing ran on the VPS");
+  });
+  it("plain-LF timeout is retried too", () => {
+    const r = runWf(["timeoutlf", "ok"]);
+    expect(r.status).toBe(0); expect(r.ssh).toBe(2);
   });
   it("gives up after 4 failed connections", () => {
     const r = runWf(["timeout", "timeout", "timeout", "timeout", "ok"]);

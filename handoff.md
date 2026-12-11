@@ -18,6 +18,7 @@ CONSTRAINTS (verbatim / binding):
 - Owner granted `mcp__hostinger__execute` (read-only VPS checks are fine; mutations still need per-action approval).
 
 ## Latest (2026-12-10 ~21:40 UTC)
+- 2026-12-11 22:15 GC +24 h: system health OK via Hostinger read (a211a67 engine-st/api-st/dashboard Up 24 h healthy, 0 restarts; A/TS 57591eb Up 5 d; backup Up 27 h healthy; no engine warn/error in last ~5 h). gc-health run 48881669122 (owner-approved) FAILED before reaching the VPS: one ssh timeout and NO retry, because OpenSSH ends stderr lines with CRLF and the retry regex's `$` never matched. Fix on branch (tr -d '\r' in vps-ops.yml and vps-read.yml, stub ssh now emits CRLF; old code fails 4 tests). Needs owner MERGE approval (workflow change). gc-health re-dispatched as run 48887135300, awaiting owner GitHub approval; CANDLE_* / p50-p95 / positions part of the report still open. Install (OPS_VERSION 3 -> 5) still pending owner approval.
 - 2026-12-11 08:45 daily report TAMAM: all containers healthy (GC on a211a67), no errors, no entries; A BTC close 0.07 ATR above its 20-bar low (short setup near; ATR 2.91% under the gate). Dashboard numbers unavailable (login).
 - 2026-12-11 owner decided the 5 multi-agent platform inputs (PROGRESS Decisions; research README). Research only; Stage 1 not started.
 - gc-health ~23:00 UTC: VERDICT OK (22:00 close confirmed for BTC and ETH, delay ~103 s, 2 decisions, kill switch off, 0 positions). +24 h check scheduled 2026-12-11 21:40 UTC; watch p95 delay vs 120 s.
