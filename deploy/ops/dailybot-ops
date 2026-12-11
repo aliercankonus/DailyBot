@@ -22,7 +22,7 @@ OLD_COMPOSE_SHA=bdf76727f7a75ea338c710ffda42aad1d95db11872533088ce114f98459c4037
 SBIN=/usr/local/sbin; SUDOD=/etc/sudoers.d; PREV=/root/dailybot-ops-prev   # ops-update targets
 OWN=(-o root -g root)
 LOGF=/var/log/dailybot-ops-last.log      # full output of the last mutating run (survives a disconnect)
-OPS_VERSION=5                            # ops-update refuses a runner whose OPS_VERSION is not higher
+OPS_VERSION=6                            # ops-update refuses a runner whose OPS_VERSION is not higher
 # Test hook only: sudo env_reset (and sudoers !setenv) drop OPS_TEST and OPS_* in production.
 if [ "${OPS_TEST:-}" = 1 ]; then
   PATH=$OPS_PATH; DIR=$OPS_DIR; SECRETS=$OPS_SECRETS; AUDIT=$OPS_AUDIT; LOCK=$OPS_LOCK; WAIT_S=$OPS_WAIT_S; PROJ=$OPS_PROJ; BK=$OPS_BK; CLOCK=$OPS_CLOCK; OLD_COMPOSE_SHA=$OPS_OLD_COMPOSE_SHA
@@ -230,6 +230,11 @@ gc-deploy|gc-rollback)
   # other container must stay identical (id, image, state, start time, restarts) or it STOPs.
   # gc-rollback restores the kept copies and recreates the same four services on 57591eb.
   GC_TAG=a211a6788f75cca272ccfddf47210d239b3208e2
+  # One pinned step after GC_TAG (added 2026-12-11, OPS_VERSION 6): main 5f10001, candle-aligned ticks.
+  # Same compose file (no diff in docker-compose.vps.yml or src/db between the two commits), so the step
+  # changes only the GC_IMAGE_TAG line. gc-deploy moves ONE step forward along GC_TAG -> NEXT_TAG;
+  # gc-rollback moves ONE step back (NEXT_TAG -> GC_TAG, then GC_TAG -> 57591eb as before).
+  NEXT_TAG=5f100012ed971e0918faa3b099ec64726d51346a
   GC_COMPOSE_SHA=5d63acee7f7d6e5373439b6a1c5f2e2813314fe07ba74c001a73c11c51c57187
   OLD_TAG=57591ebd940b0f2bd24e06b3abda80963b2af68b
   SVCS=(migrate engine-st api-st dashboard)
@@ -276,6 +281,53 @@ gc-deploy|gc-rollback)
   itag=$(envval IMAGE_TAG); gtag=$(envval GC_IMAGE_TAG)
   [ "$itag" = "$OLD_TAG" ] || stop "IMAGE_TAG is not the reviewed 57591eb value; nothing changed"
   read -r hh mm <<<"$CLOCK"; hh=$((10#$hh)); mm=$((10#$mm))
+  gc_tag_step() { # GC_IMAGE_TAG $1 -> $2 with the same compose; only the four GC services are recreated
+    local from=$1 to=$2 fwd=yes hint="run gc-rollback (one step back)" n_gc d
+    [ "$OP" = gc-rollback ] && { fwd=no; hint=".env already says ${to:0:7}: a re-run of gc-rollback goes on to 57591eb, gc-deploy retries the step to ${from:0:7}"; }
+    if [ "$fwd" = yes ]; then
+      if [ "$mm" -ge 55 ] || [ "$mm" -lt 3 ]; then stop "too close to an hourly close (UTC minute $mm); run again at minute 03-54"; fi
+      if { [ "$hh" -eq 1 ] && [ "$mm" -ge 45 ]; } || [ "$hh" -eq 2 ]; then stop "inside the daily backup window (01:45-03:00 UTC); nothing changed"; fi
+    fi
+    for a in A:dailybot-api-1 GC:dailybot-api-st-1 TS:dailybot-api-gls-1; do say "before: ${a%%:*} api: $(api_sum "${a#*:}")"; done
+    if [ "$fwd" = yes ]; then case "$(api_sum dailybot-api-st-1)" in mode=*) ;; *) stop "GC api check failed before the update; nothing changed";; esac; fi
+    trap 'rm -f "$EF.new"' EXIT
+    esha=$(sha256sum "$EF" | cut -d' ' -f1)
+    n_gc=$(grep -c '^GC_IMAGE_TAG=' "$EF" || true)
+    [ "$n_gc" -eq 1 ] && [ "$(grep -cx "GC_IMAGE_TAG=$from" "$EF" || true)" -eq 1 ] || stop "expected exactly one line GC_IMAGE_TAG=${from:0:7} in .env; nothing changed"
+    cp -p "$EF" "$EF.new"; sed "s/^GC_IMAGE_TAG=$from\$/GC_IMAGE_TAG=$to/" "$EF" >"$EF.new"
+    [ "$(grep -cx "GC_IMAGE_TAG=$to" "$EF.new" || true)" -eq 1 ] && [ "$(wc -l <"$EF.new")" -eq "$(wc -l <"$EF")" ] \
+      && [ "$( (diff "$EF" "$EF.new" || true) | grep -c '^[<>]')" -eq 2 ] || stop "rebuilt .env failed its checks; nothing changed"
+    dc --env-file .env.new config -q 2>&1 | redact || stop "compose does not validate with the new GC_IMAGE_TAG; nothing changed"
+    mkdir -p "$BK"; chmod 700 "$BK"; d=$(mktemp -d "$BK/tag-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX"); cp -p "$EF" "$d/"
+    say "kept a copy of the live .env in $d"
+    before=$(snapall)
+    if [ "$fwd" = yes ]; then dc --env-file .env.new pull -q "${SVCS[@]}" 2>&1 | redact || stop "image pull failed; live files unchanged"; fi
+    [ "$(sha256sum "$EF" | cut -d' ' -f1)" = "$esha" ] && [ "$(sha256sum "$CF" | cut -d' ' -f1)" = "$GC_COMPOSE_SHA" ] \
+      || stop "live .env or compose changed during the update; nothing switched"
+    mv "$EF.new" "$EF"
+    say "GC_IMAGE_TAG ${from:0:7} -> ${to:0:7} in .env (compose unchanged)"
+    gc_up || stop "docker compose up failed (output above); $hint"
+    wait_gc || { gcstate; stop "GC services not healthy within ${WAIT_S}s; $hint"; }
+    after=$(snapall)
+    if [ "$(others <<<"$before")" != "$(others <<<"$after")" ]; then
+      diff <(others <<<"$before") <(others <<<"$after") | redact || true
+      stop "OTHER CONTAINERS CHANGED (see diff); $hint"
+    fi
+    say "other containers unchanged ($(others <<<"$after" | grep -c . || true))"
+    for c in migrate engine-st api-st dashboard; do
+      img=$(docker inspect -f '{{.Config.Image}}' "dailybot-$c-1" 2>/dev/null || true)
+      [ "$img" = "ghcr.io/aliercankonus/dailybot:$to" ] || stop "dailybot-$c-1 runs $img, not ${to:0:7}; $hint"
+    done
+    gcstate
+    for a in A:dailybot-api-1 GC:dailybot-api-st-1 TS:dailybot-api-gls-1; do say "after: ${a%%:*} api: $(api_sum "${a#*:}")"; done
+    if [ "$fwd" = yes ]; then say "RESULT: GC UPDATED ${from:0:7} -> ${to:0:7}; A, TS and all other containers unchanged"
+    else say "RESULT: GC STEPPED BACK ${from:0:7} -> ${to:0:7}; A, TS and all other containers unchanged"; fi
+    audit "tag step ${from:0:7} -> ${to:0:7}"; exit 0; }
+  if [ "$cur" = "$GC_COMPOSE_SHA" ] && [ "$gtag" = "$NEXT_TAG" ]; then
+    if [ "$OP" = gc-deploy ]; then gcstate; say "RESULT: ALREADY DEPLOYED (GC_IMAGE_TAG is ${NEXT_TAG:0:7}); nothing changed"; audit "already deployed ${NEXT_TAG:0:7}"; exit 0; fi
+    gc_tag_step "$NEXT_TAG" "$GC_TAG"
+  fi
+  if [ "$OP" = gc-deploy ] && [ "$cur" = "$GC_COMPOSE_SHA" ] && [ "$gtag" = "$GC_TAG" ]; then gc_tag_step "$GC_TAG" "$NEXT_TAG"; fi
 
   if [ "$OP" = gc-rollback ]; then
     L=$BK/latest
@@ -306,9 +358,6 @@ gc-deploy|gc-rollback)
     audit "rolled back"; exit 0
   fi
 
-  if [ "$cur" = "$GC_COMPOSE_SHA" ] && [ "$gtag" = "$GC_TAG" ]; then
-    gcstate; say "RESULT: ALREADY DEPLOYED (compose and GC_IMAGE_TAG are the target); nothing changed"; audit "already deployed"; exit 0
-  fi
   [ "$cur" = "$OLD_COMPOSE_SHA" ] || stop "live compose sha256 $cur is not the reviewed pre-deploy file; nothing changed"
   [ -z "$gtag" ] || stop "GC_IMAGE_TAG already set to another value; nothing changed"
   if [ "$mm" -ge 55 ] || [ "$mm" -lt 3 ]; then stop "too close to an hourly close (UTC minute $mm); run again at minute 03-54"; fi
