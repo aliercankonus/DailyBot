@@ -154,13 +154,21 @@ owner is involved only in decisions; routine read-only checks must not wait for 
   and percentages). `gc-precheck` and `compose-diff` stay on vps-ops: they are
   read-only too but show configuration, so they keep the per-run approval.
 - The limit is enforced ON THE VPS, not by the workflow: the read key is a separate key whose
-  authorized_keys line is `restrict,command="/usr/local/sbin/dailybot-ops-gate read"`; in read mode
-  the gate accepts only the three words and denies every other operation and every other gate
-  argument (tests). A leaked read key, or a changed workflow, can therefore run only these three
+  authorized_keys line is `restrict,command="/usr/local/sbin/dailybot-ops-gate-read"`, a SEPARATE
+  gate file that accepts only the three words and denies everything else (tests). Post-merge review
+  U1-01: the first version used an argument of the full gate (`dailybot-ops-gate read`); a rollback
+  of the full gate to an older, argument-blind version (ops-update restores old files on failure)
+  would then have given the read key every operation. With its own file the full gate is unchanged
+  from c0c72c1, ops-update never touches the read gate, and a missing read gate means the read key
+  runs nothing (fail-closed). A leaked read key, or a changed workflow, can therefore run only these three
   operations. Revoke: delete the `dailybot-ops-read` line in `/home/dailybot-ops/.ssh/authorized_keys`
   (root) and the GitHub environment.
 - Output: the same redacted output as before (container states, log levels/messages, GC health
   verdicts and counts). This repository is public, so Actions job logs are publicly readable.
+  Post-merge review: gc-health also prints mode, kill-switch on/off, the number of open positions
+  and of positions without a stop order, the engine image tag and per-symbol activity counts. No
+  prices, quantities or amounts. This matches what option B allows for account-summary (counts,
+  states, percentages); recorded as accepted with the owner's B decision.
 - The job runs only when started from `main` (`if: github.ref == 'refs/heads/main'`, review SEC-02),
   in addition to the environment's "main only" rule, which the owner sets in GitHub.
 - Accepted risk (review SEC-03): read operations take the same runner lock as changing ones, so a
@@ -174,9 +182,10 @@ Setup [owner approval: merge, then install]:
 1. [agent] branch: gate read mode, install.sh (second key), vps-read.yml, tests, security review.
    **[APPROVAL] merge to main.**
 2. **[APPROVAL] install** [owner, VPS terminal as root]: re-run install.sh at the new main commit as in
-   Setup step 2 below. It keeps the existing full key (the vps-ops secret stays valid), adds the read
-   key, and runs a read-mode deny test. It also installs the new gate (the runner is unchanged, so
-   ops-update cannot do this step). Expect `read-mode deny test OK` and `RESULT: INSTALL OK`.
+   Setup step 2 below. It keeps the existing full key (the key in authorized_keys wins, so the
+   vps-ops secret stays valid), adds the read key and the read gate file, and runs the read gate
+   deny tests. ops-update cannot do this step: it never touches authorized_keys or the read gate
+   (review U1-03). Expect `read gate deny test OK` and `RESULT: INSTALL OK`.
 3. [owner, GitHub web] Settings → Environments → New `vps-ops-read`: no required reviewers;
    Deployment branches = `main` only; secrets `VPS_READ_SSH_KEY` = output of
    `cat /root/dailybot-ops-read-key` (then `shred -u /root/dailybot-ops-read-key`), `VPS_OPS_HOST`
