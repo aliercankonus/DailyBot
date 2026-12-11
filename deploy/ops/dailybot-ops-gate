@@ -1,13 +1,22 @@
 #!/bin/sh
-# Forced command for the dailybot-ops SSH key (authorized_keys: restrict,command="/usr/local/sbin/dailybot-ops-gate").
-# Runs as the unprivileged dailybot-ops user. The requested command is matched EXACTLY against the
-# allowlist (no eval, no arguments); only then is the root runner called through one sudoers rule.
+# Forced command for the dailybot-ops SSH keys. Runs as the unprivileged dailybot-ops user.
+#   full key (vps-ops, owner approval per run):  restrict,command="/usr/local/sbin/dailybot-ops-gate"
+#   read key (vps-read, no approval; owner 2026-12-11): restrict,command="/usr/local/sbin/dailybot-ops-gate read"
+# The requested command is matched EXACTLY against the allowlist of the key's mode (no eval, no
+# arguments); only then is the root runner called through one sudoers rule. The read mode allows only
+# operations that change nothing. Any other gate argument is denied.
 # Owner: root:root 0755. The dailybot-ops user must not be able to write this file.
-case "${SSH_ORIGINAL_COMMAND:-}" in
-  status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary)
-    exec /usr/bin/sudo -n /usr/local/sbin/dailybot-ops "$SSH_ORIGINAL_COMMAND" ;;
-  *)
-    /usr/bin/logger -t dailybot-ops "gate denied an unsupported operation"
-    echo "DENIED: unsupported operation (allowed: status, backup-logs, backup-start, backup-update, gc-precheck, compose-diff, gc-deploy, gc-rollback, ops-update, gc-health, account-summary)"
-    exit 64 ;;
-esac
+if [ "$#" -eq 0 ]; then
+  case "${SSH_ORIGINAL_COMMAND:-}" in
+    status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary)
+      exec /usr/bin/sudo -n /usr/local/sbin/dailybot-ops "$SSH_ORIGINAL_COMMAND" ;;
+  esac
+elif [ "$#" -eq 1 ] && [ "$1" = read ]; then
+  case "${SSH_ORIGINAL_COMMAND:-}" in
+    status|backup-logs|gc-health|account-summary)
+      exec /usr/bin/sudo -n /usr/local/sbin/dailybot-ops "$SSH_ORIGINAL_COMMAND" ;;
+  esac
+fi
+/usr/bin/logger -t dailybot-ops "gate denied an unsupported operation"
+echo "DENIED: unsupported operation"
+exit 64

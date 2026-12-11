@@ -137,6 +137,44 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   (waits 30/60/90 s) ONLY when ssh reports that the TCP connection failed, i.e. nothing reached the
   VPS. Host-key errors, dropped sessions and remote failures are never retried.
 
+## Read-only channel (owner 2026-12-11)
+Owner decision: "salt okunur işler onaysız çalışsın, değişiklik yapan işler onayımda kalsın". The
+owner is involved only in decisions; routine read-only checks must not wait for a click.
+
+- Workflow `.github/workflows/vps-read.yml`, environment `vps-ops-read` (NO required reviewer,
+  deployment branch = `main` only), secret `VPS_READ_SSH_KEY` plus the same `VPS_OPS_HOST` and
+  `VPS_OPS_KNOWN_HOSTS` values. Own concurrency group, so a read run never replaces a vps-ops run
+  that waits for approval; the runner lock prevents overlap on the VPS (a read run that meets a
+  running operation stops with "another operation is running", and the reverse: a changing run that
+  meets a read run stops before doing anything; just start it again).
+- Operations: `status`, `backup-logs`, `gc-health`, `account-summary` only. All four change nothing
+  (each has a "changes nothing" test). `gc-precheck` and `compose-diff` stay on vps-ops: they are
+  read-only too but show configuration, so they keep the per-run approval.
+- The limit is enforced ON THE VPS, not by the workflow: the read key is a separate key whose
+  authorized_keys line is `restrict,command="/usr/local/sbin/dailybot-ops-gate read"`; in read mode
+  the gate accepts only the four words and denies every other operation and every other gate
+  argument (tests). A leaked read key, or a changed workflow, can therefore run only these four
+  operations. Revoke: delete the `dailybot-ops-read` line in `/home/dailybot-ops/.ssh/authorized_keys`
+  (root) and the GitHub environment.
+- Output: the same redacted output as before (numbers, states, shas). Note: this repository is
+  public, so Actions job logs are publicly readable; account-summary numbers (balance, PnL) appear
+  there. Unchanged from vps-ops runs; becomes more frequent with scheduled reports.
+- Agent-approval risk (S1/S8) does not apply: there is nothing to approve, and the key cannot change
+  anything.
+
+Setup [owner approval: merge, then install]:
+1. [agent] branch: gate read mode, install.sh (second key), vps-read.yml, tests, security review.
+   **[APPROVAL] merge to main.**
+2. **[APPROVAL] install** [owner, VPS terminal as root]: re-run install.sh at the new main commit as in
+   Setup step 2 below. It keeps the existing full key (the vps-ops secret stays valid), adds the read
+   key, and runs a read-mode deny test. It also installs the new gate (the runner is unchanged, so
+   ops-update cannot do this step). Expect `read-mode deny test OK` and `RESULT: INSTALL OK`.
+3. [owner, GitHub web] Settings → Environments → New `vps-ops-read`: no required reviewers;
+   Deployment branches = `main` only; secrets `VPS_READ_SSH_KEY` = output of
+   `cat /root/dailybot-ops-read-key` (then `shred -u /root/dailybot-ops-read-key`), `VPS_OPS_HOST`
+   and `VPS_OPS_KNOWN_HOSTS` = the values printed by install.sh.
+4. [agent] dispatch `vps-read` with `status`; check the log; then the scheduled reports use it.
+
 ## Threat model
 | Threat | Control |
 |---|---|
@@ -150,7 +188,7 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
 | **Agent approves its own run** (review S1, major) | **Open: process control only.** This session's GitHub token acts as the owner with admin rights: it could approve its own pending deployment, change or remove the environment rules, or (with admin bypass on) skip the reviewer. The agent must never do any of these (CLAUDE.md authority rule; every run is visible in the Actions history with its approver). Blast radius if broken: the three operations only, and the restricted key could be exfiltrated by a workflow change. Making it technical needs an owner-side change: give the agent a separate GitHub identity or token with only actions:write + contents:read (no Administration/Deployments write), turn off "Allow administrators to bypass", and protect `main` with a ruleset. Until then: owner decision whether the process control is acceptable for these three operations. |
 | Malicious installer (review S5) | install.sh pins the three files it installs, but install.sh itself is checked against a hash the agent gives. The owner can compare with the file on GitHub (commit page) or read it (about 70 lines); an independent security review read it. |
 | Root runner env overrides (review S3) | Paths and PATH are hard-coded; the test-only overrides work only with OPS_TEST=1, which `sudo` drops (env_reset, `!setenv`, `secure_path`). |
-| Stale or planted key line (review S4) | install.sh always rewrites authorized_keys to exactly one restricted line; refuses an existing user with another home/shell or in a privileged group. |
+| Stale or planted key line (review S4) | install.sh always rewrites authorized_keys to exactly two restricted lines (full key, read key); refuses an existing user with another home/shell or in a privileged group. |
 | Leaked SSH key | It can only run the three operations, each idempotent; revoke = delete one line in authorized_keys. |
 | **Scope of S1 after 2026-12-10 (S8)** | With `gc-deploy`, `gc-rollback` and `ops-update` the owner's GitHub approval now guards production changes and root code: a main commit pushed with the agent's token plus an approved `ops-update` run installs new root code. The agent's token can technically push to main and approve runs; the control stays a process control (never approve own runs; main merges only after the owner's explicit approval; every run and approver is in the Actions history). Recommended owner-side hardening (makes it technical): a separate agent token without admin/deployment rights, admin bypass off, a ruleset protecting `main`. Owner decision required for the wider scope. |
 | Deploy goes wrong | gc-deploy accepts one exact reviewed before-state and installs one exact reviewed target; copies are kept; only four services are touched; any change to another container = STOP; `gc-rollback` restores the copies. GC runs paper (no money). |
