@@ -17,15 +17,17 @@ const GATE = join(OPS, "dailybot-ops-gate");
 const RUNNER = join(OPS, "dailybot-ops");
 const INSTALL = join(OPS, "install.sh");
 const WF = join(ROOT, ".github/workflows/vps-ops.yml");
+const WFR = join(ROOT, ".github/workflows/vps-read.yml");
 const COMPOSE = join(ROOT, "docker-compose.backup.yml");
 const PW = "SECRETPW0rd";
 const KEY = "SECRETKEYVALUE0123456789abcdefABCDEF0123456=";
 const S3 = "https://KEYID123:SECRETS3VALUE@s3.us-east-005.backblazeb2.com/b?region=us-east-005&prefix=dailybot";
+const READLIST = ["status", "backup-logs", "gc-health"]; // read key: change nothing
 const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck", "compose-diff", "gc-deploy", "gc-rollback", "ops-update", "gc-health", "account-summary"];
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
 // ---- gate ------------------------------------------------------------------------------------
-function gate(cmd: string | undefined) {
+function gate(cmd: string | undefined, args: string[] = []) {
   const d = mkdtempSync(join(tmpdir(), "gate-"));
   const log = join(d, "calls");
   writeFileSync(join(d, "sudo"), `#!/bin/sh\necho "sudo $*" >> ${log}\n`);
@@ -35,7 +37,7 @@ function gate(cmd: string | undefined) {
   writeFileSync(g, readFileSync(GATE, "utf8").replaceAll("/usr/bin/sudo", join(d, "sudo")).replaceAll("/usr/bin/logger", join(d, "logger")));
   const env: Record<string, string> = { PATH: "/usr/bin:/bin" };
   if (cmd !== undefined) env.SSH_ORIGINAL_COMMAND = cmd;
-  const r = spawnSync("sh", [g], { encoding: "utf8", env });
+  const r = spawnSync("sh", [g, ...args], { encoding: "utf8", env });
   return { status: r.status, out: r.stdout + r.stderr, calls: existsSync(log) ? readFileSync(log, "utf8") : "" };
 }
 
@@ -52,6 +54,30 @@ describe("dailybot-ops-gate", () => {
     expect(r.out).toContain("DENIED");
     expect(r.calls).not.toContain("sudo");
     expect(r.calls).not.toMatch(/id|bash|restart/); // the denied text is not echoed into syslog
+  });
+});
+
+describe("dailybot-ops-gate read mode (read key)", () => {
+  it.each(READLIST)("passes '%s' to the root runner", (op) => {
+    const r = gate(op, ["read"]);
+    expect(r.status).toBe(0);
+    expect(r.calls.trim()).toBe(`sudo -n /usr/local/sbin/dailybot-ops ${op}`);
+  });
+  it.each(OPSLIST.filter((o) => !READLIST.includes(o)))("denies the changing operation '%s'", (op) => {
+    const r = gate(op, ["read"]);
+    expect(r.status).toBe(64);
+    expect(r.out).toContain("DENIED");
+    expect(r.calls).not.toContain("sudo");
+  });
+  it.each([["status; id"], ["status\nid"], ["gc-health "], [""]])("denies %j", (cmd) => {
+    const r = gate(cmd, ["read"]);
+    expect(r.status).toBe(64);
+    expect(r.calls).not.toContain("sudo");
+  });
+  it.each([[["READ"]], [["full"]], [["read", "x"]], [["read;status"]], [[""]]])("denies every other gate argument %j, even for status", (args) => {
+    const r = gate("status", args);
+    expect(r.status).toBe(64);
+    expect(r.calls).not.toContain("sudo");
   });
 });
 
@@ -947,6 +973,11 @@ describe("allowlists and installer", () => {
     expect(words(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8").split("NOPASSWD:")[1])).toEqual(want);
     expect(words(readFileSync(RUNNER, "utf8").match(/case "\$OP" in ([^)]*)\)/)![1])).toEqual(want);
     expect(words(readFileSync(WF, "utf8").match(/options: \[([^\]]*)\]/)![1])).toEqual(want);
+    // read channel: gate read mode and the vps-read workflow list exactly the read-only operations
+    const r = [...READLIST].sort();
+    expect(words(readFileSync(GATE, "utf8").split("case")[2].split(")")[0])).toEqual(r);
+    expect(words(readFileSync(WFR, "utf8").match(/options: \[([^\]]*)\]/)![1])).toEqual(r);
+    expect(words(readFileSync(WFR, "utf8").match(/case "\$OP" in ([^)]*)\)/)![1])).toEqual(r);
     const sudoers = readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8");
     expect(sudoers).not.toMatch(/ALL\s*$|\*|!authenticate/m);
   });
@@ -957,9 +988,49 @@ describe("allowlists and installer", () => {
     expect(s).toContain(`SHA_RUNNER=${sha(RUNNER)}`);
     expect(s).toContain(`SHA_SUDOERS=${sha(join(OPS, "sudoers.dailybot-ops"))}`);
     expect(s).toContain('restrict,command="/usr/local/sbin/dailybot-ops-gate"');
-    expect(s).not.toMatch(/if \[ ! -s .*authorized_keys/); // always rewritten to exactly one restricted line
+    expect(s).toContain('restrict,command="/usr/local/sbin/dailybot-ops-gate read"');
+    expect(s).not.toMatch(/if \[ ! -s .*authorized_keys/); // always rewritten to exactly the two restricted lines
+    expect(s.match(/printf 'restrict,command=/g)?.length).toBe(2); // full + read, nothing else
+    expect(s).toContain("read-mode deny test OK");
     expect(s).toMatch(/-e root -e docker -e sudo -e wheel -e adm -e disk -e lxd -e shadow/);
     expect(s).not.toMatch(/usermod|-G docker|ufw|iptables|sshd_config|systemctl/);
+  });
+
+  it("install.sh keys: keeps the existing full key, adds one read key, re-run keeps both, nothing else survives", () => {
+    const d = mkdtempSync(join(tmpdir(), "ak-"));
+    const bin = join(d, "bin"); mkdirSync(bin);
+    // stub ssh-keygen: -f <path> writes <path> and <path>.pub with a unique fake ed25519 key
+    writeFileSync(join(bin, "ssh-keygen"), `#!/usr/bin/env bash
+while [ $# -gt 0 ]; do [ "$1" = -f ] && f=$2; shift; done
+n=$(date +%s%N | sha256sum | cut -c1-43); echo PRIVATE > "$f"; echo "ssh-ed25519 AAAA\${n}= c" > "$f.pub"
+`);
+    chmodSync(join(bin, "ssh-keygen"), 0o755);
+    const s = readFileSync(INSTALL, "utf8");
+    const blk = s.slice(s.indexOf('AK="/home/$U/.ssh/authorized_keys"'), s.indexOf('chown root:root "/home/$U/.ssh/authorized_keys"'))
+      .replace('AK="/home/$U/.ssh/authorized_keys"', `AK=${d}/ak`).replace("RKEY=/root/dailybot-ops-read-key", `RKEY=${d}/rk`);
+    writeFileSync(join(d, "blk.sh"), `set -euo pipefail\nKEY=${d}/k\n${blk}`);
+    const run = () => spawnSync("bash", [join(d, "blk.sh")], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
+    // existing install: one full line (private key already shredded, no .pub) plus a planted line
+    writeFileSync(join(d, "ak"), 'restrict,command="/usr/local/sbin/dailybot-ops-gate" ssh-ed25519 AAAAexistingFULL= dailybot-ops-github\nssh-ed25519 AAAAplanted= evil\n');
+    expect(run().status).toBe(0);
+    const ak = readFileSync(join(d, "ak"), "utf8").trim().split("\n");
+    expect(ak).toHaveLength(2);
+    expect(ak[0]).toBe('restrict,command="/usr/local/sbin/dailybot-ops-gate" ssh-ed25519 AAAAexistingFULL= dailybot-ops-github');
+    expect(ak[1]).toMatch(/^restrict,command="\/usr\/local\/sbin\/dailybot-ops-gate read" ssh-ed25519 AAAA[0-9a-f]{43}= dailybot-ops-read$/);
+    expect(existsSync(join(d, "k"))).toBe(false); // no new full key
+    expect(existsSync(join(d, "rk"))).toBe(true);
+    // re-run after the read private key was shredded (and its .pub lost): both lines unchanged
+    const before = readFileSync(join(d, "ak"), "utf8");
+    spawnSync("rm", ["-f", join(d, "rk"), join(d, "rk.pub")]);
+    expect(run().status).toBe(0);
+    expect(readFileSync(join(d, "ak"), "utf8")).toBe(before);
+    // a key that cannot be created stops the installer before authorized_keys is written
+    writeFileSync(join(bin, "ssh-keygen"), "#!/bin/sh\nexit 1\n");
+    writeFileSync(join(d, "ak"), "");
+    const r = run();
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("STOP: a key could not be read or created");
+    expect(readFileSync(join(d, "ak"), "utf8")).toBe("");
   });
 
   it("install.sh refuses a missing or malformed commit before changing anything", () => {
@@ -970,13 +1041,15 @@ describe("allowlists and installer", () => {
     }
   });
 
-  it("workflow: manual only, approval environment, no permissions, no checkout, strict host key", () => {
-    const w = readFileSync(WF, "utf8");
+  it.each([[WF, "vps-ops", "VPS_OPS_SSH_KEY"], [WFR, "vps-ops-read", "VPS_READ_SSH_KEY"]])("workflow %s: manual only, own environment, no permissions, no checkout, strict host key", (f, env, key) => {
+    const w = readFileSync(f, "utf8");
     const code = w.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
     expect(code).toMatch(/^on:\n  workflow_dispatch:/m);
     expect(code).not.toMatch(/pull_request|push:|schedule:|workflow_run|repository_dispatch/);
     expect(code).toMatch(/^permissions: \{\}$/m);
-    expect(code).toMatch(/environment: vps-ops/);
+    expect(code).toMatch(new RegExp(`environment: ${env}\n`));
+    expect(code).toContain(`secrets.${key}`);
+    expect(code).not.toMatch(new RegExp(`secrets\\.(?!${key}|VPS_OPS_HOST|VPS_OPS_KNOWN_HOSTS)`));
     expect(code).not.toMatch(/uses:/);
     expect(code).toContain("StrictHostKeyChecking=yes");
     expect(code).not.toMatch(/StrictHostKeyChecking=(no|accept-new)/);
@@ -986,12 +1059,21 @@ describe("allowlists and installer", () => {
     expect(code).not.toContain("vars.");
     expect(code).not.toMatch(/\$\{\{[^}]*\}\}[^\n]*\brun:|run: \|[^]*\$\{\{/); // no expression inside the shell script
   });
+  it("the read workflow runs only from main (review SEC-02) and never offers account-summary (review SEC-01)", () => {
+    const w = readFileSync(WFR, "utf8");
+    expect(w).toMatch(/\n    if: github\.ref == 'refs\/heads\/main'\n    environment: vps-ops-read\n/);
+    expect(w.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n")).not.toContain("account-summary");
+  });
+  it("the read workflow has its own concurrency group (never replaces a vps-ops run waiting for approval)", () => {
+    expect(readFileSync(WFR, "utf8")).toMatch(/concurrency:\n  group: vps-read\n/);
+    expect(readFileSync(WF, "utf8")).toMatch(/concurrency:\n  group: vps-ops\n/);
+  });
 });
 
 // ---- workflow script, executed with a stub ssh -------------------------------------------------
-describe("vps-ops workflow script: retries only failed connections", () => {
+describe.each([[WF], [WFR]])("workflow script %s: retries only failed connections", (WFILE) => {
   const script = () => {
-    const w = readFileSync(WF, "utf8");
+    const w = readFileSync(WFILE, "utf8");
     const body = w.split("        run: |\n")[1];
     return body.split("\n").map((l) => l.replace(/^ {10}/, "")).join("\n");
   };
@@ -1040,7 +1122,7 @@ exit 9
     expect(r.status).toBe(255); expect(r.ssh).toBe(1);
   });
   it("passes a remote failure through without retry", () => {
-    const r = runWf(["remote1", "ok"], "backup-start");
+    const r = runWf(["remote1", "ok"], "backup-logs");
     expect(r.status).toBe(1); expect(r.ssh).toBe(1); expect(r.out).toContain("RESULT: STOPPED");
   });
   it("refuses an unknown operation before any ssh", () => {

@@ -3,7 +3,7 @@
 # as root, once, after a separate approval:   bash install.sh <main-commit-sha>
 # It downloads the three files at that commit, refuses any whose sha256 differs from the reviewed
 # values below, creates the unprivileged dailybot-ops user (NOT in the docker group), installs one
-# sudoers rule, creates a key that can only run the gate, and self-tests. It changes no container,
+# sudoers rule, creates two keys that can only run the gate (full, and read-only), and self-tests. It changes no container,
 # compose project, firewall or sshd setting; it only prints the sshd settings that matter.
 set -euo pipefail
 umask 022
@@ -12,7 +12,7 @@ COMMIT=${1:-}
 printf '%s' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$' || { echo "usage: bash install.sh <40-char main commit sha>"; exit 1; }
 
 # Reviewed file hashes (test/vpsOps.test.ts checks they match the files in this commit).
-SHA_GATE=41fcd0311a4faa587c22b3787de96c6ae0dfe116ae62898dcfb357eaae771615
+SHA_GATE=e67a90455a8ea0b7a3d6120498bb32627ebf0ee0e7fdfd5522593b7872b6d891
 SHA_RUNNER=9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f
 SHA_SUDOERS=645eb6c329ca508f196417d58866ad6f0527162ae2552592e488659ca8b7ee51
 
@@ -45,27 +45,43 @@ touch /var/log/dailybot-ops.log; chmod 600 /var/log/dailybot-ops.log
 # Home, .ssh and authorized_keys are root-owned: the user cannot drop the restrict/command options.
 chown root:root "/home/$U"; chmod 755 "/home/$U"
 install -o root -g root -m 0755 -d "/home/$U/.ssh"
-# Always exactly ONE restricted line (an older or planted unrestricted line is dropped). On a re-run
-# the existing public key is kept, so the GitHub secret stays valid.
+# Exactly two restricted lines: the full key (vps-ops, owner approval per run) and the read key
+# (vps-read, read-only operations only; owner 2026-12-11). Any older or planted line is dropped. On a
+# re-run the existing public keys are kept, so the GitHub secrets stay valid.
 AK="/home/$U/.ssh/authorized_keys"
-pub=""
-[ -f "$KEY.pub" ] && pub=$(cut -d' ' -f1-2 "$KEY.pub")
-[ -z "$pub" ] && [ -s "$AK" ] && pub=$(grep -o 'ssh-ed25519 [A-Za-z0-9+/=]*' "$AK" | head -n 1 || true)
-if [ -z "$pub" ]; then ssh-keygen -q -t ed25519 -N '' -C dailybot-ops-github -f "$KEY"; pub=$(cut -d' ' -f1-2 "$KEY.pub"); fi
-printf 'restrict,command="/usr/local/sbin/dailybot-ops-gate" %s dailybot-ops-github\n' "$pub" >"$AK"
+RKEY=/root/dailybot-ops-read-key
+keyof() { # $1 private key path, $2 comment of its authorized_keys line
+  local p=""
+  [ -f "$1.pub" ] && p=$(cut -d' ' -f1-2 "$1.pub")
+  [ -z "$p" ] && [ -s "$AK" ] && p=$(grep -E " $2\$" "$AK" | grep -o 'ssh-ed25519 [A-Za-z0-9+/=]*' | head -n 1 || true)
+  if [ -z "$p" ]; then ssh-keygen -q -t ed25519 -N '' -C "$2" -f "$1"; p=$(cut -d' ' -f1-2 "$1.pub"); fi
+  printf '%s' "$p"
+}
+pub=$(keyof "$KEY" dailybot-ops-github)
+rpub=$(keyof "$RKEY" dailybot-ops-read)
+for k in "$pub" "$rpub"; do printf '%s' "$k" | grep -Eq '^ssh-ed25519 [A-Za-z0-9+/=]+$' || { echo "STOP: a key could not be read or created"; exit 1; }; done
+[ "$pub" != "$rpub" ] || { echo "STOP: full and read key are the same"; exit 1; }
+{ printf 'restrict,command="/usr/local/sbin/dailybot-ops-gate" %s dailybot-ops-github\n' "$pub"
+  printf 'restrict,command="/usr/local/sbin/dailybot-ops-gate read" %s dailybot-ops-read\n' "$rpub"; } >"$AK"
 chown root:root "/home/$U/.ssh/authorized_keys"; chmod 644 "/home/$U/.ssh/authorized_keys"
 
 echo "--- self-test"
 out=$(sudo -u "$U" env SSH_ORIGINAL_COMMAND='status; id' /usr/local/sbin/dailybot-ops-gate 2>&1 || true)
 case "$out" in *DENIED*) echo "deny test OK";; *) echo "STOP: injection was not denied"; exit 1;; esac
+out=$(sudo -u "$U" env SSH_ORIGINAL_COMMAND=gc-deploy /usr/local/sbin/dailybot-ops-gate read 2>&1 || true)
+case "$out" in *DENIED*) echo "read-mode deny test OK";; *) echo "STOP: read mode did not deny gc-deploy"; exit 1;; esac
 if sudo -u "$U" sudo -n /bin/true 2>/dev/null; then echo "STOP: $U can run other commands with sudo"; exit 1; fi
 echo "sudo scope OK"
 sudo -u "$U" env SSH_ORIGINAL_COMMAND=status /usr/local/sbin/dailybot-ops-gate | tail -n 3
 
 echo "--- sshd (read only; nothing changed)"
 sshd -T 2>/dev/null | grep -Ei '^(port|pubkeyauthentication|allowusers|allowgroups|denyusers|authorizedkeysfile) ' || true
-echo "--- for GitHub (environment vps-ops)"
+echo "--- for GitHub (environments vps-ops and vps-ops-read)"
+echo "VPS_OPS_HOST: $(hostname -I | awk '{print $1}')"
 echo "VPS_OPS_KNOWN_HOSTS line: $(hostname -I | awk '{print $1}') $(cut -d' ' -f1-2 /etc/ssh/ssh_host_ed25519_key.pub)"
-echo "key fingerprint: $(ssh-keygen -lf "$AK" 2>/dev/null | head -n 1)"
-if [ -f "$KEY" ]; then echo "NEXT: show the private key with  cat $KEY  , paste it into the GitHub secret VPS_OPS_SSH_KEY, then delete it:  shred -u $KEY"; else echo "private key already removed; the GitHub secret stays valid"; fi
+ssh-keygen -lf "$AK" 2>/dev/null | sed 's/^/key fingerprint: /'
+for k in "$KEY:VPS_OPS_SSH_KEY (environment vps-ops)" "$RKEY:VPS_READ_SSH_KEY (environment vps-ops-read)"; do
+  f=${k%%:*}
+  if [ -f "$f" ]; then echo "NEXT: show the private key with  cat $f  , paste it into the GitHub secret ${k#*:}, then delete it:  shred -u $f"; else echo "private key $f already removed; its GitHub secret stays valid"; fi
+done
 echo "RESULT: INSTALL OK"

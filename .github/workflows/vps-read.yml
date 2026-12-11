@@ -1,0 +1,62 @@
+name: vps-read
+
+# Read-only operations channel (docs/VPS_OPS_RUNNER.md, section "Read-only channel"; owner 2026-12-11:
+# read-only operations run without a per-run approval, everything that changes something stays on
+# vps-ops). Started by hand or by an agent (workflow_dispatch) only; never on push or pull_request.
+# Environment `vps-ops-read`: no required reviewer, deployment branch = main only. Its key is a
+# SEPARATE key whose authorized_keys line forces `dailybot-ops-gate read`, which accepts only the three
+# operations below and denies everything else on the VPS, whatever this file says. No checkout.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "status | backup-logs | gc-health"
+        type: choice
+        required: true
+        options: [status, backup-logs, gc-health]
+
+permissions: {}
+
+# Own group: a queued read run must never replace a vps-ops run that waits for the owner (GitHub keeps
+# only one pending run per group). Overlap on the VPS is prevented by the runner lock.
+concurrency:
+  group: vps-read
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    # Defence in depth (review SEC-02): even if the environment's "main only" branch rule is missing,
+    # a workflow copy on another branch does not get the read key.
+    if: github.ref == 'refs/heads/main'
+    environment: vps-ops-read
+    timeout-minutes: 15
+    steps:
+      - name: Run the operation on the VPS
+        env:
+          OP: ${{ inputs.operation }}
+          SSH_KEY: ${{ secrets.VPS_READ_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_OPS_KNOWN_HOSTS }}
+          HOST: ${{ secrets.VPS_OPS_HOST }} # secrets: the IP is masked in the public log
+        run: |
+          set -euo pipefail
+          case "$OP" in status|backup-logs|gc-health) ;; *) echo "unsupported operation"; exit 64;; esac
+          [ -n "$SSH_KEY" ] && [ -n "$KNOWN_HOSTS" ] && [ -n "$HOST" ] || { echo "environment vps-ops-read is not configured"; exit 1; }
+          d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$SSH_KEY" >"$d/id"; chmod 600 "$d/id"
+          printf '%s\n' "$KNOWN_HOSTS" >"$d/known_hosts"
+          # Retry ONLY when the TCP connection itself failed (nothing reached the VPS, so nothing ran):
+          # some runner IPs intermittently cannot reach the VPS. Any other failure is final.
+          for attempt in 1 2 3 4; do
+            rc=0
+            ssh -i "$d/id" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$d/known_hosts" -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+              "dailybot-ops@$HOST" "$OP" 2>"$d/err" || rc=$?
+            cat "$d/err" >&2
+            [ "$rc" -eq 255 ] || exit "$rc"
+            grep -qE '^ssh: connect to host .* port [0-9]+: (Connection timed out|Connection refused|No route to host|Network is unreachable)$' "$d/err" || exit "$rc"
+            [ "$attempt" -lt 4 ] || break
+            echo "connection failed (attempt $attempt of 4); nothing ran on the VPS; retrying in $((attempt * 30)) s"
+            sleep $((attempt * 30))
+          done
+          echo "could not connect after 4 attempts"; exit 255
