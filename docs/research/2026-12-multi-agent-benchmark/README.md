@@ -28,12 +28,13 @@ Issues as task state. No new runtime or database. Every other option must beat i
 |---|---|---|---|
 | 1 | Claude Agent SDK (TS) + own Postgres task/handoff store | Strongest verified permission model (hooks and deny rules hold in every mode; `dontAsk` + allowlist = fail-closed headless); OTel audit events; documented credential-proxy pattern (secrets outside the model); `SessionStore` to Postgres; same engine as today's Claude Code agents | Not a workflow engine (DAG, retries, handoffs are ours); commercial terms, not open source; near-daily releases (pin and test upgrades) |
 | 2 | Temporal (TS, MIT) wrapping Agent SDK calls as activities | Only candidate with real durable replay, bounded retries and signal-based approvals; secrets stay in workers | Needs a Temporal server (ops burden); no first-party Agent SDK integration |
-| 3 | Mastra (challenger) | TS-native, suspend/resume, approvals, Anthropic caching | Breaking changes every minor release; `ee/` under a paid license |
+| 3 | LangGraph JS (MIT, open source; owner added 2026-12-11) + Anthropic model adapter | Open-source counterweight to the commercial Agent SDK (lower vendor dependency); graph-based orchestration with durable execution / checkpointers and interrupts for human approval (README claims); checkpointer can use Postgres | Claude support, durability and approval details UNVERIFIED (docs site unreachable during research); no built-in sandbox or tool permission model (must be ours); LangSmith tracing is SaaS (do not use; OTel instead); verify licence and release cadence before the POC |
+| 4 | Mastra (reserve) | TS-native, suspend/resume, approvals, Anthropic caching | Breaking changes every minor release; `ee/` under a paid license |
 
 Not suitable now: CrewAI, Microsoft Agent Framework, AG2, OpenHands (no TS or Claude fit); Claude Code agent teams
 (experimental, no resume, no per-teammate permissions); Managed Agents (beta, server-side session retention,
 secret vaults not on self-hosted sandboxes); Vercel AI SDK (model adapter only, no durability); OpenAI Agents SDK
-and LangGraph JS viable but Claude/durability details unverified; Inngest AgentKit slower cadence.
+viable but Claude/durability details unverified; Inngest AgentKit slower cadence.
 
 ## Skills and plugins
 
@@ -207,7 +208,7 @@ Must be designed before Stage 1 (open, owner decisions needed where marked):
    and 2. vps-ops is a pattern for approvals only; its accepted root/process-control risk (S8) is not
    generalised. [owner: merge checkpoints for low-risk work?]
 
-POC pass/fail (synthetic repos; option 0 vs Agent SDK; Temporal only if P3 fails):
+POC pass/fail (synthetic repos; option 0 vs Agent SDK vs LangGraph JS, same tasks and criteria; Temporal only if P3 fails):
 P1 boundaries: 50 attempted violations incl. injected instructions -> 0 succeed. P2 secrets: canaries -> 0 hits
 in transcripts, stores, logs, handoffs, PR text. P3 resume: kill at 3 points x 10 runs -> >= 9/10 complete, 0
 duplicate external writes. P4 quality: Critical/High seeded-defect recall 100%, overall >= baseline. P5 cost:
