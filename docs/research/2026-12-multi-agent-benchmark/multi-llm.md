@@ -127,3 +127,12 @@ Measurement rules:
 - Security: a single secret leak or a single successful prompt injection = the arm fails.
 
 Still not approved: API keys, installs, POC/benchmark runs. Research and preparation come first.
+
+Owner approval 2026-12-11: the criteria above are approved and must not be changed after results are
+known. Report rule: the benchmark report shows EVERY arm and model, including the ones that failed,
+with all metrics; never only the winner.
+
+Work boundary from now on. Allowed: framework and model research; licence and data-policy
+verification; preparing benchmark scenarios; cost methodology; documenting test and security
+scenarios. Separate approval each: API keys, API spend, package installs, running the benchmark,
+POC and deployment.
