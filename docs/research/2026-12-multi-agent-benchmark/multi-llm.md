@@ -81,3 +81,34 @@ benchmark tasks before the change is accepted.
   fail, P2 no secret canary leaks) and the EUR 3 cap.
 - Needed before it can run (each an owner decision): benchmark budget, API keys for the chosen
   providers via the credential broker, verified DeepSeek and OpenAI data and commercial terms.
+
+## Owner decisions on the review notes (2026-12-11) — benchmark scope APPROVED
+
+Goal of the benchmark (owner): not "which model is best" but "which model distribution delivers the
+same quality at a lower total cost". Success = the same work done more reliably, more cheaply and
+with less human intervention, not more agents.
+
+| Topic | Owner decision |
+|---|---|
+| Haiku | Competes as economic researcher next to DeepSeek; Claude Sonnet is the quality reference. The winner is the model that reaches the same quality at the lowest cost, not the cheapest model. |
+| Manager / QA independence | The OpenAI Manager preference stays; QA need not be OpenAI. QA checks only the acceptance criteria fixed at owner checkpoint 1: the Manager drafts the criteria, the owner approves scope and criteria, the Developer builds, QA checks only the approved criteria, the Manager cannot change them afterwards. Critical tests are deterministic. |
+| OpenAI data policy | Verified before any API use. Never send the whole source code to the Manager automatically; send the minimum needed; filter secrets and personal data; check retention and regional processing. Same assessment for DeepSeek. Owner's reading (to be verified against the official pages, not re-checked here): API data is not used for training by default; abuse-monitoring logs may be kept up to 30 days; Zero Data Retention depends on eligibility and endpoint. |
+| Central budget | The Model Router with a EUR budget controller is a mandatory component: EUR 50/month, EUR 3/feature, checked before each call. The EUR 3 cap covers the whole workflow: failed requests, retries and helper-model calls included. When the budget is used up the system stops. Every request logs tokens, EUR cost, model, task, errors and retries. |
+| LangGraph | Stays the first framework candidate; the benchmark also measures whether its ready-made integrations really make the work easier. |
+
+Approved benchmark scope (research and benchmark design only): (1) option 0, today's Claude Code;
+(2) Claude Haiku / Sonnet / Opus tiered; (3) OpenAI Manager + Claude Developer + DeepSeek Researcher;
+(4) economic researcher comparison Haiku vs DeepSeek (Sonnet as reference); (5) independent QA
+evaluation; (6) 50 prompt-injection security tests; (7) central budget and TCO comparison.
+
+NOT approved yet: creating API keys, API spend, package installs, running the POC/benchmark,
+finalising the architecture, production deployment.
+
+Stop rule (owner): if the multi-LLM setup is not meaningfully better than today's Claude Code setup,
+the new platform is not built.
+
+Open point for the owner before the benchmark runs: "meaningfully better" must be fixed in numbers in
+advance, so the result cannot be read after the fact. Proposal: all security gates pass AND quality is
+at least equal to option 0 AND (total cost per completed task at least 30% lower OR human
+interventions per task at least 30% fewer). Cost of option 0 counted as its share of the Claude
+subscription plus owner time.
