@@ -33,6 +33,14 @@
 - Risk limits in `src/config.ts` (max 2% risk/trade, max 5x leverage) are deliberate; do not raise them.
 
 ## Authority (owner, 2026-12-07; single source — other files link here)
+
+### Owner Approval Policy (owner, 2026-12-11)
+Principle: **You own the decisions. The system owns the execution.** The owner sets decisions and risk limits; inside them the system works independently, implements, tests and reports.
+- **The system decides itself, no approval needed:** code analysis and review; finding and fixing bugs; writing and running tests; refactoring and optimisation; technical architecture choices; documentation updates; running CI and fixing failures; benchmark and performance tests; security checks and fixing what they find. When several technical options exist, the system evaluates them and picks one; it does not ask the owner to choose. Report what was done, why, and the evidence.
+- **Owner approval required (explicit, per item, never assumed):** strategic and important business decisions; new risk policies and capital decisions; every `main` merge; production deployment (incl. VPS/container changes, restarts, restores, firewall/SSH/security changes, installing anything on the VPS); starting real-money trading. The lists below stay in force.
+- **Asking for approval:** one question per approval, naming the action and its target. An ambiguous reply ("Onaylıyorum" to a message with several questions) is not an approval: ask again which item it covers before acting.
+- A failed check stops the step; the system fixes it if it is technical, otherwise it stops and reports. Safety rules in this file (secrets, risk limits, gates, `.env`, `data/`, `.claude/`) are never relaxed by this policy.
+
 - Branch work, commit and push to the working branch: allowed.
 - AI Engineering Manager / agents: technical review and merge RECOMMENDATION only.
 - `main` merge: needs the owner's separate explicit approval. A merge approval is not a deploy approval.
