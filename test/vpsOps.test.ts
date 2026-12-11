@@ -6,7 +6,7 @@
 // approval-gated, has no checkout and no permissions.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -660,12 +660,12 @@ describe("dailybot-ops gc-deploy and gc-rollback", () => {
   const GCSTUB = `#!/usr/bin/env bash
 echo "docker $*" >> "$S/calls"
 up() { [ -f "$S/gcup" ]; }
-tagfor() { if up; then echo ${NEW}; else echo ${OLD}; fi; }
+tagfor() { if up; then cat "$S/gcup"; else echo ${OLD}; fi; }
 case "$1" in
   ps) [ "$2" = -aq ] && printf 'a\\nb\\nc\\nd\\ne\\nf\\n'; exit 0;;
   inspect)
     if [[ "$*" == *'{{.Name}} {{.Id}}'* ]]; then
-      g=old; up && g=new; r=0; up && [ -n "$STUB_A_CHANGE" ] && r=1
+      g=old; up && g=new; r=0; up && [ -n "$STUB_A_CHANGE" ] && { [ "$STUB_A_CHANGE" = 1 ] || [ "$(cat "$S/gcup")" = "$STUB_A_CHANGE" ]; } && r=1
       echo "/dailybot-engine-1 a ghcr.io/aliercankonus/dailybot:${OLD} running T0 $r"
       echo "/dailybot-engine-st-1 b ghcr.io/aliercankonus/dailybot:$(tagfor) running T$g 0"
       echo "/dailybot-dashboard-1 c ghcr.io/aliercankonus/dailybot:$(tagfor) running T$g 0"
@@ -682,7 +682,7 @@ case "$1" in
   compose)
     [[ "$*" == *" config -q"* ]] && exit \${STUB_CFG_RC:-0}
     if [[ "$*" == *" pull "* ]]; then [ -n "$STUB_PULL_EDIT" ] && echo "EDITED=1" >> "$S/proj/.env"; exit \${STUB_PULL_RC:-0}; fi
-    if [[ "$*" == *" up -d"* ]]; then [ -n "$STUB_UP_RC" ] && exit "$STUB_UP_RC"; if grep -q '^GC_IMAGE_TAG=' "$S/proj/.env"; then touch "$S/gcup"; else rm -f "$S/gcup"; fi; echo " Container dailybot-engine-st-1  Recreated"; exit 0; fi
+    if [[ "$*" == *" up -d"* ]]; then [ -n "$STUB_UP_RC" ] && exit "$STUB_UP_RC"; if grep -q '^GC_IMAGE_TAG=' "$S/proj/.env"; then grep '^GC_IMAGE_TAG=' "$S/proj/.env" | cut -d= -f2 > "$S/gcup"; else rm -f "$S/gcup"; fi; echo " Container dailybot-engine-st-1  Recreated"; exit 0; fi
     exit 0;;
   exec) echo "\${STUB_EXEC:-mode=paper killSwitch=off open=0 withoutStopOrder=0}"; exit 0;;
 esac
@@ -730,10 +730,130 @@ case "$url" in *${NEW}/docker-compose.vps.yml) cp "${TARGET}" "$out";; *) exit 2
     expect(r.calls).toContain(`raw.githubusercontent.com/aliercankonus/DailyBot/${NEW}/docker-compose.vps.yml`);
     for (const x of [r.out, r.audit]) for (const v of [PW, TOK, "LongDashboardPass99"]) expect(x).not.toContain(v);
     expect(r.audit).toMatch(/op=gc-deploy deployed a211a67/);
-    // a second run changes nothing
-    const r2 = go(t, "gc-deploy");
-    expect(r2.out).toContain("RESULT: ALREADY DEPLOYED");
-    expect(r2.calls.split("\n").filter((l) => l.includes(" up -d")).length).toBe(2);
+  });
+
+  const STEP = "5f100012ed971e0918faa3b099ec64726d51346a";
+  const fresh = (t: ReturnType<typeof setupRunner>) => writeFileSync(join(t.s, "calls"), "");
+  it("second gc-deploy: one pinned step a211a67 -> 5f10001, only the GC_IMAGE_TAG line changes; third: nothing", () => {
+    const { t, p } = setup();
+    expect(go(t, "gc-deploy").status).toBe(0);
+    const envBefore = readFileSync(join(p, ".env"), "utf8");
+    const latest = readFileSync(join(t.s, "bk", "latest", ".env"), "utf8");
+    fresh(t); const r = go(t, "gc-deploy");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("RESULT: GC UPDATED a211a67 -> 5f10001; A, TS and all other containers unchanged");
+    expect(readFileSync(join(p, ".env"), "utf8")).toBe(envBefore.replace(`GC_IMAGE_TAG=${NEW}`, `GC_IMAGE_TAG=${STEP}`));
+    expect(sha(join(p, "docker-compose.yml"))).toBe(sha(TARGET));
+    expect(readFileSync(join(t.s, "bk", "latest", ".env"), "utf8")).toBe(latest); // gc-rollback's copy untouched
+    const kept = readdirSync(join(t.s, "bk")).filter((n) => n.startsWith("tag-"));
+    expect(kept.length).toBe(1);
+    expect(readFileSync(join(t.s, "bk", kept[0]!, ".env"), "utf8")).toBe(envBefore);
+    const step = r.calls;
+    expect(step).toContain("docker compose -p dailybot --env-file .env.new config -q");
+    expect(step).toContain("docker compose -p dailybot --env-file .env.new pull -q migrate engine-st api-st dashboard");
+    expect(step).not.toContain("raw.githubusercontent.com");
+    expect(step).not.toMatch(/up -d(?! --no-deps)/);
+    for (const x of [r.out, r.audit]) for (const v of [PW, TOK, "LongDashboardPass99"]) expect(x).not.toContain(v);
+    expect(r.audit).toMatch(/op=gc-deploy tag step a211a67 -> 5f10001/);
+    fresh(t); const r3 = go(t, "gc-deploy");
+    expect(r3.status).toBe(0);
+    expect(r3.out).toContain("RESULT: ALREADY DEPLOYED (GC_IMAGE_TAG is 5f10001)");
+    expect(r3.calls).not.toContain(" up -d");
+  });
+
+  it("gc-rollback steps back one at a time: 5f10001 -> a211a67, then a211a67 -> 57591eb", () => {
+    const { t, p } = setup();
+    expect(go(t, "gc-deploy").status).toBe(0);
+    const envA = readFileSync(join(p, ".env"), "utf8");
+    expect(go(t, "gc-deploy").status).toBe(0);
+    fresh(t); let r = go(t, "gc-rollback", { OPS_CLOCK: "20 58" }); // no time window for a step back
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("RESULT: GC STEPPED BACK 5f10001 -> a211a67");
+    expect(readFileSync(join(p, ".env"), "utf8")).toBe(envA);
+    expect(r.calls).not.toContain(" pull ");
+    fresh(t); r = go(t, "gc-rollback");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("RESULT: GC ROLLED BACK to 57591eb");
+    expect(readFileSync(join(p, ".env"), "utf8")).toBe(`${ENV}\n`);
+  });
+
+  it.each([
+    ["minute 57", { OPS_CLOCK: "20 57" }, /too close to an hourly close/],
+    ["the backup window", { OPS_CLOCK: "02 10" }, /daily backup window/],
+    ["a failed GC api check", { STUB_EXEC: "check failed: http 401" }, /GC api check failed before the update/],
+    ["an invalid config", { STUB_CFG_RC: "1" }, /does not validate with the new GC_IMAGE_TAG/],
+    ["a failed image pull", { STUB_PULL_RC: "1" }, /image pull failed; live files unchanged/],
+    [".env edited during the pull", { STUB_PULL_EDIT: "1" }, /changed during the update; nothing switched/],
+  ])("the step stops on %s before switching", (_n, env, msg) => {
+    const { t, p } = setup();
+    expect(go(t, "gc-deploy").status).toBe(0);
+    const e = readFileSync(join(p, ".env"), "utf8");
+    fresh(t); const r = go(t, "gc-deploy", env as Record<string, string>);
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toMatch(msg as RegExp);
+    if (!(env as Record<string, string>).STUB_PULL_EDIT) expect(readFileSync(join(p, ".env"), "utf8")).toBe(e);
+    expect(readFileSync(join(p, ".env"), "utf8")).toContain(`GC_IMAGE_TAG=${NEW}`);
+    expect(r.calls).not.toContain(" up -d");
+  });
+
+  it("a step that fails after the switch is recovered by gc-rollback; no .env.new is left; no secrets (review SEC-04)", () => {
+    for (const env of [{ STUB_UP_RC: "1" }, { STUB_HEALTH: "starting", OPS_WAIT_S: "0" }]) {
+      const { t, p } = setup();
+      expect(go(t, "gc-deploy").status).toBe(0);
+      const envA = readFileSync(join(p, ".env"), "utf8");
+      let r = go(t, "gc-deploy", env);
+      expect(r.status, r.out).toBe(1);
+      expect(r.out).toMatch(/run gc-rollback \(one step back\)/);
+      expect(existsSync(join(p, ".env.new"))).toBe(false);
+      expect(readFileSync(join(p, ".env"), "utf8")).toContain(`GC_IMAGE_TAG=${STEP}`);
+      r = go(t, "gc-rollback");
+      expect(r.status, r.out).toBe(0);
+      expect(r.out).toContain("RESULT: GC STEPPED BACK 5f10001 -> a211a67");
+      expect(readFileSync(join(p, ".env"), "utf8")).toBe(envA);
+      for (const x of [r.out, r.audit]) for (const v of [PW, TOK, "LongDashboardPass99"]) expect(x).not.toContain(v);
+    }
+  });
+
+  it("a failed step back says that a re-run continues to 57591eb; a foreign compose is refused (review SEC-02/04)", () => {
+    let { t, p } = setup();
+    expect(go(t, "gc-deploy").status).toBe(0);
+    expect(go(t, "gc-deploy").status).toBe(0);
+    let r = go(t, "gc-rollback", { STUB_UP_RC: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/a re-run of gc-rollback goes on to 57591eb/);
+    expect(existsSync(join(p, ".env.new"))).toBe(false);
+    ({ t, p } = setup());
+    expect(go(t, "gc-deploy").status).toBe(0);
+    expect(go(t, "gc-deploy").status).toBe(0);
+    writeFileSync(join(p, "docker-compose.yml"), "services: {}\n");
+    const e = readFileSync(join(p, ".env"), "utf8");
+    r = go(t, "gc-rollback");
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/live compose is not the gc-deploy target/);
+    expect(readFileSync(join(p, ".env"), "utf8")).toBe(e);
+  });
+
+  it("the step refuses a duplicated or unknown GC_IMAGE_TAG and reports other-container changes", () => {
+    let { t, p } = setup();
+    expect(go(t, "gc-deploy").status).toBe(0);
+    writeFileSync(join(p, ".env"), readFileSync(join(p, ".env"), "utf8") + `GC_IMAGE_TAG=${NEW}\n`);
+    fresh(t); let r = go(t, "gc-deploy");
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/expected exactly one line GC_IMAGE_TAG=a211a67/);
+    ({ t, p } = setup());
+    expect(go(t, "gc-deploy").status).toBe(0);
+    writeFileSync(join(p, ".env"), readFileSync(join(p, ".env"), "utf8").replace(`GC_IMAGE_TAG=${NEW}`, `GC_IMAGE_TAG=${OLD}`));
+    fresh(t); r = go(t, "gc-deploy");
+    expect(r.status).toBe(1);
+    expect(r.calls).not.toContain(" up -d --no-deps engine-st api-st dashboard\ndocker");
+    fresh(t); r = go(t, "gc-rollback"); // unknown tag on the GC compose: the full rollback still recovers it (review SEC-01)
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("RESULT: GC ROLLED BACK to 57591eb");
+    ({ t } = setup());
+    expect(go(t, "gc-deploy").status).toBe(0);
+    fresh(t); r = go(t, "gc-deploy", { STUB_A_CHANGE: STEP }); // A changes only once GC runs the step tag
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("OTHER CONTAINERS CHANGED (see diff); run gc-rollback (one step back)");
   });
 
   it("rollback restores both kept files and recreates the same four services", () => {
@@ -837,6 +957,7 @@ case "$url" in *${NEW}/docker-compose.vps.yml) cp "${TARGET}" "$out";; *) exit 2
   it("pins the live and target compose hashes it accepts", () => {
     const src = readFileSync(RUNNER, "utf8");
     expect(src).toContain(`GC_COMPOSE_SHA=${sha(TARGET)}`);
+    expect(src).toContain("NEXT_TAG=5f100012ed971e0918faa3b099ec64726d51346a");
     expect(src).toContain("OLD_COMPOSE_SHA=bdf76727f7a75ea338c710ffda42aad1d95db11872533088ce114f98459c4037");
     expect(src).toContain(`GC_TAG=${NEW}`);
   });
@@ -856,7 +977,7 @@ describe("dailybot-ops ops-update", () => {
     const srv = join(t.s, "srv"); mkdirSync(srv);
     const files: Record<string, string> = {};
     for (const f of ["dailybot-ops-gate", "dailybot-ops", "sudoers.dailybot-ops"]) files[f] = readFileSync(join(OPS, f), "utf8");
-    files["dailybot-ops"] = files["dailybot-ops"].replace(/^OPS_VERSION=\d+/m, `OPS_VERSION=${o.version ?? 6}`);
+    files["dailybot-ops"] = files["dailybot-ops"].replace(/^OPS_VERSION=\d+/m, `OPS_VERSION=${o.version ?? 7}`);
     for (const [f, fn] of Object.entries(o.pinned ?? {})) files[f] = fn(files[f]);
     const h = (x: string) => createHash("sha256").update(x).digest("hex");
     for (const [f, x] of Object.entries(files)) writeFileSync(join(srv, f), x);
@@ -885,7 +1006,7 @@ esac
     const { t, sb, sd } = setup();
     const r = run(t, ["ops-update"]);
     expect(r.status, r.out).toBe(0);
-    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}, OPS_VERSION 5 -> 6`);
+    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}, OPS_VERSION 6 -> 7`);
     expect(r.out).toContain("new gate deny test OK"); expect(r.out).toContain("sudo scope OK");
     expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe(readFileSync(join(t.s, "srv", "dailybot-ops"), "utf8"));
     expect(readFileSync(join(sb, "dailybot-ops-gate"), "utf8")).toBe(readFileSync(GATE, "utf8"));
@@ -923,10 +1044,10 @@ esac
   });
 
   it("refuses a runner whose OPS_VERSION is not higher (no downgrade/replay); nothing changed", () => {
-    const { t, sb } = setup({ version: 5 });
+    const { t, sb } = setup({ version: 6 });
     const r = run(t, ["ops-update"]);
     expect(r.status).toBe(1);
-    expect(r.out).toMatch(/OPS_VERSION 5, not above the installed 5; nothing changed/);
+    expect(r.out).toMatch(/OPS_VERSION 6, not above the installed 6; nothing changed/);
     expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
   });
 
@@ -978,7 +1099,7 @@ esac
 
   it("each runner content has its own OPS_VERSION (a change without a version bump fails here)", () => {
     // When the runner changes: raise OPS_VERSION in deploy/ops/dailybot-ops and add its sha256 here.
-    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce" };
+    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce", 6: "d39e427f2882a308d08372ea59d682064d171227a501150a3a0c56dd1b505442" };
     const v = Number(readFileSync(RUNNER, "utf8").match(/^OPS_VERSION=(\d+)/m)![1]);
     expect(VERSIONS[v], `OPS_VERSION ${v} not recorded`).toBe(sha(RUNNER));
     expect(v).toBe(Math.max(...Object.keys(VERSIONS).map(Number)));

@@ -67,10 +67,20 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   then `up -d --no-deps engine-st api-st dashboard` (never the whole project, never dependencies),
   waits for the three healthy, checks they run the target image and that every
   other container (A, TS, APIs, one-shots, db, backup, traefik, r0) is identical. Any failure after the
-  switch prints "run gc-rollback"; it does not roll back by itself (owner decision per run). A second
-  run reports ALREADY DEPLOYED. Note: hPanel's Update must not be pressed afterwards unless the
+  switch prints "run gc-rollback"; it does not roll back by itself (owner decision per run).
+  **One pinned step (OPS_VERSION 6, 2026-12-11):** run again on the a211a67 state, gc-deploy moves GC
+  ONE step forward to `NEXT_TAG` = main 5f10001 (candle-aligned ticks). The compose file is the same
+  in both commits, so only the `GC_IMAGE_TAG` line of .env changes (exactly one such line required;
+  the rebuilt file must differ in exactly that line). Same time windows, GC api check, `config -q`,
+  pull, live-file re-check, four services only, other containers identical, target image check. The
+  live .env is kept in /root/dailybot-deploy-backup/tag-<stamp>-XXXXXX; the `latest` link (gc-rollback's
+  copy of the pre-GC files) is not touched. Run on the 5f10001 state it reports ALREADY DEPLOYED.
+  Note (review SEC-03, accepted): gc-deploy is therefore not a no-op on the a211a67 state any more; an
+  approved gc-deploy run there performs the step. The run's first lines name the step. Note: hPanel's Update must not be pressed afterwards unless the
   owner has checked what hPanel would deploy.
-- `gc-rollback`: only when the live compose is the gc-deploy target and a kept copy exists; restores
+- `gc-rollback` moves ONE step back: on the 5f10001 state it puts `GC_IMAGE_TAG` back to a211a67 (no
+  time window, no pull; same checks otherwise). If that step fails after the .env switch, .env already says a211a67:
+  a second gc-rollback then continues to 57591eb (the output says so). On the a211a67 state, as before: only when the live compose is the gc-deploy target and a kept copy exists; restores
   the kept compose, removes only the GC_IMAGE_TAG line from .env (later owner edits stay; the rebuilt file is checked: non-empty, line count, IMAGE_TAG present) and
   recreates the same four services on 57591eb (the dashboard has no login again).
 - gc-deploy, gc-rollback and ops-update ignore SIGHUP/SIGPIPE and write their output through tee to
