@@ -430,13 +430,14 @@ for (const key of ["A", "GC", "TS"]) {
     for (const v of all) { peak = Math.max(peak, v); if (peak > 0) mdd = Math.max(mdd, (peak - v) / peak); }
     const e = s.equity, st = s.stats;
     const margin = s.open.reduce((a, p) => a + (p.quantity * p.entryPrice) / (p.leverage || 1), 0);
-    const risk = s.open.reduce((a, p) => a + p.quantity * Math.abs(p.entryPrice - p.stop), 0);
+    // positions without a stop are counted separately ("without stop"), not as entry-to-zero risk
+    const risk = s.open.filter((p) => p.stop).reduce((a, p) => a + p.quantity * Math.abs(p.entryPrice - p.stop), 0);
     const rel = (a, b) => (a === null || b === null || !b ? null : (a - b) / b);
     const noStop = s.open.filter((p) => !p.stop).length;
     console.log(`${key} (${safe(s.mode)}): killSwitch=${s.killSwitch ? (s.killSwitch.on ? "ON" : "off") : "unknown"}`);
     console.log(`  PnL today ${pct(rel(e.now, e.dayStart))} | total ${pct(rel(e.now, e.start))} | drawdown now ${pct(e.drawdownPct)} | max drawdown ${pct(all.length ? mdd : null)}`);
     console.log(`  closed trades ${st.closedTrades} (${st.pendingPnl} pending) | win rate ${pct(st.winRate)} | profit factor ${f(st.profitFactor)} | net ${pct(e.start ? st.netPnl / e.start : null)} of start`);
-    console.log(`  open positions ${s.open.length} | without stop ${noStop} | open risk ${e.now ? pct(risk / e.now) : "n/a"} of equity | margin in use ${e.now ? pct(margin / e.now) : "n/a"} of equity`);
+    console.log(`  open positions ${s.open.length} | without stop ${noStop} | open risk (with stop) ${e.now ? pct(risk / e.now) : "n/a"} of equity | margin in use ${e.now ? pct(margin / e.now) : "n/a"} of equity`);
     ok++;
   } catch (err) { console.log(`${key}: check failed (${safe(err && err.name)})`); failed++; }
   finally { await pool.end().catch(() => {}); }

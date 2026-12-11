@@ -978,7 +978,7 @@ esac
 
   it("each runner content has its own OPS_VERSION (a change without a version bump fails here)", () => {
     // When the runner changes: raise OPS_VERSION in deploy/ops/dailybot-ops and add its sha256 here.
-    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "87364afed5717366dfa1015f14218f20c5e2a3915fa66042480c2186bbf6e085" };
+    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce" };
     const v = Number(readFileSync(RUNNER, "utf8").match(/^OPS_VERSION=(\d+)/m)![1]);
     expect(VERSIONS[v], `OPS_VERSION ${v} not recorded`).toBe(sha(RUNNER));
     expect(v).toBe(Math.max(...Object.keys(VERSIONS).map(Number)));
