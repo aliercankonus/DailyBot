@@ -24,7 +24,7 @@ Sources: GitHub "Deployments and environments" docs; OpenSSH authorized_keys `co
 ```
 agent --gh api workflow_dispatch--> GitHub Actions job "vps-ops"
         (operation = status | backup-logs | backup-start | backup-update | gc-precheck | compose-diff
-                     | gc-deploy | gc-rollback | ops-update | gc-health)
+                     | gc-deploy | gc-rollback | ops-update | gc-health | account-summary)
             | waits for the OWNER's approval (environment vps-ops, required reviewer, branch main only)
             | only then gets secret VPS_OPS_SSH_KEY; no checkout, permissions {}
             v
@@ -119,6 +119,16 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   row limit (security review SEC-02). `CHECK FAILED` when the query fails or gives no output; then the
   job exits 1 and the audit says so (SEC-01). Then the GC API summary. Output goes through redact().
   Installed with `ops-update`. It changes nothing.
+- `account-summary` (added 2026-12-11, OPS_VERSION 4, READ-ONLY, owner-approved 2026-12-11): the
+  dashboard numbers without the dashboard password. Runs inside the dashboard container
+  (`docker exec -w /app dailybot-dashboard-1`), reuses the dashboard's own `engineSnapshot()` with a pg
+  pool opened with `default_transaction_read_only=on` (any write fails in Postgres) and a 20 s statement
+  timeout, on its existing DASH_DB_A/GC/TS (never printed). No API call, so no kill-switch or order path.
+  Per engine: kill switch, equity, estimated available (equity minus margin = qty x entry / leverage),
+  PnL today and total, drawdown now and all-time max, closed trades, win rate, profit factor, open
+  positions with stop distance and money risk (`NO STOP` if missing). Output is numbers and enum words,
+  strings sanitised, then redact(). `RESULT: CHECK FAILED` (exit 1, audited) when an engine cannot be
+  read or the container gives no output. It changes nothing.
 - Changing an operation = a new reviewed runner, a new install with the owner's approval
   (install.sh pins each file's sha256; the runner pins the compose sha256).
 
