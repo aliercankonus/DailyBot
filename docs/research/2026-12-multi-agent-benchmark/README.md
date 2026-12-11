@@ -287,5 +287,7 @@ Additional owner rules:
 
 ## Re-verify before any POC
 
+Partly done 2026-12-11: [reverify-2026-12-11.md](reverify-2026-12-11.md) (npm licences and cadence, LangGraph JS interrupt/resume and Postgres checkpointer checked in code, cost check against the EUR 50 / EUR 3 budget). Remaining:
+
 Release dates and licenses (four Anthropic plugin licenses unconfirmed); OpenAI Agents SDK / LangGraph / Mastra
 docs (sites were unreachable); hooks contents of Superpowers, Osmani, claude-security; pricing.
