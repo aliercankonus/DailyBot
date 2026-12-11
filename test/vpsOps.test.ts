@@ -22,7 +22,7 @@ const COMPOSE = join(ROOT, "docker-compose.backup.yml");
 const PW = "SECRETPW0rd";
 const KEY = "SECRETKEYVALUE0123456789abcdefABCDEF0123456=";
 const S3 = "https://KEYID123:SECRETS3VALUE@s3.us-east-005.backblazeb2.com/b?region=us-east-005&prefix=dailybot";
-const READLIST = ["status", "backup-logs", "gc-health", "account-summary"]; // read key: change nothing
+const READLIST = ["status", "backup-logs", "gc-health"]; // read key: change nothing
 const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck", "compose-diff", "gc-deploy", "gc-rollback", "ops-update", "gc-health", "account-summary"];
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
@@ -1058,6 +1058,11 @@ n=$(date +%s%N | sha256sum | cut -c1-43); echo PRIVATE > "$f"; echo "ssh-ed25519
     expect(code).toContain("secrets.VPS_OPS_KNOWN_HOSTS");
     expect(code).not.toContain("vars.");
     expect(code).not.toMatch(/\$\{\{[^}]*\}\}[^\n]*\brun:|run: \|[^]*\$\{\{/); // no expression inside the shell script
+  });
+  it("the read workflow runs only from main (review SEC-02) and never offers account-summary (review SEC-01)", () => {
+    const w = readFileSync(WFR, "utf8");
+    expect(w).toMatch(/\n    if: github\.ref == 'refs\/heads\/main'\n    environment: vps-ops-read\n/);
+    expect(w.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n")).not.toContain("account-summary");
   });
   it("the read workflow has its own concurrency group (never replaces a vps-ops run waiting for approval)", () => {
     expect(readFileSync(WFR, "utf8")).toMatch(/concurrency:\n  group: vps-read\n/);

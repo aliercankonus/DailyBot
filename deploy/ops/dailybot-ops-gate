@@ -13,7 +13,7 @@ if [ "$#" -eq 0 ]; then
   esac
 elif [ "$#" -eq 1 ] && [ "$1" = read ]; then
   case "${SSH_ORIGINAL_COMMAND:-}" in
-    status|backup-logs|gc-health|account-summary)
+    status|backup-logs|gc-health)
       exec /usr/bin/sudo -n /usr/local/sbin/dailybot-ops "$SSH_ORIGINAL_COMMAND" ;;
   esac
 fi

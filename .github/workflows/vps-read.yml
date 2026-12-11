@@ -4,16 +4,16 @@ name: vps-read
 # read-only operations run without a per-run approval, everything that changes something stays on
 # vps-ops). Started by hand or by an agent (workflow_dispatch) only; never on push or pull_request.
 # Environment `vps-ops-read`: no required reviewer, deployment branch = main only. Its key is a
-# SEPARATE key whose authorized_keys line forces `dailybot-ops-gate read`, which accepts only the four
+# SEPARATE key whose authorized_keys line forces `dailybot-ops-gate read`, which accepts only the three
 # operations below and denies everything else on the VPS, whatever this file says. No checkout.
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "status | backup-logs | gc-health | account-summary"
+        description: "status | backup-logs | gc-health"
         type: choice
         required: true
-        options: [status, backup-logs, gc-health, account-summary]
+        options: [status, backup-logs, gc-health]
 
 permissions: {}
 
@@ -26,6 +26,9 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-24.04
+    # Defence in depth (review SEC-02): even if the environment's "main only" branch rule is missing,
+    # a workflow copy on another branch does not get the read key.
+    if: github.ref == 'refs/heads/main'
     environment: vps-ops-read
     timeout-minutes: 15
     steps:
@@ -37,7 +40,7 @@ jobs:
           HOST: ${{ secrets.VPS_OPS_HOST }} # secrets: the IP is masked in the public log
         run: |
           set -euo pipefail
-          case "$OP" in status|backup-logs|gc-health|account-summary) ;; *) echo "unsupported operation"; exit 64;; esac
+          case "$OP" in status|backup-logs|gc-health) ;; *) echo "unsupported operation"; exit 64;; esac
           [ -n "$SSH_KEY" ] && [ -n "$KNOWN_HOSTS" ] && [ -n "$HOST" ] || { echo "environment vps-ops-read is not configured"; exit 1; }
           d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
           printf '%s\n' "$SSH_KEY" >"$d/id"; chmod 600 "$d/id"

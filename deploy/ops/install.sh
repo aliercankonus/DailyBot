@@ -12,7 +12,7 @@ COMMIT=${1:-}
 printf '%s' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$' || { echo "usage: bash install.sh <40-char main commit sha>"; exit 1; }
 
 # Reviewed file hashes (test/vpsOps.test.ts checks they match the files in this commit).
-SHA_GATE=b52c75af608f52c958121d60a07d03e0f0078b621d0c74036e7486fa5ab6c6f4
+SHA_GATE=e67a90455a8ea0b7a3d6120498bb32627ebf0ee0e7fdfd5522593b7872b6d891
 SHA_RUNNER=9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f
 SHA_SUDOERS=645eb6c329ca508f196417d58866ad6f0527162ae2552592e488659ca8b7ee51
 

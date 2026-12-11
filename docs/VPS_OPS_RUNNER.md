@@ -147,18 +147,26 @@ owner is involved only in decisions; routine read-only checks must not wait for 
   that waits for approval; the runner lock prevents overlap on the VPS (a read run that meets a
   running operation stops with "another operation is running", and the reverse: a changing run that
   meets a read run stops before doing anything; just start it again).
-- Operations: `status`, `backup-logs`, `gc-health`, `account-summary` only. All four change nothing
-  (each has a "changes nothing" test). `gc-precheck` and `compose-diff` stay on vps-ops: they are
+- Operations: `status`, `backup-logs`, `gc-health` only. All three change nothing (each has a
+  "changes nothing" test). `account-summary` stays on vps-ops (review SEC-01): it prints open
+  positions with entry and stop prices and equity, and this repository's Actions logs are public;
+  owner decision pending (keep it approved per run, make its output private, or reduce it to counts
+  and percentages). `gc-precheck` and `compose-diff` stay on vps-ops: they are
   read-only too but show configuration, so they keep the per-run approval.
 - The limit is enforced ON THE VPS, not by the workflow: the read key is a separate key whose
   authorized_keys line is `restrict,command="/usr/local/sbin/dailybot-ops-gate read"`; in read mode
-  the gate accepts only the four words and denies every other operation and every other gate
-  argument (tests). A leaked read key, or a changed workflow, can therefore run only these four
+  the gate accepts only the three words and denies every other operation and every other gate
+  argument (tests). A leaked read key, or a changed workflow, can therefore run only these three
   operations. Revoke: delete the `dailybot-ops-read` line in `/home/dailybot-ops/.ssh/authorized_keys`
   (root) and the GitHub environment.
-- Output: the same redacted output as before (numbers, states, shas). Note: this repository is
-  public, so Actions job logs are publicly readable; account-summary numbers (balance, PnL) appear
-  there. Unchanged from vps-ops runs; becomes more frequent with scheduled reports.
+- Output: the same redacted output as before (container states, log levels/messages, GC health
+  verdicts and counts). This repository is public, so Actions job logs are publicly readable.
+- The job runs only when started from `main` (`if: github.ref == 'refs/heads/main'`, review SEC-02),
+  in addition to the environment's "main only" rule, which the owner sets in GitHub.
+- Accepted risk (review SEC-03): read operations take the same runner lock as changing ones, so a
+  read run (or a leaked read key used in a loop) can make a changing run stop with "another
+  operation is running" until it ends (at most about 60 s per read run). Effect: a delay, never a
+  state change; start the changing run again. Revisit if it ever gets in the way.
 - Agent-approval risk (S1/S8) does not apply: there is nothing to approve, and the key cannot change
   anything.
 
