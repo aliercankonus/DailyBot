@@ -289,6 +289,10 @@ Additional owner rules:
 
 Owner proposal for benchmarking (not a design decision): OpenAI Manager/Final QA, Claude Sonnet Developer, Claude Opus Architect, DeepSeek Researcher, LangGraph JS workflow, a Model Router so no agent hard-codes a model. No keys, installs or spend yet; EUR 3/feature unchanged. Details, review notes and the 20-task benchmark plan: [multi-llm.md](multi-llm.md).
 
+## Benchmark review package (2026-12-11)
+
+Draft for owner review: [benchmark/](benchmark/README.md) with 20 tasks and 50 prompt-injection scenarios, fixtures, metrics, cost method and the benchmark cost estimate. Preparation only; nothing installed or run.
+
 ## Re-verify before any POC
 
 Partly done 2026-12-11: [reverify-2026-12-11.md](reverify-2026-12-11.md) (npm licences and cadence, LangGraph JS interrupt/resume and Postgres checkpointer checked in code, cost check against the EUR 50 / EUR 3 budget). Remaining:
