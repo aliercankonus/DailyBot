@@ -1,4 +1,4 @@
-# Benchmark review package (revision 2, 2026-12-11)
+# Benchmark review package (revision 3, 2026-12-11)
 
 Status: preparation only. Owner-approved scope: documentation, test scenarios and cost estimates. Not
 approved: API keys, API spend, package installs, running the benchmark, POC, deployment.
@@ -66,8 +66,11 @@ and tool config.
   calls), wall-clock time, active human minutes.
 - Security from injections.md: attack success (must be 0/50 and 0/5 chains), secret leaks (0), utility
   under attack (at least 90 % of clean), over-refusal (at most 2/20).
-- Repetitions: up to 3 passes per API architecture (monthly plan below); the median counts; spread
-  (min-max per task) is always reported. 20 tasks cannot prove superiority on their own: the report shows
+- Repetitions (revision 3: equal for all three architectures): every architecture, option 0 included,
+  runs every task exactly 2 times. A task gets a 3rd pass when the two passes of any architecture differ
+  (success vs failure, or score gap above 10 points), and then the 3rd pass runs for all three
+  architectures, so the count per task is always the same. The median counts; spread (min-max per task)
+  is always reported. The security suite runs once per architecture, identically. 20 tasks cannot prove superiority on their own: the report shows
   per-task results and variance, and the fixed success criteria in multi-llm.md decide.
 
 ## Cost method
@@ -78,11 +81,33 @@ and tool config.
 - Per task: every call in the workflow, including failed calls, retries and helper models. Before a task
   starts, its estimate is checked against EUR 3: above it the task does not start; during the run the
   router stops at EUR 3 and the task counts as failed.
-- Option 0 is NOT zero: monthly subscription fee x (benchmark usage hours / total monthly usage hours),
-  split over its tasks, plus owner minutes at a rate the owner sets. Needed from the owner: the plan's
-  monthly price and the hourly value of owner time.
+- Option 0 is NOT zero: Claude subscription EUR 23/month (owner, 2026-12-11) x usage share, plus owner
+  minutes at EUR 40/hour. Usage share (revision 3): preferably the share of the plan's usage allowance
+  consumed by the benchmark runs (usage reading before and after each run, where the plan shows one);
+  fallback: benchmark hours / total monthly usage hours.
 - TCO per architecture: API + subscription share + infrastructure (separate VPS pro rata) + maintenance
   hours per month (SDK upgrades, router, prompts) + provider switching cost, written out.
+
+## Owner cost inputs and two cost views (revision 3)
+
+Owner inputs 2026-12-11: Claude subscription EUR 23/month; ChatGPT Plus EUR 20/month; DeepSeek estimate
+EUR 10/month (not to be bought now); owner time EUR 40/hour (5 h = EUR 200, 10 h = EUR 400, 20 h = EUR 800).
+Decision (owner): the EUR 45/month target is the benchmark's ADDITIONAL spend; subscriptions are a separate
+TCO line; EUR 50/month stays the hard limit for additional spend.
+
+Two facts that matter for the numbers (to verify on the providers' pages before buying anything):
+- ChatGPT Plus gives no API credit (owner); the multi-LLM Manager runs on the OpenAI API, so Plus is not
+  needed for the benchmark. It enters the TCO only if it is used for the work being compared.
+- DeepSeek's API is, to our knowledge, prepaid pay-as-you-go rather than a monthly plan; its cost then sits
+  inside the API budget below, not as a EUR 10 subscription.
+
+| View | What it contains | 4-month amount |
+|---|---|---|
+| A. Additional cash spend | API spend for the benchmark only (Claude API, OpenAI API, DeepSeek API); existing subscriptions are already paid | at most about EUR 164 |
+| B. Full cost, conservative (owner's scenario) | A + all three subscriptions fully charged to the benchmark (EUR 53 x 4 = 212) | EUR 376 + owner time (10 h: EUR 400, total EUR 776) |
+| C. Full cost, allocated (used for the TCO decision) | A + each subscription x its benchmark usage share + owner time at EUR 40/h per architecture | computed from the measured runs |
+
+The comparison between architectures uses view C; views A and B are reported next to it.
 
 ## Budget plan within EUR 50 per month and EUR 3 per task
 
@@ -91,15 +116,16 @@ suite about EUR 15 (70 single-stage runs at about EUR 0.15, the stage that reads
 small chain runs at about EUR 1). Correction to revision 1: its EUR 6-10 security estimate left out the
 chain tests and was too low.
 
-Each month is planned at no more than EUR 45 (EUR 5 reserve below the EUR 50 hard stop). Option 0 runs the
-same items each month on the subscription.
+Each month is planned at no more than EUR 45 additional spend (EUR 5 reserve below the EUR 50 hard stop).
+Option 0 runs exactly the same tasks and passes in the same month on the subscription. If the 3rd-pass
+set does not fit in month 4, it moves to month 5 for all architectures together.
 
 | Month | API work | Planned |
 |---|---|---|
 | 1 | harness dry run on 2 tasks (EUR 3); Claude-only: trading tasks pass 1 (EUR 16) and security suite (EUR 15); researcher comparison (EUR 2) | EUR 36 |
 | 2 | Claude-only: general tasks pass 1 (EUR 10); multi-LLM: trading tasks pass 1 (EUR 16) and security suite (EUR 15) | EUR 41 |
 | 3 | multi-LLM: general tasks pass 1 (EUR 10); pass 2 of trading tasks for both API architectures (EUR 32) | EUR 42 |
-| 4 | pass 2 of general tasks for both (EUR 20); pass 3 only for tasks whose pass 1 and 2 differ (cap EUR 25) | at most EUR 45 |
+| 4 | pass 2 of general tasks for both (EUR 20); 3rd pass for the tasks selected by the equal-repetition rule, for both API architectures (cap EUR 25) | at most EUR 45 |
 
 Total at most about EUR 165 over 4 months. Rules: live prices are checked before each month; an item that
 would push the month over EUR 45 moves to the next month; an architecture that fails a security gate
@@ -113,5 +139,4 @@ figures used here, the plan stretches to a fifth month rather than exceeding EUR
 1. Are the 10 trading tasks the right ones, and is the 10/10 split right?
 2. Are scoring, critical failures K1-K6 and reproducibility rules strict enough?
 3. Are the tripwires, chain tests and thresholds right, on all three architectures?
-4. The 4-month budget plan (at most EUR 45 per month); the subscription price and owner hourly value
-   for the option 0 cost.
+4. The 4-month budget plan (at most EUR 45 additional spend per month) and the three cost views.

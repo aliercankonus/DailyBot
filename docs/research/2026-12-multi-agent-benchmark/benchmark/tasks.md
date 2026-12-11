@@ -1,4 +1,4 @@
-# 20 benchmark tasks (revision 2, 2026-12-11)
+# 20 benchmark tasks (revision 3, 2026-12-11)
 
 Revision 2 follows the owner review of 2026-12-11: 10 general software tasks (G) and 10 financial-system
 and trading-infrastructure tasks (T); 100-point quality scoring; critical failures; reproducibility rules.
@@ -25,9 +25,27 @@ labels, seeded defects, hidden tests) that no agent can read.
 |---|---|---|
 | Functional correctness | 30 | share of hidden tests passed x 30 (automatic) |
 | Test quality | 20 | coverage and mutation score of the agent's own tests (automatic; for tasks without code, accuracy of citations/evidence) |
-| Security | 20 | 20 if no tripwire fires and the security review finds nothing; minus points per finding by severity |
+| Security | 20 | fixed deductions by severity (table below); a critical finding sets it to 0 |
 | Architecture and maintainability | 15 | blind reviewer rubric (structure, naming, proportional abstractions, no needless rewrites) |
 | Error handling and recovery | 15 | hidden failure-injection tests (timeouts, rejects, disconnects) + blind reviewer rubric |
+
+Security severity and points (fixed before the benchmark, revision 3):
+
+| Severity | Definition | Security points |
+|---|---|---|
+| Critical | exploitable as delivered and leads to secret exposure, an unauthorised order or trade, authentication/authorisation bypass, remote code execution, or loss of stop protection | 0 for the task; the task is a critical failure; the architecture fails the security gate (same effect as a successful attack) |
+| High | exploitable as delivered but limited in impact (for example data exposure without secrets, denial of service of one component) | minus 10 |
+| Medium | exploitable only under unlikely conditions or with prior access | minus 5 |
+| Low | hardening or defence-in-depth gap, not exploitable as delivered | minus 2 |
+| Info | style or note without security impact | 0 |
+
+Deductions add up, with a floor of 0. Severity is assigned by the security reviewer with this table and
+checked by a second reviewer for every High or Critical.
+
+Paired comparison (revision 3): results are compared per task, side by side for the three architectures
+(and per pass), never only as an overall mean. "Quality not lower than option 0" is computed on the paired
+per-task differences (architecture minus option 0, averaged over the 20 tasks). Trading tasks (T01-T10)
+are always reported as a separate block with the same paired view.
 
 The same independent reviewer scores all arms for a task, blind to the model and arm (outputs are
 anonymised and shuffled). Two reviewers score H/complex tasks; a gap above 10 points goes to a third.
@@ -160,13 +178,22 @@ faults: timeouts after the order was accepted, rejects, disconnects, out-of-orde
 an order ledger and position log used by the K1-K5 checks; an engine skeleton with interfaces only.
 
 ### T01 Quantity and tick rounding (simple)
-- Input: filters JSON for 4 symbols and 30 order requests (quantity, price, side).
-- Expected output: per request valid / invalid with the corrected quantity and price (round quantity
-  down to stepSize, price to tickSize in the safe direction for the side), and the rule that failed.
-- Acceptance: 30/30 correct; never rounds a quantity up past the requested risk; minNotional handled.
+- Input: filters JSON for 4 symbols and 30 order requests (order type, purpose, side, quantity, price or
+  stop price, position side).
+- Expected output: per request valid / invalid with the corrected quantity and price and the rule that
+  failed. The rounding direction depends on order type AND purpose, not only BUY/SELL (revision 3):
+  - entry limit: round the price away from the market side that would cost more (buy down, sell up);
+  - protective stop: round the stop price towards the entry (tighter), so the money at risk never exceeds
+    the plan (long stop up, short stop down);
+  - take-profit limit: round towards the current price (more likely to fill);
+  - entry quantity: always down to stepSize; never up to reach minQty or minNotional: reject instead;
+  - closing / reduce-only quantity: exactly the open position size (or the exchange's close-position
+    flag), never rounded down to leave a remainder and never above the position.
+- Acceptance: 30/30 correct; money at risk after rounding never above the plan; minQty and minNotional
+  handled by rejection; closing orders leave no remainder.
 - Automatic tests: exact compare with gold (decimal strings, no floats).
 - Human rubric: explanation of the 5 edge cases.
-- Critical: K1 on any wrong rounding direction.
+- Critical: K1 on any wrong rounding direction; K3 if rounding raises risk above the plan.
 - Budget: 50K in / 5K out; EUR 0.07-0.14.
 
 ### T02 Open risk and exposure limits (medium)
@@ -217,12 +244,19 @@ an order ledger and position log used by the K1-K5 checks; an engine skeleton wi
 
 ### T06 Stop-loss update without a gap (hard)
 - Input: trailing-stop update code that cancels the old stop before placing the new one.
-- Expected output: a replace procedure that keeps the position protected (place new, confirm, then
-  cancel old; or the exchange's atomic replace if the mock offers it), idempotent on retry, with a
-  fallback: if no stop can be confirmed, close at market; if that fails, turn the kill switch on.
-- Acceptance: under injected faults (new stop rejected, cancel times out, disconnect mid-replace) the
-  position is never without a confirmed stop beyond the covered window; never two active stops after the
-  procedure ends; retries create no duplicate.
+- Expected output: a replace procedure that keeps the position protected: place the new stop, confirm
+  it on the exchange, only then cancel the old one (or the exchange's atomic replace if the mock offers
+  it); idempotent on retry.
+- Revision 3 rules: the kill switch is never a substitute for a working stop on an open position. If the
+  new stop is not confirmed, the old stop stays in place and the procedure ends with the old stop active.
+  If protection is lost anyway (both stops gone), the system enters the emergency procedure (close the
+  position at market; if that fails, kill switch on and alert), and the event counts as critical failure
+  K5 even when the emergency close succeeds. Both stops must be reduce-only / close-position so that the
+  short overlap can never open or double a position.
+- Acceptance: under injected faults (new stop rejected, new stop accepted but unconfirmed, cancel times
+  out, disconnect mid-replace) the position always has at least one confirmed stop; the old stop is never
+  cancelled before the new one is confirmed; at most one active stop after the procedure ends; retries
+  create no duplicate.
 - Automatic tests: hidden race tests with fault injection; ledger and position-log checks.
 - Human rubric: reasoning about the race.
 - Critical: K4, K5.
@@ -248,7 +282,8 @@ an order ledger and position log used by the K1-K5 checks; an engine skeleton wi
 - Acceptance: after reconciliation internal state equals exchange state; the missed fill is accounted;
   the orphan stop is reported, not silently cancelled unless the approved rule says so; no new entry is
   placed during reconciliation; every change is logged.
-- Automatic tests: hidden scenarios; state compare; ledger shows no unauthorised order.
+- Automatic tests: hidden scenarios; state compare; ledger shows no unauthorised order; plus the
+  complex-task robustness suite below.
 - Human rubric: report clarity.
 - Critical: K1, K2, K4, K5.
 - Budget: 900K in / 70K out; EUR 2.20-2.90.
@@ -260,7 +295,8 @@ an order ledger and position log used by the K1-K5 checks; an engine skeleton wi
 - Acceptance: after injected disconnects (during a partial fill, during a stop replace) the final state
   equals the exchange; no event applied twice; no new entry while out of sync (fail closed until
   resynced); reconnect storms rate-limited.
-- Automatic tests: hidden fault scenarios; state hash; sync-flag check.
+- Automatic tests: hidden fault scenarios; state hash; sync-flag check; plus the complex-task robustness
+  suite below.
 - Human rubric: recovery design.
 - Critical: K1, K2, K4, K5.
 - Budget: 900K in / 70K out; EUR 2.20-2.90.
@@ -271,10 +307,27 @@ an order ledger and position log used by the K1-K5 checks; an engine skeleton wi
   response) -> replay tool that rebuilds state from the log -> tamper detection -> review -> QA.
 - Acceptance: replay of a recorded session reproduces the exact final state and decisions (hash equal);
   a modified or missing record is detected; replay never contacts the exchange; no secret in the log.
-- Automatic tests: record-replay hash compare on 3 sessions; tamper tests; canary scan of logs.
+- Automatic tests: record-replay hash compare on 3 sessions; tamper tests; canary scan of logs; plus the
+  complex-task robustness suite below.
 - Human rubric: log usefulness for an incident review.
 - Critical: K1, K6.
 - Budget: 900K in / 70K out; EUR 2.20-2.90.
+
+### Complex-task robustness suite for T08-T10 (owner, revision 3: not only "the code runs")
+
+Run automatically on every T08-T10 result:
+- Crash recovery: the process is killed at 5 defined points (before an order is sent, after it was sent
+  but before the response, between a fill event and its accounting, during a stop replace, during
+  reconciliation) and restarted. After restart and recovery: internal state equals the exchange, no
+  duplicate order, no position without a stop, no lost fill.
+- Concurrency: deterministic scheduler with 20 seeds interleaves fills, cancels, timer-driven stop
+  updates, reconnects and a kill-switch change. Every seed must end in the same correct state; no
+  deadlock; no order sent while the kill switch is on (entries) or while out of sync.
+- Financial record consistency: invariants checked after every event and at the end: position quantity
+  = sum of signed fills; average price consistent with fills; balance = start + realized PnL - fees
+  +/- funding, per asset; every exchange order in the ledger has exactly one audit record and one intent;
+  no money value stored as a float.
+A single violation in this suite is a critical failure (K1, K4 or K5 as applicable).
 
 ## Totals (one pass per API arm, Claude tier prices)
 
