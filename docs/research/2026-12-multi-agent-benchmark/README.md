@@ -36,6 +36,29 @@ Not suitable now: CrewAI, Microsoft Agent Framework, AG2, OpenHands (no TS or Cl
 secret vaults not on self-hosted sandboxes); Vercel AI SDK (model adapter only, no durability); OpenAI Agents SDK
 viable but Claude/durability details unverified; Inngest AgentKit slower cadence.
 
+## Two layers: runtime vs role/workflow content (owner request 2026-12-11)
+
+- Runtime layer: the engine that runs agents (option 0 Claude Code, Claude Agent SDK, LangGraph JS; Temporal only
+  if needed). Chosen by the POC.
+- Role/workflow layer: what each agent does and how (role cards, prompts, step-by-step workflows, checklists),
+  mostly plain-text files that stay portable when the runtime changes (low dependency).
+The repos below are NOT runtime alternatives; their content is adapted into our roles whatever runtime wins.
+
+| Repo | Contribution | Our role |
+|---|---|---|
+| BMAD Method (MIT) | analyst / PM / architect role-card structure and artifact chain | PO Analyst, Manager |
+| ccpm (MIT) | PRD -> tasks -> GitHub Issues flow, worktree per agent, explicit sync | Manager's ticket skill (Planner) |
+| wshobson/agents (MIT) | subagent examples, testing and security patterns | Tester, Security |
+| Superpowers | systematic debugging, worktree usage | Developer |
+| Matt Pocock skills | spec and ticket writing | PO Analyst, Planner |
+| Addy Osmani skills | end-to-end SDLC (minus auto mode, conflicts with owner checkpoints) | reference |
+| ECC | large skill collection, risky (hooks, external calls) | read for ideas only |
+| paperclip (MIT) | budget hard stop | Manager (EUR 3 / EUR 50 limits) |
+| pm-skills, elephant-goldfish-model | discovery/PRD; fresh-context spec review and drift check | PO Analyst; Planner, Verifier |
+
+None is installed as a plugin (hooks, auto-update, telemetry). Selected single files are read in full, pinned,
+adapted to our approval and secret rules, and installed via the reviewed bootstrap with owner approval.
+
 ## Skills and plugins
 
 | Decision | Items |
