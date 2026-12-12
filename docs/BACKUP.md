@@ -106,7 +106,7 @@ Test coverage: the automated tests damage a restored copy and assert that each o
 | | Target | Basis |
 |---|---|---|
 | RPO | ≤ 24 h | daily backup; a failed run is retried after 1 h; the container is unhealthy at 26 h without success |
-| RTO | measured by the restore test (`rtoSeconds`) | locally 4 small DBs ≈ 1 s plus download; **the VPS figure is recorded here after the first VPS restore test** |
+| RTO | measured by the restore test (`rtoSeconds`) | locally 4 small DBs ≈ 1 s plus download; VPS: 8 s (owner run 2026-12-10, 7 DBs), 7 s (`restore-test` op 2026-12-12, stamp 20261212T021700Z, 7 DBs) |
 
 What 24 h of loss means:
 - Positions and stops live on Binance, and the engine reconciles at start.
