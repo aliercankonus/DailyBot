@@ -514,7 +514,8 @@ case "$1" in
     [ -n "$STUB_LIVEDB_FAIL" ] && exit 1
     printf 'postgres\\ntemplate0\\ntemplate1\\ntrader\\ntrader_gc\\n'; [ -n "$STUB_LIVE_RESTORE" ] && echo restore_trader
     [ -n "$STUB_DB_ADD" ] && [ -f "$S/rtup" ] && echo trader_new; exit 0;;
-  volume|network) { up || [ -n "$STUB_LEFT" ]; } && echo rtx; exit 0;;
+  volume|network) [ "$2" = rm ] && { touch "$S/rtdown"; exit 0; }; { up || [ -n "$STUB_LEFT" ]; } && echo rtx; exit 0;;
+  rm) touch "$S/rtdown"; exit 0;;
   ps)
     if [[ "$*" == *label=* ]]; then { up || [ -n "$STUB_LEFT" ]; } && echo rtc1; exit 0; fi
     echo aaa; echo bbb; exit 0;;
@@ -528,7 +529,7 @@ case "$1" in
     for a in "$@"; do
       case "$a" in
         up) e=$(sed -n 's/.*--env-file \\([^ ]*\\).*/\\1/p' <<<"$*"); echo "envmode $(stat -c %a "$e")" >> "$S/calls"; cp "$e" "$S/envseen"; touch "$S/rtup"; exit 0;;
-        down) touch "$S/rtdown"; exit 0;;
+        down) [ -n "$STUB_DOWN_FAIL" ] && exit 1; touch "$S/rtdown"; exit 0;;
         ps) echo rtc1; exit 0;;
         config) if [[ "$*" == *' -q'* ]]; then exit 0; fi; printf '%b' "\${STUB_CFG:-name: dailybot-restore-test\\nservices:\\n  restore:\\n    environment:\\n      BACKUP_KEY: x\\n      RESTORE_DATABASE_URL: postgres://restore:restore@restoredb:5432/restore\\n}"; exit 0;;
       esac
@@ -566,7 +567,6 @@ describe("dailybot-ops restore-test", () => {
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("live databases before: postgres template0 template1 trader trader_gc");
     expect(r.out).toContain("restore compose sha256 OK (db755a4c");
-    expect(r.out).toContain("restore env: BACKUP_KEY len=");
     expect(r.out).toContain("database trader: restored, mismatches=0");
     expect(r.out).toContain("database trader_gc: restored, mismatches=0");
     expect(r.out).toContain("production containers unchanged");
@@ -580,6 +580,24 @@ describe("dailybot-ops restore-test", () => {
     expect(r.audit).toMatch(/op=restore-test ok 20261212T021700Z/);
     cleaned(t, r);
     noSecret(r.out, readFileSync(join(t.s, "last.log"), "utf8"));
+  });
+
+  it("removes the project by label when compose down fails (no secret-holding container left behind)", () => {
+    const t = setupRT();
+    const r = rt(t, { STUB_DOWN_FAIL: "1" });
+    expect(r.status, r.out).toBe(0);
+    expect(r.calls.match(/ down -v --remove-orphans/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(r.calls).toMatch(/docker rm -f rtc1/);
+    expect(existsSync(join(t.s, "rt", "restore.env"))).toBe(false);
+    expect(r.out).toContain("RESULT: RESTORE TEST PASSED");
+  }, 30_000);
+
+  it("starts at the earliest allowed minute and prints no secret length", () => {
+    const t = setupRT();
+    const r = rt(t, { OPS_CLOCK: "01 24" });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("restore env: BACKUP_KEY ok");
+    expect(r.out).not.toMatch(/len=/);
   });
 
   it("downloads the pinned compose when absent and refuses a download with another sha256", () => {
@@ -611,7 +629,9 @@ describe("dailybot-ops restore-test", () => {
 
   it.each([
     ["the backup window", { OPS_CLOCK: "02 10" }, /daily backup window/],
-    ["an hourly close", { OPS_CLOCK: "10 57" }, /too close to an hourly close/],
+    ["a start that could reach the backup window", { OPS_CLOCK: "01 25" }, /daily backup window/],
+    ["an hourly close", { OPS_CLOCK: "10 57" }, /could reach an hourly close/],
+    ["a start that could reach the next hourly close", { OPS_CLOCK: "10 40" }, /could reach an hourly close/],
     ["an unlistable live server", { STUB_LIVEDB_FAIL: "1" }, /cannot list the live databases/],
     ["restore_* in the live server", { STUB_LIVE_RESTORE: "1" }, /LIVE server holds restore_\* databases/],
     ["a left-over restore project", { STUB_LEFT: "1" }, /project is left over/],
@@ -1231,7 +1251,7 @@ esac
 
   it("each runner content has its own OPS_VERSION (a change without a version bump fails here)", () => {
     // When the runner changes: raise OPS_VERSION in deploy/ops/dailybot-ops and add its sha256 here.
-    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce", 6: "d39e427f2882a308d08372ea59d682064d171227a501150a3a0c56dd1b505442", 7: "d5910affec790dab303b0bdc0637e7f71fb94ee450fe4f5169968d375dfe6772" };
+    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce", 6: "d39e427f2882a308d08372ea59d682064d171227a501150a3a0c56dd1b505442", 7: "d41be3f5f9ed0b31d4aad201dab46d9fa4cfec0292e55f972d7982fa73322479" };
     const v = Number(readFileSync(RUNNER, "utf8").match(/^OPS_VERSION=(\d+)/m)![1]);
     expect(VERSIONS[v], `OPS_VERSION ${v} not recorded`).toBe(sha(RUNNER));
     expect(v).toBe(Math.max(...Object.keys(VERSIONS).map(Number)));

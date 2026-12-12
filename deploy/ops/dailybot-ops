@@ -582,14 +582,17 @@ restore-test)
   # read-only session); a restore_* database in the live server stops the run.
   survive
   read -r hh mm <<<"$CLOCK"; hh=$((10#$hh)); mm=$((10#$mm))
-  if { [ "$hh" -eq 1 ] && [ "$mm" -ge 45 ]; } || [ "$hh" -eq 2 ]; then stop "inside the daily backup window (01:45-03:00 UTC); nothing changed"; fi
-  if [ "$mm" -ge 55 ] || [ "$mm" -lt 3 ]; then stop "too close to an hourly close (UTC minute $mm); run again at minute 03-54"; fi
+  # The run may take up to RT_WAIT_S (15 min) after the start: it must end before the daily backup
+  # window (01:45 UTC) and before the next hourly close (minute 55), so it starts only at minute 03-39
+  # and not from 01:25 to 03:00 (security review RT-02).
+  if { [ "$hh" -eq 1 ] && [ "$mm" -ge 25 ]; } || [ "$hh" -eq 2 ]; then stop "too close to or inside the daily backup window (01:25-03:00 UTC); nothing changed"; fi
+  if [ "$mm" -ge 40 ] || [ "$mm" -lt 3 ]; then stop "the run could reach an hourly close (UTC minute $mm); run again at minute 03-39"; fi
   [ -f "$SECRETS" ] || stop "$SECRETS missing"
   livedbs() { # names only; read-only session over the container's local socket
-    docker exec -e PGOPTIONS='-c default_transaction_read_only=on' "$LIVE_DB" \
+    timeout 60 docker exec -e PGOPTIONS='-c default_transaction_read_only=on' "$LIVE_DB" \
       psql -U trader -d postgres -XAtc 'SELECT datname FROM pg_database ORDER BY 1' 2>/dev/null
   }
-  rtleft() { docker ps -aq --filter "label=com.docker.compose.project=$RT_PROJ"; docker volume ls -q --filter "label=com.docker.compose.project=$RT_PROJ"; docker network ls -q --filter "label=com.docker.compose.project=$RT_PROJ"; }
+  rtleft() { timeout 60 docker ps -aq --filter "label=com.docker.compose.project=$RT_PROJ"; docker volume ls -q --filter "label=com.docker.compose.project=$RT_PROJ"; docker network ls -q --filter "label=com.docker.compose.project=$RT_PROJ"; }
   dbs0=$(livedbs) || stop "cannot list the live databases; nothing changed"
   grep -q '^trader$' <<<"$dbs0" || stop "live database list has no trader database; nothing changed"
   grep -q '^restore_' <<<"$dbs0" && stop "the LIVE server holds restore_* databases; nothing changed"
@@ -597,9 +600,16 @@ restore-test)
   [ -z "$(rtleft)" ] || stop "a $RT_PROJ project is left over (containers/volumes/networks); nothing changed"
   mkdir -p "$RT_DIR"; chmod 700 "$RT_DIR"
   F="$RT_DIR/docker-compose.restore-test.yml"; E="$RT_DIR/restore.env"
-  rtdc() { docker compose -p "$RT_PROJ" -f "$F" --env-file "$E" "$@"; }
-  cleanup() {
-    if [ -f "$E" ]; then rtdc down -v --remove-orphans >/dev/null 2>&1 || true; fi
+  rtdc() { timeout 600 docker compose -p "$RT_PROJ" -f "$F" --env-file "$E" "$@"; }
+  cleanup() { # unconditional; down twice, then remove the project's containers/volumes/networks by label (RT-01)
+    # down needs the required compose variables; without the real file, placeholders (never used to run).
+    [ -f "$E" ] || printf 'IMAGE_TAG=%s\nBACKUP_S3_URL=none\nBACKUP_KEY=none\n' "$RT_IMAGE_TAG" >"$E"
+    for _ in 1 2; do rtdc down -v --remove-orphans >/dev/null 2>&1 && break; sleep 5; done
+    if [ -n "$(rtleft 2>/dev/null)" ]; then
+      timeout 120 docker ps -aq --filter "label=com.docker.compose.project=$RT_PROJ" | xargs -r timeout 120 docker rm -f >/dev/null 2>&1 || true
+      timeout 120 docker volume ls -q --filter "label=com.docker.compose.project=$RT_PROJ" | xargs -r timeout 120 docker volume rm -f >/dev/null 2>&1 || true
+      timeout 120 docker network ls -q --filter "label=com.docker.compose.project=$RT_PROJ" | xargs -r timeout 120 docker network rm >/dev/null 2>&1 || true
+    fi
     rm -f "$E" "$F.tmp"
   }
   trap cleanup EXIT
@@ -619,7 +629,7 @@ restore-test)
     v=$(grep "^$k=" "$E" | cut -d= -f2-)
     [ -n "$v" ] || stop "restore env: $k is empty"
     case "$v" in *'$'*|*"'"*|*'"'*|*'\'*|*' '*|*'`'*) stop "restore env: $k has a character compose would change; values not shown";; esac
-    say "restore env: $k len=${#v} ok"
+    say "restore env: $k ok"
   done
   unset v
   rtdc config -q 2>&1 | redact || stop "restore compose config invalid"
@@ -638,7 +648,7 @@ restore-test)
   t=0
   while [ "$(docker inspect -f '{{.State.Status}}' "$c" 2>/dev/null || echo gone)" != exited ] && [ "$t" -lt "$RT_WAIT_S" ]; do sleep 5; t=$((t + 5)); done
   rc=$(docker inspect -f '{{.State.ExitCode}}' "$c" 2>/dev/null || echo none)
-  logs=$(docker logs "$c" 2>&1 || true)
+  logs=$(timeout 60 docker logs "$c" 2>&1 || true)
   other=$(grep -v -e '"msg":"database restored"' -e '"msg":"RESTORE TEST' <<<"$logs" || true)
   [ -z "$other" ] || brief <<<"$other" | head -n 40 || true
   while IFS= read -r l; do
@@ -654,7 +664,7 @@ restore-test)
   after=$(snapshot)
   dbs1=$(livedbs) || dbs1="(cannot list)"
   say "live databases after: $(paste -sd' ' <<<"$dbs1")"
-  [ -z "$left" ] || stop "restore project not fully removed; check by hand"
+  [ -z "$left" ] || stop "RESTORE PROJECT NOT REMOVED (containers/volumes/networks of $RT_PROJ remain); check by hand"
   say "restore project removed (containers, volume, network); env file deleted"
   if [ "$before" != "$after" ]; then diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | redact || true; stop "PRODUCTION CONTAINERS CHANGED during the restore test (see diff)"; fi
   say "production containers unchanged"

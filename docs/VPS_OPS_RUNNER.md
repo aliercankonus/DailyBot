@@ -138,8 +138,10 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   no external network or volume and no published port; the runner checks the resolved config too
   (exactly one database URL, the isolated restoredb; nothing published or external). BACKUP_S3_URL and
   BACKUP_KEY come from /root/dailybot-backup.env into a mode-600 env file that is deleted on every exit,
-  and the project is always removed with `down -v`. Refused (nothing started): the backup window
-  01:45-03:00 UTC, UTC minute 55-02 (hourly close), a missing/duplicate/unsafe secret, a left-over
+  and the project is always removed (`down -v`, retried, then by compose label; security review RT-01);
+  docker calls have timeouts (RT-03). Refused (nothing started): a start from 01:25 to 03:00 UTC or
+  outside minute 03-39, so the up to 15 min run ends before the backup window and the next hourly close
+  (RT-02); a missing/duplicate/unsafe secret (lengths are not printed, RT-04); a left-over
   restore project, a live server it cannot list or that already holds restore_*. Before/after: the
   production container snapshot must be identical and the live database list (names only, `SELECT
   datname` in a read-only session over the db container's local socket) unchanged. Output: level/msg
