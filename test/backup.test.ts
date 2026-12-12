@@ -199,6 +199,11 @@ describe.skipIf(!url)("backup -> S3 -> restore round trip (postgres)", () => {
   let admin: pg.Client;
   let server: http.Server, objects: Map<string, Buffer>, s3: S3;
   const work = () => join(tmp, "work");
+  // Backup stamps have second resolution and the fake bucket never overwrites (object lock), so two
+  // backups in the same wall-clock second collide with 403 ObjectLocked. Each backup in this suite
+  // takes its time from here: at least one second after the previous one, never before real time.
+  let lastNow = 0;
+  const nextNow = () => { lastNow = Math.max(Date.now(), lastNow + 1000); return new Date(lastNow); };
   const sql = async (db: string, q: string) => {
     const c = new pg.Client({ connectionString: withDb(url!, db) });
     await c.connect();
@@ -238,7 +243,7 @@ describe.skipIf(!url)("backup -> S3 -> restore round trip (postgres)", () => {
   });
 
   it("backs up each database in its own snapshot, records its timing, and never overwrites an object", async () => {
-    const m = await backupAll({ databaseUrl: url!, s3, key: KEY, workDir: work(), include: [eng, gen], image: "test" });
+    const m = await backupAll({ databaseUrl: url!, s3, key: KEY, workDir: work(), include: [eng, gen], image: "test", now: nextNow() });
     expect(m.version).toBe(2);
     expect(m.databases.map((d) => d.name)).toEqual([eng, gen]);
     for (const d of m.databases) expect(Date.parse(d.startedAt) <= Date.parse(d.snapshotAt) && Date.parse(d.snapshotAt) <= Date.parse(d.finishedAt)).toBe(true);
@@ -320,6 +325,9 @@ describe.skipIf(!url)("backup -> S3 -> restore round trip (postgres)", () => {
 
     it("a second run on the same directory fails at once and never deletes the first run's files", async () => {
       const dir = join(tmp, "lock-a");
+      // Own backup, so restoreAll below finds a manifest and reaches the lock check even when this
+      // test runs alone (vitest -t), without relying on an earlier test's upload.
+      await backupAll({ databaseUrl: url!, s3, key: KEY, workDir: join(tmp, "lock-seed"), include: [gen], now: nextNow() });
       const held = await lockWorkDir(url!, dir);
       try {
         const file = await plant(dir);
@@ -335,7 +343,7 @@ describe.skipIf(!url)("backup -> S3 -> restore round trip (postgres)", () => {
         await held.release();
       }
       // Released: the next run gets the lock and sweeps the leftover.
-      const m = await backupAll({ databaseUrl: url!, s3, key: KEY, workDir: dir, include: [gen] });
+      const m = await backupAll({ databaseUrl: url!, s3, key: KEY, workDir: dir, include: [gen], now: nextNow() });
       expect(m.databases.map((d) => d.name)).toEqual([gen]);
       expect(existsSync(join(dir, "run-inflight"))).toBe(false);
     });
