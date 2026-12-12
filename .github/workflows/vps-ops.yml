@@ -9,10 +9,10 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "status | backup-logs | backup-start | backup-update | gc-precheck | compose-diff | gc-deploy | gc-rollback | ops-update | gc-health | account-summary"
+        description: "status | backup-logs | backup-start | backup-update | gc-precheck | compose-diff | gc-deploy | gc-rollback | ops-update | gc-health | account-summary | restore-test"
         type: choice
         required: true
-        options: [status, backup-logs, backup-start, backup-update, gc-precheck, compose-diff, gc-deploy, gc-rollback, ops-update, gc-health, account-summary]
+        options: [status, backup-logs, backup-start, backup-update, gc-precheck, compose-diff, gc-deploy, gc-rollback, ops-update, gc-health, account-summary, restore-test]
 
 permissions: {}
 
@@ -34,7 +34,7 @@ jobs:
           HOST: ${{ secrets.VPS_OPS_HOST }} # secrets: the IP is masked in the public log
         run: |
           set -euo pipefail
-          case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary) ;; *) echo "unsupported operation"; exit 64;; esac
+          case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary|restore-test) ;; *) echo "unsupported operation"; exit 64;; esac
           [ -n "$SSH_KEY" ] && [ -n "$KNOWN_HOSTS" ] && [ -n "$HOST" ] || { echo "environment vps-ops is not configured"; exit 1; }
           d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
           printf '%s\n' "$SSH_KEY" >"$d/id"; chmod 600 "$d/id"

@@ -24,7 +24,7 @@ Sources: GitHub "Deployments and environments" docs; OpenSSH authorized_keys `co
 ```
 agent --gh api workflow_dispatch--> GitHub Actions job "vps-ops"
         (operation = status | backup-logs | backup-start | backup-update | gc-precheck | compose-diff
-                     | gc-deploy | gc-rollback | ops-update | gc-health | account-summary)
+                     | gc-deploy | gc-rollback | ops-update | gc-health | account-summary | restore-test)
             | waits for the OWNER's approval (environment vps-ops, required reviewer, branch main only)
             | only then gets secret VPS_OPS_SSH_KEY; no checkout, permissions {}
             v
@@ -129,6 +129,25 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   row limit (security review SEC-02). `CHECK FAILED` when the query fails or gives no output; then the
   job exits 1 and the audit says so (SEC-01). Then the GC API summary. Output goes through redact().
   Installed with `ops-update`. It changes nothing.
+- `restore-test` (added 2026-12-12, OPS_VERSION 7; owner: "Restore testini sen yap", conditions: separate
+  isolated environment, no production database connection, a real backup, integrity checks, application
+  and database checks after the restore, a report). Restores the newest real backup (manifest at most 26 h
+  old) with `node dist/cli/backup.js --restore` in the separate compose project `dailybot-restore-test`
+  from the pinned `docker-compose.restore-test.yml` (main, sha256 db755a4c..., the file of the owner's
+  passed test of 2026-12-10), image 5f10001. The project has its own tmpfs PostgreSQL, no DATABASE_URL,
+  no external network or volume and no published port; the runner checks the resolved config too
+  (exactly one database URL, the isolated restoredb; nothing published or external). BACKUP_S3_URL and
+  BACKUP_KEY come from /root/dailybot-backup.env into a mode-600 env file that is deleted on every exit,
+  and the project is always removed with `down -v`. Refused (nothing started): the backup window
+  01:45-03:00 UTC, UTC minute 55-02 (hourly close), a missing/duplicate/unsafe secret, a left-over
+  restore project, a live server it cannot list or that already holds restore_*. Before/after: the
+  production container snapshot must be identical and the live database list (names only, `SELECT
+  datname` in a read-only session over the db container's local socket) unchanged. Output: level/msg
+  lines, per database `restored, mismatches=N` (no row counts, the job log is public), then
+  `RESULT: RESTORE TEST PASSED (stamp, databases, rtoSeconds, exit 0)` or `RESULT: STOPPED`. The checks
+  themselves are the CLI's (docs/BACKUP.md "Restore test"): checksums, signature, pg_restore
+  --exit-on-error, row counts, columns, constraints, indexes, critical-table digests, sequences, and the
+  application smoke test (today's schema.sql in a rolled-back transaction + PgRepo reads).
 - `account-summary` (added 2026-12-11, OPS_VERSION 4, READ-ONLY, owner-approved 2026-12-11): the
   dashboard numbers without the dashboard password. Runs inside the dashboard container
   (`docker exec -w /app dailybot-dashboard-1`), reuses the dashboard's own `engineSnapshot()` with a pg

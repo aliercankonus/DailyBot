@@ -22,13 +22,21 @@ OLD_COMPOSE_SHA=bdf76727f7a75ea338c710ffda42aad1d95db11872533088ce114f98459c4037
 SBIN=/usr/local/sbin; SUDOD=/etc/sudoers.d; PREV=/root/dailybot-ops-prev   # ops-update targets
 OWN=(-o root -g root)
 LOGF=/var/log/dailybot-ops-last.log      # full output of the last mutating run (survives a disconnect)
-OPS_VERSION=6                            # ops-update refuses a runner whose OPS_VERSION is not higher
+OPS_VERSION=7                            # ops-update refuses a runner whose OPS_VERSION is not higher
 # Test hook only: sudo env_reset (and sudoers !setenv) drop OPS_TEST and OPS_* in production.
 if [ "${OPS_TEST:-}" = 1 ]; then
   PATH=$OPS_PATH; DIR=$OPS_DIR; SECRETS=$OPS_SECRETS; AUDIT=$OPS_AUDIT; LOCK=$OPS_LOCK; WAIT_S=$OPS_WAIT_S; PROJ=$OPS_PROJ; BK=$OPS_BK; CLOCK=$OPS_CLOCK; OLD_COMPOSE_SHA=$OPS_OLD_COMPOSE_SHA
   SBIN=$OPS_SBIN; SUDOD=$OPS_SUDOD; PREV=$OPS_PREV; OWN=(); LOGF=$OPS_LOGF
+  RT_DIR=${OPS_RT_DIR:-$OPS_DIR/rt}; RT_WAIT_S=${OPS_RT_WAIT_S:-10}
 fi
 export PATH
+# restore-test: isolated project from the pinned docker-compose.restore-test.yml (main, same sha as
+# the owner's passed test of 2026-12-10), image = the GC image with the current restore code.
+RT_DIR=${RT_DIR:-/root/dailybot-restore-test}; RT_WAIT_S=${RT_WAIT_S:-900}
+RT_PROJ=dailybot-restore-test
+RT_COMPOSE_SHA=db755a4c126573a5cfcaee710cdd035a304468babcb2a808ab286d13353eb4d1
+RT_IMAGE_TAG=5f100012ed971e0918faa3b099ec64726d51346a
+LIVE_DB=dailybot-db-1
 SRC=dailybot-engine-st-1                 # REGISTRY_DATABASE_URL = live main-database URL
 CTR=dailybot-backup-db-backup-1
 # Pinned artifact: docker-compose.backup.yml with the heartbeat image (main 46267e0). It is fetched
@@ -61,7 +69,7 @@ stop() { say "RESULT: STOPPED: $*"; audit "stopped: $*"; exit 1; }
 brief() { sed -nE 's/.*"level":"([a-z]+)".*"msg":"([^"]{0,200})".*/\1 \2/p; t; s/.*/(non-json line)/p' | redact; }
 
 OP=${1:-}
-case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary) ;; *) OP=invalid; stop "unsupported operation";; esac
+case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary|restore-test) ;; *) OP=invalid; stop "unsupported operation";; esac
 [ "$#" -eq 1 ] || stop "exactly one argument expected"
 
 exec 9>"$LOCK"
@@ -565,6 +573,99 @@ compose-diff)
     diff "$T/r" "$T/live" | grep '^[<>]' | safe "$T/r" | redact | head -n 80 || true
   done
   audit "ok"; exit 0 ;;
+restore-test)
+  # Isolated restore test (docs/BACKUP.md "Restore test", docs/VPS_OPS_RUNNER.md). Restores the newest
+  # real backup into a separate compose project with its own tmpfs PostgreSQL: no DATABASE_URL, no
+  # external network or volume, no published port. Secrets come from the owner's file on this host
+  # into a mode-600 env file that is always deleted; the project is always removed (down -v).
+  # Before/after: production containers identical and the live database list unchanged (SELECT only,
+  # read-only session); a restore_* database in the live server stops the run.
+  survive
+  read -r hh mm <<<"$CLOCK"; hh=$((10#$hh)); mm=$((10#$mm))
+  if { [ "$hh" -eq 1 ] && [ "$mm" -ge 45 ]; } || [ "$hh" -eq 2 ]; then stop "inside the daily backup window (01:45-03:00 UTC); nothing changed"; fi
+  if [ "$mm" -ge 55 ] || [ "$mm" -lt 3 ]; then stop "too close to an hourly close (UTC minute $mm); run again at minute 03-54"; fi
+  [ -f "$SECRETS" ] || stop "$SECRETS missing"
+  livedbs() { # names only; read-only session over the container's local socket
+    docker exec -e PGOPTIONS='-c default_transaction_read_only=on' "$LIVE_DB" \
+      psql -U trader -d postgres -XAtc 'SELECT datname FROM pg_database ORDER BY 1' 2>/dev/null
+  }
+  rtleft() { docker ps -aq --filter "label=com.docker.compose.project=$RT_PROJ"; docker volume ls -q --filter "label=com.docker.compose.project=$RT_PROJ"; docker network ls -q --filter "label=com.docker.compose.project=$RT_PROJ"; }
+  dbs0=$(livedbs) || stop "cannot list the live databases; nothing changed"
+  grep -q '^trader$' <<<"$dbs0" || stop "live database list has no trader database; nothing changed"
+  grep -q '^restore_' <<<"$dbs0" && stop "the LIVE server holds restore_* databases; nothing changed"
+  say "live databases before: $(paste -sd' ' <<<"$dbs0")"
+  [ -z "$(rtleft)" ] || stop "a $RT_PROJ project is left over (containers/volumes/networks); nothing changed"
+  mkdir -p "$RT_DIR"; chmod 700 "$RT_DIR"
+  F="$RT_DIR/docker-compose.restore-test.yml"; E="$RT_DIR/restore.env"
+  rtdc() { docker compose -p "$RT_PROJ" -f "$F" --env-file "$E" "$@"; }
+  cleanup() {
+    if [ -f "$E" ]; then rtdc down -v --remove-orphans >/dev/null 2>&1 || true; fi
+    rm -f "$E" "$F.tmp"
+  }
+  trap cleanup EXIT
+  if [ ! -f "$F" ] || [ "$(sha256sum "$F" | cut -d' ' -f1)" != "$RT_COMPOSE_SHA" ]; then
+    curl -fsSL --max-time 60 -o "$F.tmp" "https://raw.githubusercontent.com/aliercankonus/DailyBot/$COMPOSE_REF/docker-compose.restore-test.yml" \
+      || stop "restore compose download failed; nothing changed"
+    got=$(sha256sum "$F.tmp" | cut -d' ' -f1)
+    [ "$got" = "$RT_COMPOSE_SHA" ] || stop "downloaded restore compose sha256 mismatch ($got); nothing changed"
+    mv "$F.tmp" "$F"
+  fi
+  say "restore compose sha256 OK ($RT_COMPOSE_SHA); image ${RT_IMAGE_TAG:0:7}"
+  { printf 'IMAGE_TAG=%s\n' "$RT_IMAGE_TAG"; grep -E '^(BACKUP_S3_URL|BACKUP_KEY)=' "$SECRETS" || true; } >"$E"
+  chmod 600 "$E"
+  add_secrets "$E"
+  for k in BACKUP_S3_URL BACKUP_KEY; do
+    [ "$(grep -c "^$k=" "$E" || true)" = 1 ] || stop "restore env: $k must be present exactly once; values not shown"
+    v=$(grep "^$k=" "$E" | cut -d= -f2-)
+    [ -n "$v" ] || stop "restore env: $k is empty"
+    case "$v" in *'$'*|*"'"*|*'"'*|*'\'*|*' '*|*'`'*) stop "restore env: $k has a character compose would change; values not shown";; esac
+    say "restore env: $k len=${#v} ok"
+  done
+  unset v
+  rtdc config -q 2>&1 | redact || stop "restore compose config invalid"
+  # Isolation of the resolved project (test/restoreTestCompose.test.ts proves the file; this checks it here).
+  cfg=$(rtdc config 2>/dev/null) || stop "restore compose config failed"
+  [ "$(grep -c 'DATABASE_URL:' <<<"$cfg" || true)" = 1 ] && grep -qE '^ +RESTORE_DATABASE_URL: postgres://restore:restore@restoredb:5432/restore$' <<<"$cfg" \
+    || stop "restore project must have exactly one database URL, the isolated restoredb"
+  grep -qE '^[ -]*(published|external): ' <<<"$cfg" && stop "restore project publishes a port or uses an external resource"
+  unset cfg
+  before=$(snapshot)
+  say "production containers before: $(grep -c . <<<"$before" || true)"
+  rtdc up -d restoredb 2>&1 | redact || stop "restore database start failed (output above)"
+  rtdc up -d --no-recreate restore 2>&1 | redact || stop "restore container start failed (output above)"
+  c=$(rtdc ps -aq restore | head -n 1)
+  [ -n "$c" ] || stop "restore container not found"
+  t=0
+  while [ "$(docker inspect -f '{{.State.Status}}' "$c" 2>/dev/null || echo gone)" != exited ] && [ "$t" -lt "$RT_WAIT_S" ]; do sleep 5; t=$((t + 5)); done
+  rc=$(docker inspect -f '{{.State.ExitCode}}' "$c" 2>/dev/null || echo none)
+  logs=$(docker logs "$c" 2>&1 || true)
+  other=$(grep -v -e '"msg":"database restored"' -e '"msg":"RESTORE TEST' <<<"$logs" || true)
+  [ -z "$other" ] || brief <<<"$other" | head -n 40 || true
+  while IFS= read -r l; do
+    d=$(sed -nE 's/.*"database":"([a-z0-9_]{1,63})".*/\1/p' <<<"$l"); m=$(sed -nE 's/.*"mismatches":([0-9]+).*/\1/p' <<<"$l")
+    say "database ${d:-?}: restored, mismatches=${m:-?}"
+  done < <(grep '"msg":"database restored"' <<<"$logs" || true)
+  res=$(grep -E '"msg":"RESTORE TEST (PASSED|FAILED)"' <<<"$logs" | tail -n 1 || true)
+  unset logs
+  stamp=$(sed -nE 's/.*"stamp":"([0-9]{8}T[0-9]{6}Z)".*/\1/p' <<<"$res"); rto=$(sed -nE 's/.*"rtoSeconds":([0-9.]+).*/\1/p' <<<"$res")
+  n=$(grep -o '"target":"restore_' <<<"$res" | wc -l || true)
+  cleanup; trap - EXIT
+  left=$(rtleft)
+  after=$(snapshot)
+  dbs1=$(livedbs) || dbs1="(cannot list)"
+  say "live databases after: $(paste -sd' ' <<<"$dbs1")"
+  [ -z "$left" ] || stop "restore project not fully removed; check by hand"
+  say "restore project removed (containers, volume, network); env file deleted"
+  if [ "$before" != "$after" ]; then diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | redact || true; stop "PRODUCTION CONTAINERS CHANGED during the restore test (see diff)"; fi
+  say "production containers unchanged"
+  [ "$dbs0" = "$dbs1" ] || stop "LIVE DATABASE LIST CHANGED during the restore test"
+  say "live databases unchanged, no restore_* in the live server"
+  case "$res" in
+    *'"msg":"RESTORE TEST PASSED"'*) [ "$rc" = 0 ] || stop "PASSED line but exit code $rc"
+      say "RESULT: RESTORE TEST PASSED (stamp ${stamp:-?}, databases $n, rtoSeconds ${rto:-?}, exit 0)"; audit "ok $stamp"; exit 0 ;;
+    *'"msg":"RESTORE TEST FAILED"'*) stop "RESTORE TEST FAILED (stamp ${stamp:-?}, exit $rc; per-database lines above)" ;;
+    *) stop "no result line (exit $rc, waited ${t}s; log lines above)" ;;
+  esac ;;
 backup-logs)
   [ -f "$DIR/backup.env" ] && add_secrets "$DIR/backup.env"
   say "backup container: $(health)"

@@ -6,7 +6,7 @@
 // approval-gated, has no checkout and no permissions.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,7 +24,7 @@ const PW = "SECRETPW0rd";
 const KEY = "SECRETKEYVALUE0123456789abcdefABCDEF0123456=";
 const S3 = "https://KEYID123:SECRETS3VALUE@s3.us-east-005.backblazeb2.com/b?region=us-east-005&prefix=dailybot";
 const READLIST = ["status", "backup-logs", "gc-health", "account-summary"]; // account-summary: option B output // read key: change nothing
-const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck", "compose-diff", "gc-deploy", "gc-rollback", "ops-update", "gc-health", "account-summary"];
+const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck", "compose-diff", "gc-deploy", "gc-rollback", "ops-update", "gc-health", "account-summary", "restore-test"];
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
 // ---- gate ------------------------------------------------------------------------------------
@@ -151,7 +151,7 @@ function run(t: ReturnType<typeof setupRunner>, args: string[], env: Record<stri
   const r = spawnSync("bash", [RUNNER, ...args], {
     encoding: "utf8",
     env: { OPS_TEST: "1", OPS_PATH: `${t.bin}:/usr/bin:/bin`, OPS_DIR: t.dir, OPS_SECRETS: t.secrets, OPS_AUDIT: join(t.s, "audit"), OPS_LOCK: join(t.s, "lock"),
-      OPS_WAIT_S: "20", OPS_PROJ: join(t.s, "proj"), OPS_BK: join(t.s, "bk"), OPS_CLOCK: "20 10", OPS_OLD_COMPOSE_SHA: "none", OPS_SBIN: join(t.s, "sbin"), OPS_SUDOD: join(t.s, "sudoers.d"), OPS_PREV: join(t.s, "prev"), OPS_LOGF: join(t.s, "last.log"), S: t.s, STUB_DBURL: t.dburl, STUB_LOGS: OK_LOGS, STUB_COMPOSE_SRC: COMPOSE, ...env },
+      OPS_WAIT_S: "20", OPS_PROJ: join(t.s, "proj"), OPS_BK: join(t.s, "bk"), OPS_CLOCK: "20 10", OPS_OLD_COMPOSE_SHA: "none", OPS_SBIN: join(t.s, "sbin"), OPS_SUDOD: join(t.s, "sudoers.d"), OPS_PREV: join(t.s, "prev"), OPS_LOGF: join(t.s, "last.log"), OPS_RT_DIR: join(t.s, "rt"), OPS_RT_WAIT_S: "10", S: t.s, STUB_DBURL: t.dburl, STUB_LOGS: OK_LOGS, STUB_COMPOSE_SRC: COMPOSE, ...env },
   });
   const calls = existsSync(join(t.s, "calls")) ? readFileSync(join(t.s, "calls"), "utf8") : "";
   const audit = existsSync(join(t.s, "audit")) ? readFileSync(join(t.s, "audit"), "utf8") : "";
@@ -502,6 +502,138 @@ exit 0
       expect(r.out).toMatch(msg);
       expect(r.calls).not.toContain("exec");
     });
+});
+
+// ---- restore-test (isolated project, real backup) -------------------------------------------
+const RTCOMPOSE = join(ROOT, "docker-compose.restore-test.yml");
+const RTSTUB = `#!/usr/bin/env bash
+echo "docker $*" >> "$S/calls"
+up() { [ -f "$S/rtup" ] && [ ! -f "$S/rtdown" ]; }
+case "$1" in
+  exec)
+    [ -n "$STUB_LIVEDB_FAIL" ] && exit 1
+    printf 'postgres\\ntemplate0\\ntemplate1\\ntrader\\ntrader_gc\\n'; [ -n "$STUB_LIVE_RESTORE" ] && echo restore_trader
+    [ -n "$STUB_DB_ADD" ] && [ -f "$S/rtup" ] && echo trader_new; exit 0;;
+  volume|network) { up || [ -n "$STUB_LEFT" ]; } && echo rtx; exit 0;;
+  ps)
+    if [[ "$*" == *label=* ]]; then { up || [ -n "$STUB_LEFT" ]; } && echo rtc1; exit 0; fi
+    echo aaa; echo bbb; exit 0;;
+  inspect)
+    if [ "$*" = "inspect -f {{.State.Status}} rtc1" ]; then [ -n "$STUB_RUNNING" ] && echo running || echo exited; exit 0; fi
+    if [ "$*" = "inspect -f {{.State.ExitCode}} rtc1" ]; then echo "\${STUB_RC:-0}"; exit 0; fi
+    sfx=0; [ -f "$S/rtup" ] && [ -n "$STUB_CHANGE" ] && sfx=1
+    echo "/dailybot-engine-st-1 aaa ghcr.io/x:5f10001 running 2026-12-11T23:10:00Z $sfx"
+    echo "/dailybot-db-1 bbb postgres:16-alpine running 2026-12-07T00:00:00Z 0"; exit 0;;
+  compose)
+    for a in "$@"; do
+      case "$a" in
+        up) e=$(sed -n 's/.*--env-file \\([^ ]*\\).*/\\1/p' <<<"$*"); echo "envmode $(stat -c %a "$e")" >> "$S/calls"; cp "$e" "$S/envseen"; touch "$S/rtup"; exit 0;;
+        down) touch "$S/rtdown"; exit 0;;
+        ps) echo rtc1; exit 0;;
+        config) if [[ "$*" == *' -q'* ]]; then exit 0; fi; printf '%b' "\${STUB_CFG:-name: dailybot-restore-test\\nservices:\\n  restore:\\n    environment:\\n      BACKUP_KEY: x\\n      RESTORE_DATABASE_URL: postgres://restore:restore@restoredb:5432/restore\\n}"; exit 0;;
+      esac
+    done; exit 0;;
+  logs) printf '%b' "$STUB_LOGS"; exit 0;;
+esac
+exit 0
+`;
+const RT_OK = '{"level":"info","msg":"restore start","stamp":"20261212T021700Z"}\\n{"level":"info","msg":"database restored","database":"trader","target":"restore_trader","rows":87092,"smoke":"engine: x=1","mismatches":0}\\n{"level":"info","msg":"database restored","database":"trader_gc","target":"restore_trader_gc","rows":3027,"smoke":"engine: x=1","mismatches":0}\\n{"level":"info","msg":"RESTORE TEST PASSED","stamp":"20261212T021700Z","rtoSeconds":8,"snapshotSpreadMs":8898,"databases":[{"name":"trader","target":"restore_trader","rows":87092},{"name":"trader_gc","target":"restore_trader_gc","rows":3027}]}\\n';
+
+describe("dailybot-ops restore-test", () => {
+  const setupRT = (o: { compose?: "bad"; secrets?: string } = {}) => {
+    const t = setupRunner({ secrets: o.secrets });
+    writeFileSync(join(t.bin, "docker"), RTSTUB);
+    mkdirSync(join(t.s, "rt"));
+    copyFileSync(RTCOMPOSE, join(t.s, "rt", "docker-compose.restore-test.yml"));
+    if (o.compose === "bad") writeFileSync(join(t.s, "rt", "docker-compose.restore-test.yml"), "name: dailybot\n");
+    return t;
+  };
+  const rt = (t: ReturnType<typeof setupRunner>, env: Record<string, string> = {}) =>
+    run(t, ["restore-test"], { STUB_LOGS: RT_OK, STUB_COMPOSE_SRC: RTCOMPOSE, ...env });
+  const cleaned = (t: ReturnType<typeof setupRunner>, r: ReturnType<typeof run>) => {
+    expect(r.calls).toMatch(/docker compose -p dailybot-restore-test -f \S+ --env-file \S+ down -v --remove-orphans/);
+    expect(existsSync(join(t.s, "rt", "restore.env"))).toBe(false);
+  };
+  const nothingStarted = (t: ReturnType<typeof setupRunner>, r: ReturnType<typeof run>) => {
+    expect(r.status).toBe(1);
+    expect(r.calls).not.toMatch(/ up /);
+    expect(existsSync(join(t.s, "rt", "restore.env"))).toBe(false);
+  };
+
+  it("restores the newest backup in the isolated project, checks before/after, removes everything; no secret printed", () => {
+    const t = setupRT();
+    const r = rt(t);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("live databases before: postgres template0 template1 trader trader_gc");
+    expect(r.out).toContain("restore compose sha256 OK (db755a4c");
+    expect(r.out).toContain("restore env: BACKUP_KEY len=");
+    expect(r.out).toContain("database trader: restored, mismatches=0");
+    expect(r.out).toContain("database trader_gc: restored, mismatches=0");
+    expect(r.out).toContain("production containers unchanged");
+    expect(r.out).toContain("live databases unchanged, no restore_* in the live server");
+    expect(r.out).toContain("RESULT: RESTORE TEST PASSED (stamp 20261212T021700Z, databases 2, rtoSeconds 8, exit 0)");
+    expect(r.out).not.toMatch(/87092|3027/); // no row counts in the public job log
+    expect(r.calls).toContain("envmode 600");
+    expect(r.calls).toMatch(/docker exec -e PGOPTIONS=-c default_transaction_read_only=on dailybot-db-1 psql -U trader -d postgres -XAtc SELECT datname FROM pg_database ORDER BY 1/);
+    expect(r.calls).not.toMatch(/docker compose -p dailybot /); // never the live project
+    expect(readFileSync(join(t.s, "envseen"), "utf8")).toMatch(/^IMAGE_TAG=5f100012ed971e0918faa3b099ec64726d51346a\nBACKUP_S3_URL=.*\nBACKUP_KEY=.*\n$/);
+    expect(r.audit).toMatch(/op=restore-test ok 20261212T021700Z/);
+    cleaned(t, r);
+    noSecret(r.out, readFileSync(join(t.s, "last.log"), "utf8"));
+  });
+
+  it("downloads the pinned compose when absent and refuses a download with another sha256", () => {
+    const t = setupRT();
+    rmSync(join(t.s, "rt", "docker-compose.restore-test.yml"));
+    expect(rt(t).status).toBe(0);
+    const t2 = setupRT({ compose: "bad" });
+    const r = rt(t2, { STUB_COMPOSE_SRC: COMPOSE });
+    expect(r.out).toMatch(/downloaded restore compose sha256 mismatch/);
+    nothingStarted(t2, r);
+  });
+
+  it.each([
+    ["a FAILED result", { STUB_LOGS: '{"level":"error","msg":"RESTORE TEST FAILED","stamp":"20261212T021700Z"}\\n', STUB_RC: "1" }, /RESTORE TEST FAILED \(stamp 20261212T021700Z, exit 1/],
+    ["no result line", { STUB_LOGS: '{"level":"error","msg":"boom"}\\n', STUB_RC: "1" }, /no result line \(exit 1/],
+    ["a container that never exits", { STUB_RUNNING: "1", STUB_LOGS: "", OPS_RT_WAIT_S: "0" }, /no result line/],
+    ["a PASSED line with a non-zero exit", { STUB_RC: "2" }, /PASSED line but exit code 2/],
+    ["a production container change", { STUB_CHANGE: "1" }, /PRODUCTION CONTAINERS CHANGED/],
+    ["a live database list change", { STUB_DB_ADD: "1" }, /LIVE DATABASE LIST CHANGED/],
+  ])("stops on %s and still removes the project and the env file", (_n, env, msg) => {
+    const t = setupRT();
+    const r = rt(t, env as Record<string, string>);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(msg);
+    expect(r.out).not.toContain("RESULT: RESTORE TEST PASSED");
+    cleaned(t, r);
+    noSecret(r.out);
+  });
+
+  it.each([
+    ["the backup window", { OPS_CLOCK: "02 10" }, /daily backup window/],
+    ["an hourly close", { OPS_CLOCK: "10 57" }, /too close to an hourly close/],
+    ["an unlistable live server", { STUB_LIVEDB_FAIL: "1" }, /cannot list the live databases/],
+    ["restore_* in the live server", { STUB_LIVE_RESTORE: "1" }, /LIVE server holds restore_\* databases/],
+    ["a left-over restore project", { STUB_LEFT: "1" }, /project is left over/],
+    ["a resolved project with the live database URL", { STUB_CFG: "services:\\n  restore:\\n    environment:\\n      DATABASE_URL: postgres://trader:x@db:5432/trader\\n      RESTORE_DATABASE_URL: postgres://restore:restore@restoredb:5432/restore\\n" }, /exactly one database URL/],
+    ["a resolved project with another restore target", { STUB_CFG: "services:\\n  restore:\\n    environment:\\n      RESTORE_DATABASE_URL: postgres://trader:x@db:5432/trader\\n" }, /exactly one database URL/],
+    ["a published port", { STUB_CFG: "services:\\n  restore:\\n    environment:\\n      RESTORE_DATABASE_URL: postgres://restore:restore@restoredb:5432/restore\\n    ports:\\n      - published: 5432\\n" }, /publishes a port/],
+  ])("refuses %s and starts nothing", (_n, env, msg) => {
+    const t = setupRT();
+    const r = rt(t, env as Record<string, string>);
+    expect(r.out).toMatch(msg);
+    nothingStarted(t, r);
+    noSecret(r.out);
+  });
+
+  it.each([["missing key", `BACKUP_S3_URL=${S3}\n`], ["duplicate key", `BACKUP_S3_URL=${S3}\nBACKUP_KEY=${KEY}\nBACKUP_KEY=${KEY}\n`], ["a $ in the key", `BACKUP_S3_URL=${S3}\nBACKUP_KEY=ab$cdKEY\n`]])("refuses a secrets file with %s; values not shown", (_n, secrets) => {
+    const t = setupRT({ secrets });
+    const r = rt(t);
+    expect(r.out).toMatch(/restore env: BACKUP_(KEY|S3_URL) .*values not shown|restore env: BACKUP_KEY must be present/);
+    nothingStarted(t, r);
+    noSecret(r.out);
+    expect(r.out).not.toContain("ab$cd");
+  });
 });
 
 // ---- account-summary (read-only) --------------------------------------------------------------
@@ -977,7 +1109,7 @@ describe("dailybot-ops ops-update", () => {
     const srv = join(t.s, "srv"); mkdirSync(srv);
     const files: Record<string, string> = {};
     for (const f of ["dailybot-ops-gate", "dailybot-ops", "sudoers.dailybot-ops"]) files[f] = readFileSync(join(OPS, f), "utf8");
-    files["dailybot-ops"] = files["dailybot-ops"].replace(/^OPS_VERSION=\d+/m, `OPS_VERSION=${o.version ?? 7}`);
+    files["dailybot-ops"] = files["dailybot-ops"].replace(/^OPS_VERSION=\d+/m, `OPS_VERSION=${o.version ?? 8}`);
     for (const [f, fn] of Object.entries(o.pinned ?? {})) files[f] = fn(files[f]);
     const h = (x: string) => createHash("sha256").update(x).digest("hex");
     for (const [f, x] of Object.entries(files)) writeFileSync(join(srv, f), x);
@@ -1006,7 +1138,7 @@ esac
     const { t, sb, sd } = setup();
     const r = run(t, ["ops-update"]);
     expect(r.status, r.out).toBe(0);
-    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}, OPS_VERSION 6 -> 7`);
+    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}, OPS_VERSION 7 -> 8`);
     expect(r.out).toContain("new gate deny test OK"); expect(r.out).toContain("sudo scope OK");
     expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe(readFileSync(join(t.s, "srv", "dailybot-ops"), "utf8"));
     expect(readFileSync(join(sb, "dailybot-ops-gate"), "utf8")).toBe(readFileSync(GATE, "utf8"));
@@ -1044,10 +1176,10 @@ esac
   });
 
   it("refuses a runner whose OPS_VERSION is not higher (no downgrade/replay); nothing changed", () => {
-    const { t, sb } = setup({ version: 6 });
+    const { t, sb } = setup({ version: 7 });
     const r = run(t, ["ops-update"]);
     expect(r.status).toBe(1);
-    expect(r.out).toMatch(/OPS_VERSION 6, not above the installed 6; nothing changed/);
+    expect(r.out).toMatch(/OPS_VERSION 7, not above the installed 7; nothing changed/);
     expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
   });
 
@@ -1099,7 +1231,7 @@ esac
 
   it("each runner content has its own OPS_VERSION (a change without a version bump fails here)", () => {
     // When the runner changes: raise OPS_VERSION in deploy/ops/dailybot-ops and add its sha256 here.
-    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce", 6: "d39e427f2882a308d08372ea59d682064d171227a501150a3a0c56dd1b505442" };
+    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce", 6: "d39e427f2882a308d08372ea59d682064d171227a501150a3a0c56dd1b505442", 7: "d5910affec790dab303b0bdc0637e7f71fb94ee450fe4f5169968d375dfe6772" };
     const v = Number(readFileSync(RUNNER, "utf8").match(/^OPS_VERSION=(\d+)/m)![1]);
     expect(VERSIONS[v], `OPS_VERSION ${v} not recorded`).toBe(sha(RUNNER));
     expect(v).toBe(Math.max(...Object.keys(VERSIONS).map(Number)));
@@ -1115,7 +1247,7 @@ esac
 
 // ---- allowlists, installer, workflow ---------------------------------------------------------
 describe("allowlists and installer", () => {
-  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
+  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary|restore-test/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
   it("gate, sudoers, runner and workflow allow exactly the same eleven operations", () => {
     const want = [...OPSLIST].sort();
     expect(words(readFileSync(GATE, "utf8").split("case")[1].split(")")[0])).toEqual(want);
