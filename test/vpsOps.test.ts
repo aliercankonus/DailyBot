@@ -24,7 +24,7 @@ const PW = "SECRETPW0rd";
 const KEY = "SECRETKEYVALUE0123456789abcdefABCDEF0123456=";
 const S3 = "https://KEYID123:SECRETS3VALUE@s3.us-east-005.backblazeb2.com/b?region=us-east-005&prefix=dailybot";
 const READLIST = ["status", "backup-logs", "gc-health", "account-summary"]; // account-summary: option B output // read key: change nothing
-const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck", "compose-diff", "gc-deploy", "gc-rollback", "ops-update", "gc-health", "account-summary", "restore-test"];
+const OPSLIST = ["status", "backup-logs", "backup-start", "backup-update", "gc-precheck", "compose-diff", "gc-deploy", "gc-rollback", "ts-deploy", "ts-rollback", "a-deploy", "a-rollback", "ops-update", "gc-health", "account-summary", "restore-test"];
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
 // ---- gate ------------------------------------------------------------------------------------
@@ -434,7 +434,7 @@ describe("dailybot-ops gc-precheck", () => {
   });
 
   it("recognises the GC target compose from main", () => {
-    expect(readFileSync(RUNNER, "utf8")).toContain(`${sha(join(ROOT, "docker-compose.vps.yml"))}) k="= repo compose at main a211a67 (GC target)"`);
+    expect(readFileSync(RUNNER, "utf8")).toContain(`${sha(join(ROOT, "test/fixtures/docker-compose.vps.gc.yml"))}) k="= repo compose at main a211a67 (GC target)"`);
     expect(createHash("sha256").update(OLD_COMPOSE).digest("hex")).toBe("ca43e72afe7e522c047e0619f25bc60a083042b87fc6eca128a8ea61a5413682");
   });
 });
@@ -718,7 +718,7 @@ exit 0
 // ---- compose-diff (read-only) -----------------------------------------------------------------
 describe("dailybot-ops compose-diff", () => {
   const FIX = join(ROOT, "test/fixtures/docker-compose.vps.57591eb.yml");
-  const TARGET = join(ROOT, "docker-compose.vps.yml");
+  const TARGET = join(ROOT, "test/fixtures/docker-compose.vps.gc.yml"); // the a211a67 / 5f10001 file (GC_COMPOSE_SHA)
   function setup(live: string | null, serve57: string = FIX) {
     const t = setupRunner();
     const p = join(t.s, "proj"); mkdirSync(p);
@@ -806,7 +806,7 @@ describe("dailybot-ops gc-deploy and gc-rollback", () => {
   const OLD = "57591ebd940b0f2bd24e06b3abda80963b2af68b";
   const NEW = "a211a6788f75cca272ccfddf47210d239b3208e2";
   const FIX = join(ROOT, "test/fixtures/docker-compose.vps.57591eb.yml");
-  const TARGET = join(ROOT, "docker-compose.vps.yml");
+  const TARGET = join(ROOT, "test/fixtures/docker-compose.vps.gc.yml"); // the a211a67 / 5f10001 file (GC_COMPOSE_SHA)
   const TOK = "GCAPITOKEN12345";
   const ENV = `POSTGRES_PASSWORD=${PW}\nAPI_TOKEN=${TOK}\nIMAGE_TAG=${OLD}\nDASHBOARD_PASSWORD=LongDashboardPass99`; // no final newline
   const GCSTUB = `#!/usr/bin/env bash
@@ -1115,6 +1115,352 @@ case "$url" in *${NEW}/docker-compose.vps.yml) cp "${TARGET}" "$out";; *) exit 2
   });
 });
 
+// ---- ts-deploy / ts-rollback / a-deploy / a-rollback ------------------------------------------
+describe("dailybot-ops ts-deploy, ts-rollback, a-deploy, a-rollback", () => {
+  const OLD = "57591ebd940b0f2bd24e06b3abda80963b2af68b";
+  const GCT = "5f100012ed971e0918faa3b099ec64726d51346a";
+  const APP = "33983642d5e1f2558e1ef5747d92185df38449fe";
+  const GCFILE = join(ROOT, "test/fixtures/docker-compose.vps.gc.yml");
+  const MAIN = join(ROOT, "docker-compose.vps.yml");
+  const TOK = "TSAPITOKEN12345";
+  const ENV = `POSTGRES_PASSWORD=${PW}\nAPI_TOKEN=${TOK}\nIMAGE_TAG=${OLD}\nGC_IMAGE_TAG=${GCT}\nDASHBOARD_PASSWORD=LongDashboardPass99`; // no final newline
+  const TSENV = `${ENV}\nTS_IMAGE_TAG=${APP}\n`;
+  const SECRETS = [PW, TOK, "LongDashboardPass99"];
+  // Stateful docker stub: `up -d --no-deps <svc>...` records the tag each service now runs (from .env); a changed
+  // start time or restart count makes a container differ in the snapshot.
+  const STUB = `#!/usr/bin/env bash
+echo "docker $*" >> "$S/calls"
+SV="engine api liquidations engine-gls api-gls engine-st api-st dashboard migrate"
+tagof() { if [ -f "$S/st.$1" ]; then cat "$S/st.$1"; else case "$1" in engine-st|api-st|dashboard|migrate) echo ${GCT};; *) echo ${OLD};; esac; fi; }
+last="\${@: -1}"; svc="\${last#dailybot-}"; svc="\${svc%-1}"
+case "$1" in
+  ps) [ "$2" = -aq ] && printf 'a\\nb\\n'; exit 0;;
+  inspect)
+    if [[ "$*" == *'{{.Name}} {{.Id}}'* ]]; then
+      for s in $SV; do
+        [ "$s" = liquidations ] && [ -n "$STUB_NO_LIQ" ] && continue
+        r=0; [ -f "$S/chg.$s" ] && r=1
+        st=running; [ "$s" = migrate ] && st=exited; [ "$s" = liquidations ] && [ -n "$STUB_LIQ_STATE" ] && st=$STUB_LIQ_STATE
+        t=T0; [ -f "$S/st.$s" ] && t=T$(cat "$S/st.$s")
+        echo "/dailybot-$s-1 id-$s ghcr.io/aliercankonus/dailybot:$(tagof $s) $st $t $r"
+      done
+      echo "/dailybot-backup-db-backup-1 d ghcr.io/x:46267e0 running T0 0"
+      echo "/traefik-traefik-1 e traefik:latest running T0 0"
+      exit 0; fi
+    if [[ "$*" == *"{{.Config.Image}} {{.State.Status}}"* ]]; then echo "ghcr.io/aliercankonus/dailybot:$(tagof $svc) running health=healthy"; exit 0; fi
+    if [[ "$*" == *'{{if .State.Health}}'* ]]; then echo "\${STUB_HEALTH:-healthy}"; exit 0; fi
+    if [[ "$*" == *"{{.Config.Image}}"* ]]; then echo "ghcr.io/aliercankonus/dailybot:$(tagof $svc)"; exit 0; fi
+    if [[ "$*" == *"{{.State.Status}}"* ]]; then
+      if [ "$svc" = liquidations ]; then [ -n "$STUB_NO_LIQ" ] && exit 1; echo "\${STUB_LIQ_STATE:-running}"; exit 0; fi
+      echo running; exit 0; fi
+    exit 0;;
+  compose)
+    [[ "$*" == *" config -q"* ]] && exit \${STUB_CFG_RC:-0}
+    if [[ "$*" == *" pull "* ]]; then [ -n "$STUB_PULL_EDIT" ] && echo "EDITED=1" >> "$S/proj/.env"; exit \${STUB_PULL_RC:-0}; fi
+    if [[ "$*" == *" up -d"* ]]; then
+      [ -n "$STUB_UP_RC" ] && exit "$STUB_UP_RC"
+      it=$(grep '^IMAGE_TAG=' "$S/proj/.env" | tail -n 1 | cut -d= -f2); tt=$(grep '^TS_IMAGE_TAG=' "$S/proj/.env" | tail -n 1 | cut -d= -f2)
+      for a in "\${@:7}"; do case "$a" in engine-gls|api-gls) echo "\${tt:-$it}" > "$S/st.$a";; *) echo "$it" > "$S/st.$a";; esac; done
+      [ -n "$STUB_OTHER_CHANGE" ] && touch "$S/chg.$STUB_OTHER_CHANGE"
+      echo " Container recreated"; exit 0; fi
+    exit 0;;
+  exec) if [ -n "$STUB_EXEC_FAIL" ] && [ "$2" = "$STUB_EXEC_FAIL" ]; then echo "check failed: http 401"; exit 0; fi
+        echo "mode=paper killSwitch=off open=0 withoutStopOrder=0"; exit 0;;
+esac
+exit 0
+`;
+  function setup(o: { compose?: string; env?: string } = {}) {
+    const t = setupRunner();
+    writeFileSync(join(t.bin, "docker"), STUB); chmodSync(join(t.bin, "docker"), 0o755);
+    writeFileSync(join(t.bin, "curl"), `#!/usr/bin/env bash
+echo "curl $*" >> "$S/calls"
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift;; https://*) url=$1;; esac; shift; done
+case "$url" in */main/docker-compose.vps.yml) cp "${MAIN}" "$out";; *) exit 22;; esac
+`);
+    chmodSync(join(t.bin, "curl"), 0o755);
+    const p = join(t.s, "proj"); mkdirSync(p);
+    writeFileSync(join(p, ".env"), o.env ?? ENV);
+    writeFileSync(join(p, "docker-compose.yml"), o.compose ?? readFileSync(GCFILE, "utf8"));
+    return { t, p };
+  }
+  const go = (t: ReturnType<typeof setupRunner>, op: string, env: Record<string, string> = {}) => run(t, [op], { OPS_WAIT_S: "20", ...env });
+  const fresh = (t: ReturnType<typeof setupRunner>) => writeFileSync(join(t.s, "calls"), "");
+  const rd = (p: string, f: string) => readFileSync(join(p, f), "utf8");
+  const noSecrets = (r: { out: string; audit: string }) => { for (const x of [r.out, r.audit]) for (const v of SECRETS) expect(x).not.toContain(v); };
+  const ups = (calls: string) => calls.split("\n").filter((l) => / up -d/.test(l));
+  const deployTs = () => { const s = setup(); const r = go(s.t, "ts-deploy"); expect(r.status, r.out).toBe(0); fresh(s.t); return s; };
+  const deployA = () => { const s = deployTs(); const r = go(s.t, "a-deploy"); expect(r.status, r.out).toBe(0); fresh(s.t); return s; };
+
+  it("ts-deploy: recreates only engine-gls and api-gls, adds exactly one .env line, keeps copies, prints no secret", () => {
+    const { t, p } = setup();
+    const r = go(t, "ts-deploy");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("RESULT: TS DEPLOYED (3398364); A, GC and all other containers unchanged");
+    expect(sha(join(p, "docker-compose.yml"))).toBe(sha(MAIN));
+    expect(rd(p, ".env")).toBe(TSENV);
+    expect(existsSync(join(p, ".env.new")) || existsSync(join(p, "docker-compose.yml.new"))).toBe(false);
+    const kept = readdirSync(join(t.s, "bk")).filter((n) => n.startsWith("ts-") && n !== "ts-latest");
+    expect(kept.length).toBe(1);
+    expect(readFileSync(join(t.s, "bk", kept[0]!, ".env"), "utf8")).toBe(ENV);
+    expect(readFileSync(join(t.s, "bk", kept[0]!, "docker-compose.yml"), "utf8")).toBe(readFileSync(GCFILE, "utf8"));
+    expect(readFileSync(join(t.s, "bk", "ts-latest", ".env"), "utf8")).toBe(ENV);
+    expect(statSync(join(t.s, "bk")).mode & 0o777).toBe(0o700);
+    expect(r.calls).toContain("raw.githubusercontent.com/aliercankonus/DailyBot/main/docker-compose.vps.yml");
+    expect(r.calls).toContain("docker compose -p dailybot -f docker-compose.yml.new --env-file .env.new config -q");
+    expect(r.calls).toContain("docker compose -p dailybot -f docker-compose.yml.new --env-file .env.new pull -q engine-gls api-gls\n");
+    expect(ups(r.calls)).toEqual(["docker compose -p dailybot up -d --no-deps engine-gls api-gls"]);
+    expect(r.calls).not.toMatch(/docker (rm|stop|kill|restart|network|volume|system)\b|compose -p dailybot (down|rm|stop|restart)/);
+    expect(r.out).toMatch(/before: TS api: mode=paper/);
+    expect(r.out).toMatch(/after: TS api: mode=paper/);
+    expect(readFileSync(join(t.s, "last.log"), "utf8")).toContain("RESULT: TS DEPLOYED");
+    expect(r.audit).toMatch(/op=ts-deploy ts deployed 3398364/);
+    noSecrets(r);
+  });
+
+  it("ts-deploy is idempotent: the second run changes nothing", () => {
+    const { t, p } = setup();
+    expect(go(t, "ts-deploy").status).toBe(0);
+    fresh(t); const r = go(t, "ts-deploy");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("RESULT: ALREADY DEPLOYED (TS_IMAGE_TAG is 3398364); nothing changed");
+    expect(r.calls).not.toContain(" up -d");
+    expect(r.calls).not.toContain("curl");
+    expect(rd(p, ".env")).toBe(TSENV);
+  });
+
+  it.each([
+    ["an unknown live compose", { compose: "services: {}\n" }, {}, /not the reviewed pre-deploy file/],
+    ["a wrong IMAGE_TAG", { env: ENV.replace(OLD, APP) }, {}, /IMAGE_TAG is not the reviewed 57591eb/],
+    ["a duplicated IMAGE_TAG", { env: `${ENV}\nIMAGE_TAG=${OLD}\n` }, {}, /IMAGE_TAG is not the reviewed 57591eb/],
+    ["a wrong GC_IMAGE_TAG", { env: ENV.replace(GCT, OLD) }, {}, /GC_IMAGE_TAG is not the reviewed 5f10001/],
+    ["an existing TS_IMAGE_TAG", { env: `${ENV}\nTS_IMAGE_TAG=${OLD}\n` }, {}, /TS_IMAGE_TAG is already set/],
+    ["minute 57 (hourly close)", {}, { OPS_CLOCK: "20 57" }, /too close to an hourly close/],
+    ["minute 01 (hourly close)", {}, { OPS_CLOCK: "21 01" }, /too close to an hourly close/],
+    ["the backup window", {}, { OPS_CLOCK: "02 10" }, /daily backup window/],
+    ["a failed TS api check", {}, { STUB_EXEC_FAIL: "dailybot-api-gls-1" }, /TS api check failed before the deploy/],
+    ["an invalid target config", {}, { STUB_CFG_RC: "1" }, /does not validate/],
+    ["a failed image pull", {}, { STUB_PULL_RC: "1" }, /image pull failed; live files unchanged/],
+  ])("ts-deploy stops on %s and leaves the live files unchanged", (_n, o, env, msg) => {
+    const { t, p } = setup(o as { compose?: string; env?: string });
+    const r = go(t, "ts-deploy", env as Record<string, string>);
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toMatch(msg as RegExp);
+    expect(rd(p, ".env")).toBe((o as { env?: string }).env ?? ENV);
+    expect(rd(p, "docker-compose.yml")).toBe((o as { compose?: string }).compose ?? readFileSync(GCFILE, "utf8"));
+    expect(r.calls).not.toContain(" up -d");
+    noSecrets(r);
+  });
+
+  it("ts-deploy refuses a downloaded compose with another sha256 (the ref is main, the pin is the sha256)", () => {
+    const { t, p } = setup();
+    writeFileSync(join(t.bin, "curl"), `#!/usr/bin/env bash\nout=""; while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift;; esac; shift; done\necho "services: {}" > "$out"\n`);
+    const r = go(t, "ts-deploy");
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/target compose sha256 mismatch; nothing changed/);
+    expect(rd(p, ".env")).toBe(ENV);
+    expect(r.calls).not.toContain(" up -d");
+  });
+
+  it("ts-deploy stops before switching when .env changes during the pull; after the switch it reports other-container changes and unhealthy services", () => {
+    let { t, p } = setup();
+    let r = go(t, "ts-deploy", { STUB_PULL_EDIT: "1" });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/changed during the deploy; nothing switched/);
+    expect(rd(p, "docker-compose.yml")).toBe(readFileSync(GCFILE, "utf8"));
+    for (const [env, msg] of [
+      [{ STUB_OTHER_CHANGE: "engine" }, "OTHER CONTAINERS CHANGED (see diff); run ts-rollback"],
+      [{ STUB_OTHER_CHANGE: "engine-st" }, "OTHER CONTAINERS CHANGED (see diff); run ts-rollback"],
+      [{ STUB_HEALTH: "starting", OPS_WAIT_S: "0" }, "services not healthy within 0s; run ts-rollback"],
+      [{ STUB_UP_RC: "1" }, "docker compose up failed (output above); run ts-rollback"],
+    ] as const) {
+      ({ t, p } = setup());
+      r = go(t, "ts-deploy", env);
+      expect(r.status, r.out).toBe(1);
+      expect(r.out).toContain(msg);
+      expect(existsSync(join(p, ".env.new"))).toBe(false);
+      noSecrets(r);
+    }
+  });
+
+  it("ts-rollback restores the kept compose, removes only the TS_IMAGE_TAG line (owner edits stay), recreates the same two services", () => {
+    const { t, p } = deployTs();
+    writeFileSync(join(p, ".env"), rd(p, ".env").replace(`API_TOKEN=${TOK}`, "API_TOKEN=ROTATEDTOKEN99"));
+    const r = go(t, "ts-rollback");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("RESULT: TS ROLLED BACK to 57591eb (GC compose live again); A, GC and all other containers unchanged");
+    expect(rd(p, "docker-compose.yml")).toBe(readFileSync(GCFILE, "utf8"));
+    expect(rd(p, ".env")).toBe(`${ENV.replace(TOK, "ROTATEDTOKEN99")}\n`);
+    expect(ups(r.calls)).toEqual(["docker compose -p dailybot up -d --no-deps engine-gls api-gls"]);
+    expect(r.calls).not.toContain(" pull ");
+    expect(r.audit).toMatch(/op=ts-rollback ts rolled back/);
+    for (const v of [PW, "LongDashboardPass99"]) expect(r.out).not.toContain(v);
+    fresh(t); const again = go(t, "ts-rollback");
+    expect(again.status).toBe(0);
+    expect(again.out).toContain("RESULT: ALREADY ROLLED BACK");
+    expect(again.calls).not.toContain(" up -d");
+  });
+
+  it("ts-rollback refuses a missing or tampered kept copy and a foreign compose", () => {
+    let { t, p } = deployTs();
+    rmSync(join(t.s, "bk", "ts-latest"), { force: true });
+    let r = go(t, "ts-rollback");
+    expect(r.status).toBe(1); expect(r.out).toMatch(/no kept copy/); expect(rd(p, ".env")).toBe(TSENV);
+    ({ t, p } = deployTs());
+    writeFileSync(join(t.s, "bk", "ts-latest", "docker-compose.yml"), "services: {}\n");
+    r = go(t, "ts-rollback");
+    expect(r.status).toBe(1); expect(r.out).toMatch(/kept compose copy has an unexpected sha256/); expect(r.calls).not.toContain(" up -d");
+    ({ t, p } = deployTs());
+    writeFileSync(join(p, "docker-compose.yml"), "services: {}\n");
+    r = go(t, "ts-rollback");
+    expect(r.status).toBe(1); expect(r.out).toMatch(/live compose is not the ts-deploy target/);
+  });
+
+  it("a-deploy refuses before ts-deploy and with TS on another tag; nothing is changed", () => {
+    let { t, p } = setup();
+    let r = go(t, "a-deploy");
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/run ts-deploy first/);
+    expect(rd(p, ".env")).toBe(ENV);
+    expect(r.calls).not.toContain("compose");
+    ({ t, p } = deployTs());
+    writeFileSync(join(p, ".env"), TSENV.replace(`TS_IMAGE_TAG=${APP}`, `TS_IMAGE_TAG=${OLD}`));
+    r = go(t, "a-deploy");
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/TS is not on 3398364: run ts-deploy first/);
+    expect(r.calls).not.toContain(" up -d");
+  });
+
+  it("a-deploy changes only the IMAGE_TAG line and recreates engine, api, liquidations; repair/report never", () => {
+    const { t, p } = deployTs();
+    const r = go(t, "a-deploy");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("RESULT: A DEPLOYED (3398364); GC, TS and all other containers unchanged");
+    expect(rd(p, ".env")).toBe(TSENV.replace(`IMAGE_TAG=${OLD}\nGC`, `IMAGE_TAG=${APP}\nGC`));
+    expect(sha(join(p, "docker-compose.yml"))).toBe(sha(MAIN));
+    expect(r.calls).toContain("docker compose -p dailybot --env-file .env.new pull -q engine api liquidations\n");
+    expect(ups(r.calls)).toEqual(["docker compose -p dailybot up -d --no-deps engine api liquidations"]);
+    expect(r.calls).not.toMatch(/repair|report|migrate|engine-st|engine-gls|dashboard.*up/);
+    expect(readdirSync(join(t.s, "bk")).some((n) => n.startsWith("a-"))).toBe(true);
+    expect(r.out).toMatch(/before: A api: mode=paper/);
+    expect(r.out).toMatch(/after: A api: mode=paper/);
+    expect(r.audit).toMatch(/op=a-deploy a deployed 3398364/);
+    noSecrets(r);
+    fresh(t); const again = go(t, "a-deploy");
+    expect(again.status).toBe(0);
+    expect(again.out).toContain("RESULT: ALREADY DEPLOYED (IMAGE_TAG is 3398364)");
+    expect(again.calls).not.toContain(" up -d");
+  });
+
+  it("a-deploy never starts liquidations when it has no container or is not running", () => {
+    for (const env of [{ STUB_NO_LIQ: "1" }, { STUB_LIQ_STATE: "exited" }]) {
+      const { t } = deployTs();
+      const r = go(t, "a-deploy", env);
+      expect(r.status, r.out).toBe(0);
+      expect(ups(r.calls)).toEqual(["docker compose -p dailybot up -d --no-deps engine api"]);
+      expect(r.calls).not.toMatch(/pull -q engine api liquidations/);
+    }
+  });
+
+  it.each([
+    ["minute 57 (hourly close)", { OPS_CLOCK: "20 57" }, /too close to an hourly close/],
+    ["the backup window", { OPS_CLOCK: "01 50" }, /daily backup window/],
+    ["a failed A api check", { STUB_EXEC_FAIL: "dailybot-api-1" }, /A api check failed before the deploy/],
+    ["an invalid config", { STUB_CFG_RC: "1" }, /does not validate with the new IMAGE_TAG/],
+    ["a failed image pull", { STUB_PULL_RC: "1" }, /image pull failed; live files unchanged/],
+    [".env edited during the pull", { STUB_PULL_EDIT: "1" }, /changed during the deploy; nothing switched/],
+  ])("a-deploy stops on %s before switching", (_n, env, msg) => {
+    const { t, p } = deployTs();
+    const e = rd(p, ".env");
+    const r = go(t, "a-deploy", env as Record<string, string>);
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toMatch(msg as RegExp);
+    if (!(env as Record<string, string>).STUB_PULL_EDIT) expect(rd(p, ".env")).toBe(e);
+    expect(rd(p, ".env")).toContain(`IMAGE_TAG=${OLD}\n`);
+    expect(r.calls).not.toContain(" up -d");
+  });
+
+  it("a-deploy reports a failed up, unhealthy services and changed other containers (GC, TS) and points to a-rollback", () => {
+    for (const [env, msg] of [
+      [{ STUB_OTHER_CHANGE: "engine-gls" }, "OTHER CONTAINERS CHANGED (see diff); run a-rollback"],
+      [{ STUB_OTHER_CHANGE: "engine-st" }, "OTHER CONTAINERS CHANGED (see diff); run a-rollback"],
+      [{ STUB_HEALTH: "starting", OPS_WAIT_S: "0" }, "services not healthy within 0s; run a-rollback"],
+      [{ STUB_UP_RC: "1" }, "docker compose up failed (output above); run a-rollback"],
+    ] as const) {
+      const { t, p } = deployTs();
+      const r = go(t, "a-deploy", env);
+      expect(r.status, r.out).toBe(1);
+      expect(r.out).toContain(msg);
+      expect(existsSync(join(p, ".env.new"))).toBe(false);
+      noSecrets(r);
+    }
+  });
+
+  it("a-rollback puts IMAGE_TAG back to 57591eb (only that line) and recreates the same set; second run is a no-op", () => {
+    const { t, p } = deployA();
+    writeFileSync(join(p, ".env"), rd(p, ".env").replace(`API_TOKEN=${TOK}`, "API_TOKEN=ROTATEDTOKEN99"));
+    const r = go(t, "a-rollback", { OPS_CLOCK: "20 58" }); // no time window for a rollback
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("RESULT: A ROLLED BACK to 57591eb; GC, TS and all other containers unchanged");
+    expect(rd(p, ".env")).toBe(TSENV.replace(TOK, "ROTATEDTOKEN99"));
+    expect(ups(r.calls)).toEqual(["docker compose -p dailybot up -d --no-deps engine api liquidations"]);
+    expect(r.calls).not.toContain(" pull ");
+    noSecrets(r);
+    fresh(t); const again = go(t, "a-rollback");
+    expect(again.status).toBe(0);
+    expect(again.out).toContain("RESULT: ALREADY ROLLED BACK");
+    expect(again.calls).not.toContain(" up -d");
+  });
+
+  it("rollback order: ts-rollback is refused while A is on the new tag; a-rollback then ts-rollback restores the pre-deploy files", () => {
+    const { t, p } = deployA();
+    let r = go(t, "ts-rollback");
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/run a-rollback first/);
+    expect(r.calls).not.toContain(" up -d");
+    expect(go(t, "a-rollback").status).toBe(0);
+    r = go(t, "ts-rollback");
+    expect(r.status, r.out).toBe(0);
+    expect(rd(p, ".env")).toBe(`${ENV}\n`);
+    expect(rd(p, "docker-compose.yml")).toBe(readFileSync(GCFILE, "utf8"));
+    // the GC ops work again on the restored state
+    r = go(t, "gc-deploy");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("RESULT: ALREADY DEPLOYED (GC_IMAGE_TAG is 5f10001)");
+  });
+
+  it.each([["ts-deploy state", false], ["a-deploy state", true]])("gc-deploy and gc-rollback fail closed in the %s (nothing changed)", (_n, withA) => {
+    const { t, p } = withA ? deployA() : deployTs();
+    const env = rd(p, ".env"), compose = rd(p, "docker-compose.yml");
+    for (const op of ["gc-deploy", "gc-rollback"]) {
+      fresh(t);
+      const r = go(t, op);
+      expect(r.status, op).toBe(1);
+      expect(r.out).toMatch(/ts-deploy state is in place .*gc ops are closed until a-rollback and ts-rollback; nothing changed/);
+      expect(r.calls).not.toContain("compose");
+      expect(rd(p, ".env")).toBe(env);
+      expect(rd(p, "docker-compose.yml")).toBe(compose);
+    }
+  });
+
+  it("pins the compose sha256 (fetched from main), the target tag and the old tags", () => {
+    const src = readFileSync(RUNNER, "utf8");
+    expect(src).toContain(`TS_COMPOSE_SHA=${sha(MAIN)}`);
+    expect(src).toContain("TS_COMPOSE_REF=main");
+    expect(src).toContain(`APP_TAG=${APP}`);
+    expect(src).toContain(`OLD_TAG=${OLD}`);
+    expect(src).toContain(`NEXT_TAG=${GCT}`);
+    expect(src).toContain(`GC_COMPOSE_SHA=${sha(GCFILE)}`);
+    expect(src).toContain(`${sha(MAIN)}) k="= repo compose with TS_IMAGE_TAG (ts-deploy target)"`);
+  });
+
+  it("the TS and A ops never recreate migrate, the dashboard, GC or one-shot jobs, and never run the whole project", () => {
+    const src = readFileSync(RUNNER, "utf8").split("ts-deploy|ts-rollback|a-deploy|a-rollback)\n")[1].split("\ngc-health)")[0].split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+    expect(src).not.toMatch(/up -d(?! --no-deps)|\bdc (down|rm|stop|restart|kill)\b|docker (rm|stop|kill|restart)\b/);
+    expect(src).not.toMatch(/\b(migrate|engine-st|api-st|dashboard)\b[^\n]*(up -d|pull)/);
+  });
+});
+
 // ---- ops-update (self-update from main) --------------------------------------------------------
 describe("dailybot-ops ops-update", () => {
   const C = "0123456789abcdef0123456789abcdef01234567";
@@ -1129,7 +1475,7 @@ describe("dailybot-ops ops-update", () => {
     const srv = join(t.s, "srv"); mkdirSync(srv);
     const files: Record<string, string> = {};
     for (const f of ["dailybot-ops-gate", "dailybot-ops", "sudoers.dailybot-ops"]) files[f] = readFileSync(join(OPS, f), "utf8");
-    files["dailybot-ops"] = files["dailybot-ops"].replace(/^OPS_VERSION=\d+/m, `OPS_VERSION=${o.version ?? 8}`);
+    files["dailybot-ops"] = files["dailybot-ops"].replace(/^OPS_VERSION=\d+/m, `OPS_VERSION=${o.version ?? 9}`);
     for (const [f, fn] of Object.entries(o.pinned ?? {})) files[f] = fn(files[f]);
     const h = (x: string) => createHash("sha256").update(x).digest("hex");
     for (const [f, x] of Object.entries(files)) writeFileSync(join(srv, f), x);
@@ -1158,7 +1504,7 @@ esac
     const { t, sb, sd } = setup();
     const r = run(t, ["ops-update"]);
     expect(r.status, r.out).toBe(0);
-    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}, OPS_VERSION 7 -> 8`);
+    expect(r.out).toContain(`RESULT: OPS UPDATED to main ${C}, OPS_VERSION 8 -> 9`);
     expect(r.out).toContain("new gate deny test OK"); expect(r.out).toContain("sudo scope OK");
     expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe(readFileSync(join(t.s, "srv", "dailybot-ops"), "utf8"));
     expect(readFileSync(join(sb, "dailybot-ops-gate"), "utf8")).toBe(readFileSync(GATE, "utf8"));
@@ -1196,10 +1542,10 @@ esac
   });
 
   it("refuses a runner whose OPS_VERSION is not higher (no downgrade/replay); nothing changed", () => {
-    const { t, sb } = setup({ version: 7 });
+    const { t, sb } = setup({ version: 8 });
     const r = run(t, ["ops-update"]);
     expect(r.status).toBe(1);
-    expect(r.out).toMatch(/OPS_VERSION 7, not above the installed 7; nothing changed/);
+    expect(r.out).toMatch(/OPS_VERSION 8, not above the installed 8; nothing changed/);
     expect(readFileSync(join(sb, "dailybot-ops"), "utf8")).toBe("old runner\n");
   });
 
@@ -1251,7 +1597,7 @@ esac
 
   it("each runner content has its own OPS_VERSION (a change without a version bump fails here)", () => {
     // When the runner changes: raise OPS_VERSION in deploy/ops/dailybot-ops and add its sha256 here.
-    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce", 6: "d39e427f2882a308d08372ea59d682064d171227a501150a3a0c56dd1b505442", 7: "d41be3f5f9ed0b31d4aad201dab46d9fa4cfec0292e55f972d7982fa73322479" };
+    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce", 6: "d39e427f2882a308d08372ea59d682064d171227a501150a3a0c56dd1b505442", 7: "d41be3f5f9ed0b31d4aad201dab46d9fa4cfec0292e55f972d7982fa73322479", 8: "2ef8ca44cfae3658c9587d5072b78e70fac94e8062a9f84226016da02e9d9188" };
     const v = Number(readFileSync(RUNNER, "utf8").match(/^OPS_VERSION=(\d+)/m)![1]);
     expect(VERSIONS[v], `OPS_VERSION ${v} not recorded`).toBe(sha(RUNNER));
     expect(v).toBe(Math.max(...Object.keys(VERSIONS).map(Number)));
@@ -1267,8 +1613,8 @@ esac
 
 // ---- allowlists, installer, workflow ---------------------------------------------------------
 describe("allowlists and installer", () => {
-  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary|restore-test/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
-  it("gate, sudoers, runner and workflow allow exactly the same eleven operations", () => {
+  const words = (s: string) => s.match(/status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ts-deploy|ts-rollback|a-deploy|a-rollback|ops-update|gc-health|account-summary|restore-test/g)!.filter((v, i, a) => a.indexOf(v) === i).sort();
+  it("gate, sudoers, runner and workflow allow exactly the same sixteen operations", () => {
     const want = [...OPSLIST].sort();
     expect(words(readFileSync(GATE, "utf8").split("case")[1].split(")")[0])).toEqual(want);
     expect(words(readFileSync(join(OPS, "sudoers.dailybot-ops"), "utf8").split("NOPASSWD:")[1])).toEqual(want);

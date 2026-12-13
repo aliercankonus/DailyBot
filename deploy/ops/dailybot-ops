@@ -22,7 +22,7 @@ OLD_COMPOSE_SHA=bdf76727f7a75ea338c710ffda42aad1d95db11872533088ce114f98459c4037
 SBIN=/usr/local/sbin; SUDOD=/etc/sudoers.d; PREV=/root/dailybot-ops-prev   # ops-update targets
 OWN=(-o root -g root)
 LOGF=/var/log/dailybot-ops-last.log      # full output of the last mutating run (survives a disconnect)
-OPS_VERSION=7                            # ops-update refuses a runner whose OPS_VERSION is not higher
+OPS_VERSION=8                            # ops-update refuses a runner whose OPS_VERSION is not higher
 # Test hook only: sudo env_reset (and sudoers !setenv) drop OPS_TEST and OPS_* in production.
 if [ "${OPS_TEST:-}" = 1 ]; then
   PATH=$OPS_PATH; DIR=$OPS_DIR; SECRETS=$OPS_SECRETS; AUDIT=$OPS_AUDIT; LOCK=$OPS_LOCK; WAIT_S=$OPS_WAIT_S; PROJ=$OPS_PROJ; BK=$OPS_BK; CLOCK=$OPS_CLOCK; OLD_COMPOSE_SHA=$OPS_OLD_COMPOSE_SHA
@@ -42,6 +42,16 @@ CTR=dailybot-backup-db-backup-1
 # Pinned artifact: docker-compose.backup.yml with the heartbeat image (main 46267e0). It is fetched
 # from main and accepted only with exactly this sha256 (fail-closed if main changes the file).
 COMPOSE_REF=main
+# ts-deploy / a-deploy (OPS_VERSION 8, owner 2026-12-13): main 3398364. The compose sha is that of the
+# docker-compose.vps.yml with the TS_IMAGE_TAG anchor (engine-gls, api-gls); APP_TAG is the CI-built image.
+# Reviewed states shared by gc-deploy/gc-rollback and the ts-/a- operations: OLD_TAG = IMAGE_TAG (A, TS) before,
+# NEXT_TAG = GC_IMAGE_TAG (main 5f10001), GC_COMPOSE_SHA = the live compose before ts-deploy (a211a67 file).
+OLD_TAG=57591ebd940b0f2bd24e06b3abda80963b2af68b
+NEXT_TAG=5f100012ed971e0918faa3b099ec64726d51346a
+GC_COMPOSE_SHA=5d63acee7f7d6e5373439b6a1c5f2e2813314fe07ba74c001a73c11c51c57187
+TS_COMPOSE_REF=main
+TS_COMPOSE_SHA=8908fca9434010d4566934a49566734eafc67a28870fa6ab3eea69d93bf9fb96
+APP_TAG=33983642d5e1f2558e1ef5747d92185df38449fe
 COMPOSE_SHA=9552d07a2674a63e57d7fc8acd24dc97ed59d83e6c030da9dd4a26c05de0aead
 
 SECRET_VALS=()
@@ -69,7 +79,7 @@ stop() { say "RESULT: STOPPED: $*"; audit "stopped: $*"; exit 1; }
 brief() { sed -nE 's/.*"level":"([a-z]+)".*"msg":"([^"]{0,200})".*/\1 \2/p; t; s/.*/(non-json line)/p' | redact; }
 
 OP=${1:-}
-case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ops-update|gc-health|account-summary|restore-test) ;; *) OP=invalid; stop "unsupported operation";; esac
+case "$OP" in status|backup-logs|backup-start|backup-update|gc-precheck|compose-diff|gc-deploy|gc-rollback|ts-deploy|ts-rollback|a-deploy|a-rollback|ops-update|gc-health|account-summary|restore-test) ;; *) OP=invalid; stop "unsupported operation";; esac
 [ "$#" -eq 1 ] || stop "exactly one argument expected"
 
 exec 9>"$LOCK"
@@ -137,7 +147,7 @@ gc-precheck)
     else echo "$1: set, not a 40-char commit sha (value not shown)"; fi; }
   say "time: $(date -u +%FT%TZ), minutes to the next hourly close: $(( 60 - 10#$(date -u +%M) ))"
   if [ -f "$PENV" ]; then
-    say "$(tag IMAGE_TAG)"; say "$(tag GC_IMAGE_TAG)"
+    say "$(tag IMAGE_TAG)"; say "$(tag GC_IMAGE_TAG)"; say "$(tag TS_IMAGE_TAG)"
     pw=$(envval DASHBOARD_PASSWORD)
     if [ -z "$pw" ]; then say "DASHBOARD_PASSWORD: missing or empty"
     elif [ "${#pw}" -lt 16 ]; then say "DASHBOARD_PASSWORD: set, SHORTER than 16 characters"
@@ -149,6 +159,7 @@ gc-precheck)
     case "$c" in
       ca43e72afe7e522c047e0619f25bc60a083042b87fc6eca128a8ea61a5413682) k="= repo compose at 57591eb";;
       5d63acee7f7d6e5373439b6a1c5f2e2813314fe07ba74c001a73c11c51c57187) k="= repo compose at main a211a67 (GC target)";;
+      8908fca9434010d4566934a49566734eafc67a28870fa6ab3eea69d93bf9fb96) k="= repo compose with TS_IMAGE_TAG (ts-deploy target)";;
       *) k="= no known repo version";;
     esac
     say "live compose sha256 $c $k"
@@ -242,9 +253,6 @@ gc-deploy|gc-rollback)
   # Same compose file (no diff in docker-compose.vps.yml or src/db between the two commits), so the step
   # changes only the GC_IMAGE_TAG line. gc-deploy moves ONE step forward along GC_TAG -> NEXT_TAG;
   # gc-rollback moves ONE step back (NEXT_TAG -> GC_TAG, then GC_TAG -> 57591eb as before).
-  NEXT_TAG=5f100012ed971e0918faa3b099ec64726d51346a
-  GC_COMPOSE_SHA=5d63acee7f7d6e5373439b6a1c5f2e2813314fe07ba74c001a73c11c51c57187
-  OLD_TAG=57591ebd940b0f2bd24e06b3abda80963b2af68b
   SVCS=(migrate engine-st api-st dashboard)
   GCRE='^/dailybot-(migrate|engine-st|api-st|dashboard)-1 |^/dailybot-backup-'   # backup project: own lifecycle
   CF=$PROJ/docker-compose.yml; EF=$PROJ/.env
@@ -287,6 +295,9 @@ gc-deploy|gc-rollback)
     done; }
   cur=$(sha256sum "$CF" | cut -d' ' -f1)
   itag=$(envval IMAGE_TAG); gtag=$(envval GC_IMAGE_TAG)
+  # Closed once ts-deploy has moved the compose (or a TS_IMAGE_TAG line exists): the GC ops know only the
+  # GC compose. Roll back in order (a-rollback, ts-rollback) first. Nothing is changed.
+  if [ "$cur" = "$TS_COMPOSE_SHA" ] || [ -n "$(envval TS_IMAGE_TAG)" ]; then stop "the ts-deploy state is in place (live compose moved / TS_IMAGE_TAG set); gc ops are closed until a-rollback and ts-rollback; nothing changed"; fi
   [ "$itag" = "$OLD_TAG" ] || stop "IMAGE_TAG is not the reviewed 57591eb value; nothing changed"
   read -r hh mm <<<"$CLOCK"; hh=$((10#$hh)); mm=$((10#$mm))
   gc_tag_step() { # GC_IMAGE_TAG $1 -> $2 with the same compose; only the four GC services are recreated
@@ -411,6 +422,181 @@ gc-deploy|gc-rollback)
   for a in A:dailybot-api-1 GC:dailybot-api-st-1 TS:dailybot-api-gls-1; do say "after: ${a%%:*} api: $(api_sum "${a#*:}")"; done
   say "RESULT: GC DEPLOYED (a211a67); A, TS and all other containers unchanged"
   audit "deployed $GC_TAG"; exit 0 ;;
+ts-deploy|ts-rollback|a-deploy|a-rollback)
+  # D-1 step 2 (owner 2026-12-13; docs/GC_PAPER_DEPLOYMENT_PLAN.md sections 2 and 15; OPS_VERSION 8): the
+  # current main image goes to TS (paper) first, then to A (testnet), each run approved by the owner in
+  # GitHub, each with its own rollback. Same discipline as gc-deploy: only reviewed before-states, one
+  # pinned target, copies kept in $BK, compose validated before the switch, only the named services are
+  # (re)created with --no-deps, every other container must stay identical or the run STOPs.
+  #   ts-deploy   live compose = GC_COMPOSE_SHA, IMAGE_TAG = 57591eb, GC_IMAGE_TAG = 5f10001, no TS_IMAGE_TAG
+  #               -> compose of main (TS_COMPOSE_SHA) + one added line TS_IMAGE_TAG=APP_TAG; recreates engine-gls, api-gls.
+  #   ts-rollback restores the kept compose, removes only the TS_IMAGE_TAG line, recreates engine-gls, api-gls on 57591eb.
+  #   a-deploy    only after ts-deploy: IMAGE_TAG 57591eb -> APP_TAG (only that line); recreates engine, api and, if its
+  #               container is running, liquidations. repair and report are one-shot jobs (restart "no"): recreating
+  #               them would RUN them, so they are never touched; a service without a container is never started.
+  #   a-rollback  IMAGE_TAG APP_TAG -> 57591eb, same set. Rollback order: a-rollback, then ts-rollback.
+  # No migration: src/db is unchanged between 5f10001 and APP_TAG, migrate stays on GC_IMAGE_TAG and is never recreated here.
+  # After ts-deploy the live compose is not the gc-deploy target any more: gc-deploy and gc-rollback STOP (nothing changed).
+  TS_SVCS=(engine-gls api-gls)
+  CF=$PROJ/docker-compose.yml; EF=$PROJ/.env
+  survive
+  while IFS= read -r v; do v=${v#export }; v=${v#*=}; v=${v%$'\r'}; v=${v#[\"\']}; v=${v%[\"\']}
+    [ -n "$v" ] && SECRET_VALS+=("$v"); done < <(grep -E '^(export )?[A-Za-z_][A-Za-z0-9_]*=' "$EF" 2>/dev/null || true)
+  [ -f "$CF" ] && [ -f "$EF" ] || stop "live compose or .env absent"
+  dc() { (cd "$PROJ" && docker compose -p dailybot "$@"); }
+  snapall() { local ids; ids=$(docker ps -aq); [ -n "$ids" ] || return 0
+    # shellcheck disable=SC2086
+    docker inspect -f '{{.Name}} {{.Id}} {{.Config.Image}} {{.State.Status}} {{.State.StartedAt}} {{.RestartCount}}' $ids \
+      | grep -E '^/(dailybot-|traefik-|r0-)' | sort || true; }
+  cur=$(sha256sum "$CF" | cut -d' ' -f1)
+  itag=$(envval IMAGE_TAG); gtag=$(envval GC_IMAGE_TAG); ttag=$(envval TS_IMAGE_TAG)
+  n_i=$(grep -c '^IMAGE_TAG=' "$EF" || true); n_g=$(grep -c '^GC_IMAGE_TAG=' "$EF" || true); n_t=$(grep -c '^TS_IMAGE_TAG=' "$EF" || true)
+  read -r hh mm <<<"$CLOCK"; hh=$((10#$hh)); mm=$((10#$mm))
+  window() {
+    if [ "$mm" -ge 55 ] || [ "$mm" -lt 3 ]; then stop "too close to an hourly close (UTC minute $mm); run again at minute 03-54"; fi
+    if { [ "$hh" -eq 1 ] && [ "$mm" -ge 45 ]; } || [ "$hh" -eq 2 ]; then stop "inside the daily backup window (01:45-03:00 UTC); nothing changed"; fi; }
+  apis() { for a in A:dailybot-api-1 GC:dailybot-api-st-1 TS:dailybot-api-gls-1; do say "$1: ${a%%:*} api: $(api_sum "${a#*:}")"; done; }
+  svcstate() { for c in "$@"; do
+      say "dailybot-$c-1: $(docker inspect -f '{{.Config.Image}} {{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "dailybot-$c-1" 2>/dev/null || echo absent)"; done; }
+  wait_up() { local t=0 ok st c; while [ "$t" -lt "$WAIT_S" ]; do ok=yes
+      for c in "$@"; do st=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "dailybot-$c-1" 2>/dev/null || true)
+        [ "$st" = healthy ] || ok=no; done
+      [ "$ok" = yes ] && return 0; sleep 10; t=$((t + 10)); done; return 1; }
+  # $1 target image tag, $2 hint, rest: the recreated services. Everything else must be unchanged.
+  finish() { local tag=$1 hint=$2 c img re after; shift 2
+    re="^/dailybot-($(IFS='|'; echo "$*"))-1 |^/dailybot-backup-"   # backup project: own lifecycle
+    others() { grep -Ev "$re" || true; }
+    wait_up "$@" || { svcstate "$@"; stop "services not healthy within ${WAIT_S}s; $hint"; }
+    after=$(snapall)
+    if [ "$(others <<<"$before")" != "$(others <<<"$after")" ]; then
+      diff <(others <<<"$before") <(others <<<"$after") | redact || true
+      stop "OTHER CONTAINERS CHANGED (see diff); $hint"
+    fi
+    say "other containers unchanged ($(others <<<"$after" | grep -c . || true))"
+    for c in "$@"; do
+      img=$(docker inspect -f '{{.Config.Image}}' "dailybot-$c-1" 2>/dev/null || true)
+      [ "$img" = "ghcr.io/aliercankonus/dailybot:$tag" ] || stop "dailybot-$c-1 runs $img, not ${tag:0:7}; $hint"
+    done
+    svcstate "$@"; apis after; }
+  a_set() { local st c; A_SET=(engine api)
+    for c in engine api; do st=$(docker inspect -f '{{.State.Status}}' "dailybot-$c-1" 2>/dev/null || true)
+      [ "$st" = running ] || stop "dailybot-$c-1 is not running (${st:-absent}); nothing changed"; done
+    st=$(docker inspect -f '{{.State.Status}}' dailybot-liquidations-1 2>/dev/null || true)
+    case "$st" in running) A_SET+=(liquidations);; "") say "liquidations: no container, not started";; *) say "liquidations: container is $st, left alone";; esac
+    say "repair, report: one-shot jobs, never recreated here"; }
+  # IMAGE_TAG $1 -> $2 in .env.new (only that line); same checks as gc_tag_step.
+  swap_itag() {
+    [ "$n_i" -eq 1 ] && [ "$(grep -cx "IMAGE_TAG=$1" "$EF" || true)" -eq 1 ] || stop "expected exactly one line IMAGE_TAG=${1:0:7} in .env; nothing changed"
+    cp -p "$EF" "$EF.new"; sed "s/^IMAGE_TAG=$1\$/IMAGE_TAG=$2/" "$EF" >"$EF.new"
+    [ "$(grep -cx "IMAGE_TAG=$2" "$EF.new" || true)" -eq 1 ] && [ "$(wc -l <"$EF.new")" -eq "$(wc -l <"$EF")" ] \
+      && [ "$( (diff "$EF" "$EF.new" || true) | grep -c '^[<>]')" -eq 2 ] || stop "rebuilt .env failed its checks; nothing changed"; }
+  keep_env() { local d; mkdir -p "$BK"; chmod 700 "$BK"; d=$(mktemp -d "$BK/a-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX"); cp -p "$EF" "$d/"; say "kept a copy of the live .env in $d"; }
+  trap 'rm -f "$CF.new" "$EF.new"' EXIT
+  case "$OP" in
+  ts-deploy)
+    if [ "$cur" = "$TS_COMPOSE_SHA" ] && [ "$n_t" -eq 1 ] && [ "$ttag" = "$APP_TAG" ]; then
+      svcstate "${TS_SVCS[@]}"; say "RESULT: ALREADY DEPLOYED (TS_IMAGE_TAG is ${APP_TAG:0:7}); nothing changed"; audit "already deployed ts ${APP_TAG:0:7}"; exit 0; fi
+    [ "$cur" = "$GC_COMPOSE_SHA" ] || stop "live compose sha256 $cur is not the reviewed pre-deploy file (GC compose); nothing changed"
+    [ "$itag" = "$OLD_TAG" ] && [ "$n_i" -eq 1 ] || stop "IMAGE_TAG is not the reviewed 57591eb value; nothing changed"
+    [ "$gtag" = "$NEXT_TAG" ] && [ "$n_g" -eq 1 ] || stop "GC_IMAGE_TAG is not the reviewed 5f10001 value; nothing changed"
+    [ "$n_t" -eq 0 ] || stop "TS_IMAGE_TAG is already set to another value; nothing changed"
+    window
+    apis before
+    case "$(api_sum dailybot-api-gls-1)" in mode=*) ;; *) stop "TS api check failed before the deploy; nothing changed";; esac
+    # The compose commit sha is unknown until the merge, so the file is fetched from ref main (like COMPOSE_REF for
+    # backup) and accepted ONLY with the pinned sha256: a later change of the file on main makes this STOP.
+    curl -fsSL --proto =https --proto-redir =https --max-filesize 1000000 --max-time 60 -o "$CF.new" \
+      "https://raw.githubusercontent.com/aliercankonus/DailyBot/$TS_COMPOSE_REF/docker-compose.vps.yml" || stop "target compose download failed; nothing changed"
+    [ "$(sha256sum "$CF.new" | cut -d' ' -f1)" = "$TS_COMPOSE_SHA" ] || stop "target compose sha256 mismatch; nothing changed"
+    chmod --reference="$CF" "$CF.new"; chown --reference="$CF" "$CF.new" 2>/dev/null || true
+    esha=$(sha256sum "$EF" | cut -d' ' -f1)
+    cp -p "$EF" "$EF.new"
+    [ -z "$(tail -c 1 "$EF.new")" ] || printf '\n' >>"$EF.new"
+    printf 'TS_IMAGE_TAG=%s\n' "$APP_TAG" >>"$EF.new"
+    [ "$(grep -c '^TS_IMAGE_TAG=' "$EF.new" || true)" -eq 1 ] && [ "$(tail -n 1 "$EF.new")" = "TS_IMAGE_TAG=$APP_TAG" ] \
+      && [ "$(head -n -1 "$EF.new")" = "$(cat "$EF")" ] || stop "rebuilt .env failed its checks; nothing changed"
+    dc -f docker-compose.yml.new --env-file .env.new config -q 2>&1 | redact || stop "target compose does not validate with the live env; nothing changed"
+    say "target compose sha256 OK and valid with the live env"
+    d=$BK/ts-$(date -u +%Y%m%dT%H%M%SZ); mkdir -p "$BK"; chmod 700 "$BK"; mkdir -m 700 "$d"
+    cp -p "$CF" "$EF" "$d/"; ln -sfn "$d" "$BK/ts-latest"
+    say "kept copies of the live compose and .env in $d"
+    before=$(snapall)
+    say "containers before: $(grep -c . <<<"$before" || true)"
+    dc -f docker-compose.yml.new --env-file .env.new pull -q "${TS_SVCS[@]}" 2>&1 | redact || stop "image pull failed; live files unchanged"
+    [ "$(sha256sum "$EF" | cut -d' ' -f1)" = "$esha" ] && [ "$(sha256sum "$CF" | cut -d' ' -f1)" = "$GC_COMPOSE_SHA" ] \
+      || stop "live .env or compose changed during the deploy; nothing switched"
+    mv "$EF.new" "$EF"; mv "$CF.new" "$CF"
+    say "live compose and .env switched to the target (TS_IMAGE_TAG added)"
+    dc up -d --no-deps "${TS_SVCS[@]}" 2>&1 | redact || stop "docker compose up failed (output above); run ts-rollback"
+    finish "$APP_TAG" "run ts-rollback" "${TS_SVCS[@]}"
+    say "RESULT: TS DEPLOYED (${APP_TAG:0:7}); A, GC and all other containers unchanged"
+    audit "ts deployed ${APP_TAG:0:7}"; exit 0 ;;
+  ts-rollback)
+    if [ "$cur" = "$GC_COMPOSE_SHA" ] && [ "$n_t" -eq 0 ]; then
+      svcstate "${TS_SVCS[@]}"; say "RESULT: ALREADY ROLLED BACK (no TS_IMAGE_TAG, GC compose live); nothing changed"; audit "already rolled back ts"; exit 0; fi
+    [ "$cur" = "$TS_COMPOSE_SHA" ] || stop "live compose is not the ts-deploy target; nothing changed"
+    [ "$n_t" -eq 1 ] || stop "expected exactly one TS_IMAGE_TAG line in .env; nothing changed"
+    [ "$itag" = "$OLD_TAG" ] && [ "$n_i" -eq 1 ] || stop "IMAGE_TAG is not 57591eb: run a-rollback first (order: a-rollback, then ts-rollback); nothing changed"
+    L=$BK/ts-latest
+    [ -f "$L/docker-compose.yml" ] && [ -f "$L/.env" ] || stop "no kept copy in $BK/ts-latest; nothing changed"
+    [ "$(sha256sum "$L/docker-compose.yml" | cut -d' ' -f1)" = "$GC_COMPOSE_SHA" ] || stop "kept compose copy has an unexpected sha256; nothing changed"
+    esha=$(sha256sum "$EF" | cut -d' ' -f1)
+    # .env: only the TS_IMAGE_TAG line is removed, so later owner edits (e.g. rotated secrets) stay.
+    cp -p "$EF" "$EF.new"; rc=0; grep -v '^TS_IMAGE_TAG=' "$EF" >"$EF.new" || rc=$?
+    [ "$rc" -le 1 ] || stop "cannot read .env; nothing changed"
+    [ -s "$EF.new" ] && [ "$(wc -l <"$EF.new")" -eq $(( $(wc -l <"$EF") - 1 )) ] && grep -q '^IMAGE_TAG=' "$EF.new" || stop "rebuilt .env failed its checks; nothing changed"
+    cp -p "$L/docker-compose.yml" "$CF.new"
+    before=$(snapall)
+    [ "$(sha256sum "$EF" | cut -d' ' -f1)" = "$esha" ] && [ "$(sha256sum "$CF" | cut -d' ' -f1)" = "$TS_COMPOSE_SHA" ] \
+      || stop "live .env or compose changed during the rollback; nothing switched"
+    mv "$EF.new" "$EF"; mv "$CF.new" "$CF"
+    say "live compose restored from $(readlink -f "$L" 2>/dev/null || echo "$L"); TS_IMAGE_TAG removed from .env"
+    dc up -d --no-deps "${TS_SVCS[@]}" 2>&1 | redact || stop "docker compose up failed during rollback (output above)"
+    finish "$OLD_TAG" "check the services by hand" "${TS_SVCS[@]}"
+    say "RESULT: TS ROLLED BACK to 57591eb (GC compose live again); A, GC and all other containers unchanged"
+    audit "ts rolled back"; exit 0 ;;
+  a-deploy)
+    if [ "$cur" = "$TS_COMPOSE_SHA" ] && [ "$ttag" = "$APP_TAG" ] && [ "$n_i" -eq 1 ] && [ "$itag" = "$APP_TAG" ]; then
+      svcstate engine api; say "RESULT: ALREADY DEPLOYED (IMAGE_TAG is ${APP_TAG:0:7}); nothing changed"; audit "already deployed a ${APP_TAG:0:7}"; exit 0; fi
+    [ "$cur" = "$TS_COMPOSE_SHA" ] || stop "live compose is not the ts-deploy target: run ts-deploy first; nothing changed"
+    [ "$n_t" -eq 1 ] && [ "$ttag" = "$APP_TAG" ] || stop "TS is not on ${APP_TAG:0:7}: run ts-deploy first; nothing changed"
+    [ "$itag" = "$OLD_TAG" ] || stop "IMAGE_TAG is not the reviewed 57591eb value; nothing changed"
+    [ "$gtag" = "$NEXT_TAG" ] && [ "$n_g" -eq 1 ] || stop "GC_IMAGE_TAG is not the reviewed 5f10001 value; nothing changed"
+    window
+    a_set
+    apis before
+    case "$(api_sum dailybot-api-1)" in mode=*) ;; *) stop "A api check failed before the deploy; nothing changed";; esac
+    swap_itag "$OLD_TAG" "$APP_TAG"
+    dc --env-file .env.new config -q 2>&1 | redact || stop "compose does not validate with the new IMAGE_TAG; nothing changed"
+    keep_env
+    before=$(snapall)
+    esha=$(sha256sum "$EF" | cut -d' ' -f1)
+    dc --env-file .env.new pull -q "${A_SET[@]}" 2>&1 | redact || stop "image pull failed; live files unchanged"
+    [ "$(sha256sum "$EF" | cut -d' ' -f1)" = "$esha" ] && [ "$(sha256sum "$CF" | cut -d' ' -f1)" = "$TS_COMPOSE_SHA" ] \
+      || stop "live .env or compose changed during the deploy; nothing switched"
+    mv "$EF.new" "$EF"
+    say "IMAGE_TAG ${OLD_TAG:0:7} -> ${APP_TAG:0:7} in .env (compose unchanged)"
+    dc up -d --no-deps "${A_SET[@]}" 2>&1 | redact || stop "docker compose up failed (output above); run a-rollback"
+    finish "$APP_TAG" "run a-rollback" "${A_SET[@]}"
+    say "RESULT: A DEPLOYED (${APP_TAG:0:7}); GC, TS and all other containers unchanged"
+    audit "a deployed ${APP_TAG:0:7}"; exit 0 ;;
+  a-rollback)
+    [ "$cur" = "$TS_COMPOSE_SHA" ] || stop "live compose is not the ts-deploy target; nothing changed"
+    if [ "$itag" = "$OLD_TAG" ] && [ "$n_i" -eq 1 ]; then
+      svcstate engine api; say "RESULT: ALREADY ROLLED BACK (IMAGE_TAG is 57591eb); nothing changed"; audit "already rolled back a"; exit 0; fi
+    [ "$itag" = "$APP_TAG" ] || stop "IMAGE_TAG is neither 57591eb nor ${APP_TAG:0:7}; nothing changed"
+    a_set
+    swap_itag "$APP_TAG" "$OLD_TAG"
+    dc --env-file .env.new config -q 2>&1 | redact || stop "compose does not validate with the old IMAGE_TAG; nothing changed"
+    keep_env
+    before=$(snapall)
+    mv "$EF.new" "$EF"
+    say "IMAGE_TAG ${APP_TAG:0:7} -> ${OLD_TAG:0:7} in .env (compose unchanged)"
+    dc up -d --no-deps "${A_SET[@]}" 2>&1 | redact || stop "docker compose up failed during rollback (output above)"
+    finish "$OLD_TAG" "check the services by hand" "${A_SET[@]}"
+    say "RESULT: A ROLLED BACK to 57591eb; GC, TS and all other containers unchanged"
+    audit "a rolled back"; exit 0 ;;
+  esac ;;
 gc-health)
   # READ-ONLY GC paper health since the engine-st container started (the deploy), docs/GC_PAPER_DEPLOYMENT_PLAN.md
   # section 7. Runs SELECTs inside a READ ONLY transaction in the api-st container (its own DATABASE_URL,

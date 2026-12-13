@@ -7,6 +7,8 @@
 # GC_IMAGE_TAG is REQUIRED too (owner 2026-12-09, D-1): engine-st, api-st and migrate (GC), the
 # dashboard (login restored) and the backup job run it, so GC can be updated alone while A, TS and
 # everything else stay on IMAGE_TAG. Set both to the same sha when every engine runs the same code.
+# TS_IMAGE_TAG is REQUIRED too (owner 2026-12-13, D-1 step 2): engine-gls and api-gls (TS) run it, so TS
+# can be updated alone (ops ts-deploy / ts-rollback), then A (IMAGE_TAG only, ops a-deploy / a-rollback).
 # The backup job is under the compose profile "backup" and is NOT started (owner 2026-12-09, D-2)
 # until the B2 keys are set, a real backup is taken and an isolated restore test has passed.
 #
@@ -33,6 +35,10 @@ x-node: &node
 x-node-gc: &node_gc
   <<: *node
   image: ghcr.io/aliercankonus/dailybot:${GC_IMAGE_TAG:?GC_IMAGE_TAG must be set to a commit sha (no :main fallback)}
+
+x-node-ts: &node_ts
+  <<: *node
+  image: ghcr.io/aliercankonus/dailybot:${TS_IMAGE_TAG:?TS_IMAGE_TAG must be set to a commit sha (no :main fallback)}
 
 x-db-url: &dburl postgres://trader:${POSTGRES_PASSWORD:?}@db:5432/trader
 # A_DB: engine A database (set A_DB=trader_a_testnet for testnet so paper state such as the equity peak does not carry over).
@@ -155,7 +161,7 @@ services:
 
   # TS: time-series momentum on 4h candles, long only.
   engine-gls:
-    <<: [*node, *engine_common]
+    <<: [*node_ts, *engine_common]
     environment:
       <<: *engine_env
       BOT_NAME: TS
@@ -191,7 +197,7 @@ services:
       - "127.0.0.1:8082:8080"
 
   api-gls:
-    <<: [*node, *api_common]
+    <<: [*node_ts, *api_common]
     environment:
       MODE: ${MODE:-paper}
       API_TOKEN: ${API_TOKEN:?set API_TOKEN}
