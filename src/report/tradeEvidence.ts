@@ -72,6 +72,31 @@ export function evidenceChecks(e: TradeEvidence, o: { requireTradeIds?: boolean 
   return issues;
 }
 
+/**
+ * Report-only (never gates booking, so PnL numbers and trading are unchanged): is the stop link proven?
+ * Every exit fill tied to the position's algo stop (same algoId, same clientAlgoId or same actualOrderId)
+ * needs: stop status FINISHED/TRIGGERED, a known clientAlgoId equal to the fill's client id, and an
+ * actualOrderId equal to the fill's orderId. Anything else is STOP_LINK_UNPROVEN (fail closed).
+ */
+export function stopLinkFindings(e: TradeEvidence): string[] {
+  const s = e.stop;
+  if (!s) return [];
+  const opening = e.side === "LONG" ? "BUY" : "SELL";
+  const out: string[] = [];
+  for (const f of e.fills.filter((x) => x.side !== opening)) {
+    const tied = f.algoId === s.id || (s.clientId !== null && f.clientOrderId === s.clientId) || (s.triggeredOrderId !== null && f.orderId === s.triggeredOrderId);
+    if (!tied) continue;
+    const why: string[] = [];
+    if (s.status !== "FINISHED" && s.status !== "TRIGGERED") why.push(`stop status ${s.status}`);
+    if (!s.triggeredOrderId) why.push("stop has no actualOrderId");
+    else if (s.triggeredOrderId !== f.orderId) why.push(`stop actualOrderId ${s.triggeredOrderId} != exit orderId ${f.orderId ?? "none"}`);
+    if (!s.clientId) why.push("stop clientAlgoId missing");
+    else if (f.clientOrderId !== s.clientId) why.push(`exit client id ${f.clientOrderId ?? "none"} != clientAlgoId ${s.clientId}`);
+    if (why.length) out.push(`STOP_LINK_UNPROVEN: stop ${s.id} clientAlgoId ${s.clientId ?? "none"} status ${s.status} actualOrderId ${s.triggeredOrderId ?? "none"} vs exit fill ${f.tradeId ?? iso(f.time)} orderId ${f.orderId ?? "none"} client id ${f.clientOrderId ?? "none"} (${why.join("; ")})`);
+  }
+  return out;
+}
+
 export function evidenceLines(e: TradeEvidence, exitReason: string | null): string[] {
   const n = (x: number | null, d = 8) => (x === null ? "pending" : String(Number(x.toFixed(d))));
   const out = [`trade ${e.position.slice(0, 8)} ${e.symbol} ${e.side} (${exitReason ?? "?"}): entry qty ${e.verifiedEntryQty ?? "?"} [${e.entryQtySource}] | realized ${n(e.realized)} - fees ${n(e.fees)} + funding ${n(e.funding)} = net ${n(e.net)} USDT${Object.keys(e.feesOther ?? {}).length ? ` | other-asset fees (not in the USDT net): ${Object.entries(e.feesOther!).map(([a, v]) => `${n(v, 12)} ${a}`).join(", ")}` : ""} | ${e.calcVersion}`];
@@ -84,6 +109,8 @@ export function evidenceLines(e: TradeEvidence, exitReason: string | null): stri
   for (const r of e.fundingRows ?? []) out.push(`  funding ${iso(r.time)} tranId ${r.id ?? "?"} ${r.amount}`);
   if (e.fundingRows && !e.fundingRows.length) out.push("  funding: no settlement while the position was open");
   const issues = evidenceChecks(e);
-  out.push(issues.length ? `  CHECK: ${issues.join("; ")}` : `  chain verified: ${e.stop?.triggeredOrderId ? "algo stop -> actualOrderId -> exit fill -> clientAlgoId -> position" : "entry/exit order ids -> fills -> position"}, quantities, commissions and funding add up to the net`);
+  const unproven = stopLinkFindings(e);
+  if (!issues.length && unproven.length) out.push(`  CHECK: ${unproven.join("; ")}; chain NOT verified (algo stop -> actualOrderId link unproven); quantities, commissions and funding add up to the net`);
+  else out.push(issues.length ? `  CHECK: ${[...issues, ...unproven].join("; ")}` : `  chain verified: ${e.stop?.triggeredOrderId ? "algo stop -> actualOrderId -> exit fill -> clientAlgoId -> position" : "entry/exit order ids -> fills -> position"}, quantities, commissions and funding add up to the net`);
   return out;
 }
