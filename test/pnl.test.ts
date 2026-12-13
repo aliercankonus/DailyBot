@@ -500,6 +500,16 @@ describe("owner 2026-12-02 A: one missing link of the exchange chain keeps the P
     expect(repo.events.some((e) => e.kind === "PNL_BOOKED")).toBe(true);
   });
 
+  it("security review e247eef: stop-like exit while the stop record cannot be read (trade ids reported) -> pending, not booked", async () => {
+    const repo = await stopOut((ex) => {
+      ex.fills.BTCUSDT!.forEach((f, i) => { f.tradeId = String(i + 1); });
+      delete ex.fills.BTCUSDT!.at(-1)!.algoId;
+      (ex as any).describeStop = async () => { throw new Error("record unavailable"); };
+    });
+    expect(repo.positions[0]!.realizedPnl).toBeNull();
+    expect(repo.events.find((e) => e.kind === "PNL_AMBIGUOUS")!.message).toMatch(/STOP_LINK_UNPROVEN: .*no stop record was read/);
+  });
+
   it("the exchange reports trade ids but one fill has none -> pending", async () => {
     const repo = await stopOut((ex) => { ex.fills.BTCUSDT!.forEach((f, i) => { if (i === 0) f.tradeId = "1"; }); });
     expect(repo.positions[0]!.realizedPnl).toBeNull();
