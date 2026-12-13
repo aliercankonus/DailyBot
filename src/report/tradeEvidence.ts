@@ -69,6 +69,20 @@ export function evidenceChecks(e: TradeEvidence, o: { requireTradeIds?: boolean 
   if (e.net !== null && e.funding !== null && Math.abs(e.realized - e.fees + e.funding - e.net) > 1e-9) issues.push("net != realized - fees + funding");
   if (e.ambiguous) issues.push(`ambiguous: ${e.ambiguous}`);
   if (e.fills.length && e.net === null && !e.ambiguous && e.flat) issues.push("net not computed");
+  // Owner 2026-12-13: an exit tied to the stop whose stop -> exit link is not proven keeps the PnL pending
+  // (PENDING_RECONCILIATION). Accounting only: execution (orders, closes) is never blocked by this.
+  issues.push(...stopLinkFindings(e));
+  // Fail closed (security review e247eef): on an exchange with trade ids (Binance), an exit that looks like
+  // a stop's (an algoId, or our stop client id "-S...") but is not tied to the stop record read (record
+  // missing, unreadable or another stop) is unproven too. Paper has no algo stops and no trade ids.
+  if (requireTradeIds) {
+    const s = e.stop;
+    for (const f of exits) {
+      const stopLike = !!f.algoId || /-S[0-9a-z]*$/.test(f.clientOrderId ?? "");
+      const tied = !!s && (f.algoId === s.id || (s.clientId !== null && f.clientOrderId === s.clientId) || (s.triggeredOrderId !== null && f.orderId === s.triggeredOrderId));
+      if (stopLike && !tied) issues.push(`STOP_LINK_UNPROVEN: exit fill ${f.tradeId ?? iso(f.time)} client id ${f.clientOrderId ?? "none"} algoId ${f.algoId ?? "none"} looks like a stop exit but ${s ? `is not tied to stop ${s.id}` : "no stop record was read"}`);
+    }
+  }
   return issues;
 }
 
@@ -109,8 +123,6 @@ export function evidenceLines(e: TradeEvidence, exitReason: string | null): stri
   for (const r of e.fundingRows ?? []) out.push(`  funding ${iso(r.time)} tranId ${r.id ?? "?"} ${r.amount}`);
   if (e.fundingRows && !e.fundingRows.length) out.push("  funding: no settlement while the position was open");
   const issues = evidenceChecks(e);
-  const unproven = stopLinkFindings(e);
-  if (!issues.length && unproven.length) out.push(`  CHECK: ${unproven.join("; ")}; chain NOT verified (algo stop -> actualOrderId link unproven); quantities, commissions and funding add up to the net`);
-  else out.push(issues.length ? `  CHECK: ${[...issues, ...unproven].join("; ")}` : `  chain verified: ${e.stop?.triggeredOrderId ? "algo stop -> actualOrderId -> exit fill -> clientAlgoId -> position" : "entry/exit order ids -> fills -> position"}, quantities, commissions and funding add up to the net`);
+  out.push(issues.length ? `  PENDING_RECONCILIATION (PnL not final): ${issues.join("; ")}` : `  chain verified: ${e.stop?.triggeredOrderId ? "algo stop -> actualOrderId -> exit fill -> clientAlgoId -> position" : "entry/exit order ids -> fills -> position"}, quantities, commissions and funding add up to the net`);
   return out;
 }

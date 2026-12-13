@@ -437,7 +437,7 @@ describe("owner 2026-12-02 A: one missing link of the exchange chain keeps the P
     ex.triggerStop("BTCUSDT", ex.stops[0]!.stopPrice);
     mutate(ex);
     await e.tick();
-    return repo;
+    return Object.assign(repo, { ex, engine: e });
   }
 
   it("control: the stop fill carries the stop's client id -> booked", async () => {
@@ -472,6 +472,57 @@ describe("owner 2026-12-02 A: one missing link of the exchange chain keeps the P
       (ex as any).describeStop = async (_s: string, id: string) => (id === "OLD2" ? { id, clientId: "tZ-other-S0", status: "FINISHED", triggeredOrderId: f.orderId } : null);
     });
     expect(repo.positions[0]!.realizedPnl).toBeNull();
+  });
+
+  it("owner 2026-12-13: exit under the stop's client id while the stop record is NEW / has no actualOrderId -> PENDING_RECONCILIATION, booked once the link is proven", async () => {
+    let rec: any = null;
+    const repo = await stopOut((ex) => {
+      const f = ex.fills.BTCUSDT!.at(-1)!;
+      delete f.algoId;
+      (ex as any).describeStop = async (_s: string, id: string) => (rec = rec ?? { id, clientId: f.clientOrderId, status: "NEW", triggeredOrderId: null });
+    });
+    const p = repo.positions[0]!;
+    // Execution is untouched: the position is closed as on the exchange; only the PnL waits.
+    expect(p.status).toBe("CLOSED");
+    expect(p.realizedPnl).toBeNull();
+    expect(repo.events.find((e) => e.kind === "PNL_AMBIGUOUS")!.message).toMatch(/PENDING_RECONCILIATION .*STOP_LINK_UNPROVEN/);
+    // No proof: the sweep keeps it pending (never booked by default).
+    repo.ex.now += 10 * 60_000;
+    await repo.engine.tick();
+    expect(repo.positions[0]!.realizedPnl).toBeNull();
+    // Proof arrives: the stop record names the exit order. The sweep books it.
+    const exit = repo.ex.fills.BTCUSDT!.at(-1)!;
+    exit.algoId = rec.id;
+    rec = { ...rec, status: "FINISHED", triggeredOrderId: exit.orderId };
+    repo.ex.now += 10 * 60_000;
+    await repo.engine.tick();
+    expect(repo.positions[0]!.realizedPnl).not.toBeNull();
+    expect(repo.events.some((e) => e.kind === "PNL_BOOKED")).toBe(true);
+  });
+
+  it("a pending trade past the 14-day retry window is reported once (PNL_PENDING_EXPIRED), never booked", async () => {
+    const repo = await stopOut((ex) => {
+      const f = ex.fills.BTCUSDT!.at(-1)!;
+      delete f.algoId;
+      (ex as any).describeStop = async (_s: string, id: string) => ({ id, clientId: f.clientOrderId, status: "NEW", triggeredOrderId: null });
+    });
+    expect(repo.positions[0]!.realizedPnl).toBeNull();
+    repo.ex.now += 15 * 86_400_000;
+    await repo.engine.tick();
+    repo.ex.now += 10 * 60_000;
+    await repo.engine.tick();
+    expect(repo.positions[0]!.realizedPnl).toBeNull();
+    expect(repo.events.filter((e) => e.kind === "PNL_PENDING_EXPIRED")).toHaveLength(1);
+  });
+
+  it("security review e247eef: stop-like exit while the stop record cannot be read (trade ids reported) -> pending, not booked", async () => {
+    const repo = await stopOut((ex) => {
+      ex.fills.BTCUSDT!.forEach((f, i) => { f.tradeId = String(i + 1); });
+      delete ex.fills.BTCUSDT!.at(-1)!.algoId;
+      (ex as any).describeStop = async () => { throw new Error("record unavailable"); };
+    });
+    expect(repo.positions[0]!.realizedPnl).toBeNull();
+    expect(repo.events.find((e) => e.kind === "PNL_AMBIGUOUS")!.message).toMatch(/STOP_LINK_UNPROVEN: .*no stop record was read/);
   });
 
   it("the exchange reports trade ids but one fill has none -> pending", async () => {
