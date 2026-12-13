@@ -500,6 +500,7 @@ ts-deploy|ts-rollback|a-deploy|a-rollback)
       && [ "$( (diff "$EF" "$EF.new" || true) | grep -c '^[<>]')" -eq 2 ] || stop "rebuilt .env failed its checks; nothing changed"; }
   keep_env() { local d; mkdir -p "$BK"; chmod 700 "$BK"; d=$(mktemp -d "$BK/a-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX"); cp -p "$EF" "$d/"; say "kept a copy of the live .env in $d"; }
   trap 'rm -f "$CF.new" "$EF.new"' EXIT
+  rm -f "$CF.new" "$EF.new" # a killed earlier run may have left them; never move a file this run did not build (review 2be1883 #1)
   case "$OP" in
   ts-deploy)
     if [ "$cur" = "$TS_COMPOSE_SHA" ] && [ "$n_t" -eq 1 ] && [ "$ttag" = "$APP_TAG" ]; then
@@ -570,11 +571,12 @@ ts-deploy|ts-rollback|a-deploy|a-rollback)
     say "RESULT: TS ROLLED BACK to 57591eb (GC compose live again); A, GC and all other containers unchanged"
     audit "ts rolled back"; exit 0 ;;
   a-deploy)
-    if [ "$cur" = "$TS_COMPOSE_SHA" ] && [ "$ttag" = "$APP_TAG" ] && [ "$n_i" -eq 1 ] && [ "$itag" = "$APP_TAG" ]; then
+    # Files AND containers (review 2be1883 #3); files switched without the containers fall through to a STOP below.
+    if [ "$cur" = "$TS_COMPOSE_SHA" ] && [ "$ttag" = "$APP_TAG" ] && [ "$n_i" -eq 1 ] && [ "$itag" = "$APP_TAG" ] && on_tag "$APP_TAG" engine && on_tag "$APP_TAG" api; then
       svcstate engine api; say "RESULT: ALREADY DEPLOYED (IMAGE_TAG is ${APP_TAG:0:7}); nothing changed"; audit "already deployed a ${APP_TAG:0:7}"; exit 0; fi
     [ "$cur" = "$TS_COMPOSE_SHA" ] || stop "live compose is not the ts-deploy target: run ts-deploy first; nothing changed"
     [ "$n_t" -eq 1 ] && [ "$ttag" = "$APP_TAG" ] || stop "TS is not on ${APP_TAG:0:7}: run ts-deploy first; nothing changed"
-    [ "$itag" = "$OLD_TAG" ] || stop "IMAGE_TAG is not the reviewed 57591eb value; nothing changed"
+    [ "$itag" = "$OLD_TAG" ] || stop "IMAGE_TAG is not the reviewed 57591eb value (an interrupted a-deploy: run a-rollback, then a-deploy); nothing changed"
     [ "$gtag" = "$NEXT_TAG" ] && [ "$n_g" -eq 1 ] || stop "GC_IMAGE_TAG is not the reviewed 5f10001 value; nothing changed"
     window
     a_set
@@ -601,6 +603,9 @@ ts-deploy|ts-rollback|a-deploy|a-rollback)
     [ "$n_i" -eq 1 ] && { [ "$itag" = "$APP_TAG" ] || [ "$itag" = "$OLD_TAG" ]; } || stop "IMAGE_TAG is neither 57591eb nor ${APP_TAG:0:7}; nothing changed"
     a_set
     if [ "$itag" = "$OLD_TAG" ]; then # .env already switched by an interrupted run: only the containers (review c573d0d #3)
+      local_set=(); for c in "${A_SET[@]}"; do on_tag "$APP_TAG" "$c" && local_set+=("$c"); done # only those still on the new tag (review 2be1883 #2)
+      [ "${#local_set[@]}" -gt 0 ] || stop "nothing runs ${APP_TAG:0:7}; nothing changed"
+      A_SET=("${local_set[@]}")
       before=$(snapall)
       dc up -d --no-deps "${A_SET[@]}" 2>&1 | redact || stop "docker compose up failed during rollback (output above); run a-rollback again"
       finish "$OLD_TAG" "check the services by hand" "${A_SET[@]}"

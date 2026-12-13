@@ -13,7 +13,7 @@ printf '%s' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$' || { echo "usage: bash install
 
 # Reviewed file hashes (test/vpsOps.test.ts checks they match the files in this commit).
 SHA_GATE=ac0da724ef97476cb693a67c956e67228aa5eb4e23ab4d6bc33cc705a43b6bcf
-SHA_RUNNER=eb74372abf61b0abfafc4cab1dd43ec817ee811b1e20e798d032a89b2d127b93
+SHA_RUNNER=a4e1948f27f555841b5b6d7acddebb8ec58f98eb4d389d5fc63b18cec7402771
 SHA_GATE_READ=1c53cb43ec71add20d95f065f3f8b00cac0fdc2a1a01d21970431bcb0d89536c
 SHA_SUDOERS=2a3a4eaf14aa75ca281e435eb2927c23f6255667a315bb52b5db634280b22def
 

@@ -1447,6 +1447,26 @@ case "$url" in */main/docker-compose.vps.yml) cp "${MAIN}" "$out";; *) exit 22;;
     fresh(t); expect(go(t, "a-rollback").out).toContain("RESULT: ALREADY ROLLED BACK");
   });
 
+  it("review 2be1883: stale .new files are never moved; containers-only a-rollback recreates only services on the new tag; a-deploy is not ALREADY DEPLOYED while containers lag", () => {
+    let { t, p } = deployTs();
+    writeFileSync(join(p, ".env"), ENV); writeFileSync(join(p, ".env.new"), TSENV); // killed ts-deploy left .env.new
+    let r = go(t, "ts-rollback");
+    expect(r.status, r.out).toBe(0);
+    expect(rd(p, ".env")).toBe(ENV);
+    expect(r.out).not.toContain("TS_IMAGE_TAG removed");
+    ({ t, p } = deployA());
+    writeFileSync(join(p, ".env"), TSENV);
+    writeFileSync(join(t.s, "st.engine"), `${OLD}\n`); writeFileSync(join(t.s, "st.liquidations"), `${OLD}\n`); // only api still new
+    r = go(t, "a-rollback");
+    expect(r.status, r.out).toBe(0);
+    expect(ups(r.calls)).toEqual(["docker compose -p dailybot up -d --no-deps api"]);
+    ({ t, p } = deployA());
+    writeFileSync(join(t.s, "st.engine"), `${OLD}\n`); // .env on the new tag, engine not
+    r = go(t, "a-deploy");
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/run a-rollback, then a-deploy/);
+  });
+
   it("rollback order: ts-rollback is refused while A is on the new tag; a-rollback then ts-rollback restores the pre-deploy files", () => {
     const { t, p } = deployA();
     let r = go(t, "ts-rollback");
@@ -1632,7 +1652,7 @@ esac
 
   it("each runner content has its own OPS_VERSION (a change without a version bump fails here)", () => {
     // When the runner changes: raise OPS_VERSION in deploy/ops/dailybot-ops and add its sha256 here.
-    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce", 6: "d39e427f2882a308d08372ea59d682064d171227a501150a3a0c56dd1b505442", 7: "d41be3f5f9ed0b31d4aad201dab46d9fa4cfec0292e55f972d7982fa73322479", 8: "eb74372abf61b0abfafc4cab1dd43ec817ee811b1e20e798d032a89b2d127b93" };
+    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce", 6: "d39e427f2882a308d08372ea59d682064d171227a501150a3a0c56dd1b505442", 7: "d41be3f5f9ed0b31d4aad201dab46d9fa4cfec0292e55f972d7982fa73322479", 8: "a4e1948f27f555841b5b6d7acddebb8ec58f98eb4d389d5fc63b18cec7402771" };
     const v = Number(readFileSync(RUNNER, "utf8").match(/^OPS_VERSION=(\d+)/m)![1]);
     expect(VERSIONS[v], `OPS_VERSION ${v} not recorded`).toBe(sha(RUNNER));
     expect(v).toBe(Math.max(...Object.keys(VERSIONS).map(Number)));
