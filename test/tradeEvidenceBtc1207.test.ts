@@ -32,8 +32,10 @@ const btc = (): TradeEvidence => ({
 });
 
 describe("real BTC stop close 2026-12-07 (5ed7b81c) through the branch's strict checks", () => {
-  it("quantities, trade ids, client ids, commissions, funding and net all add up", () => {
-    expect(evidenceChecks(btc())).toEqual([]);
+  it("quantities, trade ids, client ids, commissions, funding and net all add up; the only issue is the unproven stop link", () => {
+    const issues = evidenceChecks(btc());
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain("STOP_LINK_UNPROVEN");
   });
 
   it("flags the gap: exit filled under the stop's clientAlgoId while the stop record says NEW / no actualOrderId is STOP_LINK_UNPROVEN, never verified", () => {
@@ -48,13 +50,14 @@ describe("real BTC stop close 2026-12-07 (5ed7b81c) through the branch's strict 
     expect(f[0]).toContain("stop has no actualOrderId");
     expect(f[0]).toContain("28714302572");
     const lines = evidenceLines(e, "STOP");
+    expect(lines.at(-1)).toContain("PENDING_RECONCILIATION");
     expect(lines.at(-1)).toContain("STOP_LINK_UNPROVEN");
     expect(lines.join("\n")).not.toContain("chain verified");
   });
 
-  it("PnL numbers unchanged: gating checks still pass and the booked net adds up", () => {
+  it("owner 2026-12-13: the unproven link gates booking (PnL pending), while the raw numbers still add up", () => {
     const e = btc();
-    expect(evidenceChecks(e)).toEqual([]);
+    expect(evidenceChecks(e).join()).toContain("STOP_LINK_UNPROVEN");
     expect(e.realized - e.fees + (e.funding ?? 0)).toBeCloseTo(179.18752426, 8);
     expect(evidenceLines(e, "STOP")[0]).toContain("net 179.18752426 USDT");
   });

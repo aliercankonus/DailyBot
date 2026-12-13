@@ -654,7 +654,7 @@ export class Engine {
         this.lastEvidence = { ...this.lastEvidence, ambiguous: pnl.ambiguous, net: null };
       }
     }
-    if (pnl.ambiguous) await ev("warn", "PNL_AMBIGUOUS", pos.symbol, `position ${pos.id}: ${pnl.ambiguous}; PnL stays pending`, this.lastEvidence);
+    if (pnl.ambiguous) await ev("warn", "PNL_AMBIGUOUS", pos.symbol, `position ${pos.id}: PENDING_RECONCILIATION ${pnl.ambiguous}; PnL stays pending`, this.lastEvidence);
     // The fills behind every booked number, to compare with the exchange's own order history.
     else if (pnl.net !== null) await ev("info", "PNL_FILLS", pos.symbol, `position ${pos.id}: net ${pnl.net.toFixed(4)} from ${pnl.fills.length} fills`, this.lastEvidence);
     return pnl;

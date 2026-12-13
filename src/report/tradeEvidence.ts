@@ -69,6 +69,9 @@ export function evidenceChecks(e: TradeEvidence, o: { requireTradeIds?: boolean 
   if (e.net !== null && e.funding !== null && Math.abs(e.realized - e.fees + e.funding - e.net) > 1e-9) issues.push("net != realized - fees + funding");
   if (e.ambiguous) issues.push(`ambiguous: ${e.ambiguous}`);
   if (e.fills.length && e.net === null && !e.ambiguous && e.flat) issues.push("net not computed");
+  // Owner 2026-12-13: an exit tied to the stop whose stop -> exit link is not proven keeps the PnL pending
+  // (PENDING_RECONCILIATION). Accounting only: execution (orders, closes) is never blocked by this.
+  issues.push(...stopLinkFindings(e));
   return issues;
 }
 
@@ -109,8 +112,6 @@ export function evidenceLines(e: TradeEvidence, exitReason: string | null): stri
   for (const r of e.fundingRows ?? []) out.push(`  funding ${iso(r.time)} tranId ${r.id ?? "?"} ${r.amount}`);
   if (e.fundingRows && !e.fundingRows.length) out.push("  funding: no settlement while the position was open");
   const issues = evidenceChecks(e);
-  const unproven = stopLinkFindings(e);
-  if (!issues.length && unproven.length) out.push(`  CHECK: ${unproven.join("; ")}; chain NOT verified (algo stop -> actualOrderId link unproven); quantities, commissions and funding add up to the net`);
-  else out.push(issues.length ? `  CHECK: ${[...issues, ...unproven].join("; ")}` : `  chain verified: ${e.stop?.triggeredOrderId ? "algo stop -> actualOrderId -> exit fill -> clientAlgoId -> position" : "entry/exit order ids -> fills -> position"}, quantities, commissions and funding add up to the net`);
+  out.push(issues.length ? `  PENDING_RECONCILIATION (PnL not final): ${issues.join("; ")}` : `  chain verified: ${e.stop?.triggeredOrderId ? "algo stop -> actualOrderId -> exit fill -> clientAlgoId -> position" : "entry/exit order ids -> fills -> position"}, quantities, commissions and funding add up to the net`);
   return out;
 }
