@@ -1152,6 +1152,7 @@ case "$1" in
     if [[ "$*" == *"{{.Config.Image}}"* ]]; then echo "ghcr.io/aliercankonus/dailybot:$(tagof $svc)"; exit 0; fi
     if [[ "$*" == *"{{.State.Status}}"* ]]; then
       if [ "$svc" = liquidations ]; then [ -n "$STUB_NO_LIQ" ] && exit 1; echo "\${STUB_LIQ_STATE:-running}"; exit 0; fi
+      if [ "$svc" = engine ] && [ -n "$STUB_ENGINE_STATE" ]; then echo "$STUB_ENGINE_STATE"; exit 0; fi
       echo running; exit 0; fi
     exit 0;;
   compose)
@@ -1305,7 +1306,7 @@ case "$url" in */main/docker-compose.vps.yml) cp "${MAIN}" "$out";; *) exit 22;;
     let { t, p } = deployTs();
     rmSync(join(t.s, "bk", "ts-latest"), { force: true });
     let r = go(t, "ts-rollback");
-    expect(r.status).toBe(1); expect(r.out).toMatch(/no kept copy/); expect(rd(p, ".env")).toBe(TSENV);
+    expect(r.status).toBe(1); expect(r.out).toMatch(/no kept compose copy/); expect(rd(p, ".env")).toBe(TSENV);
     ({ t, p } = deployTs());
     writeFileSync(join(t.s, "bk", "ts-latest", "docker-compose.yml"), "services: {}\n");
     r = go(t, "ts-rollback");
@@ -1313,7 +1314,23 @@ case "$url" in */main/docker-compose.vps.yml) cp "${MAIN}" "$out";; *) exit 22;;
     ({ t, p } = deployTs());
     writeFileSync(join(p, "docker-compose.yml"), "services: {}\n");
     r = go(t, "ts-rollback");
-    expect(r.status).toBe(1); expect(r.out).toMatch(/live compose is not the ts-deploy target/);
+    expect(r.status).toBe(1); expect(r.out).toMatch(/live compose is neither the ts-deploy target nor the GC compose/);
+  });
+
+  it("review c573d0d #3/#4: ts-rollback finishes an interrupted run (compose moved, .env not; or files restored, containers not)", () => {
+    let { t, p } = deployTs();
+    writeFileSync(join(p, ".env"), ENV); // ts-deploy stopped after moving the compose, before the .env
+    let r = go(t, "ts-rollback");
+    expect(r.status, r.out).toBe(0);
+    expect(rd(p, "docker-compose.yml")).toBe(readFileSync(GCFILE, "utf8"));
+    expect(rd(p, ".env")).toBe(ENV);
+    ({ t, p } = deployTs());
+    writeFileSync(join(p, ".env"), `${ENV}\n`); writeFileSync(join(p, "docker-compose.yml"), readFileSync(GCFILE, "utf8")); // files back, containers still new
+    r = go(t, "ts-rollback");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).not.toContain("ALREADY ROLLED BACK");
+    expect(ups(r.calls)).toEqual(["docker compose -p dailybot up -d --no-deps engine-gls api-gls"]);
+    expect(r.out).toContain("RESULT: TS ROLLED BACK");
   });
 
   it("a-deploy refuses before ts-deploy and with TS on another tag; nothing is changed", () => {
@@ -1410,6 +1427,24 @@ case "$url" in */main/docker-compose.vps.yml) cp "${MAIN}" "$out";; *) exit 22;;
     expect(again.status).toBe(0);
     expect(again.out).toContain("RESULT: ALREADY ROLLED BACK");
     expect(again.calls).not.toContain(" up -d");
+  });
+
+  it("review c573d0d #1/#2: a-rollback works with a crash-looping engine and takes liquidations back even when it is not running", () => {
+    const { t, p } = deployA();
+    const r = go(t, "a-rollback", { STUB_ENGINE_STATE: "restarting", STUB_LIQ_STATE: "exited" });
+    expect(r.status, r.out).toBe(0);
+    expect(ups(r.calls)).toEqual(["docker compose -p dailybot up -d --no-deps engine api liquidations"]);
+    expect(rd(p, ".env")).toBe(TSENV);
+  });
+
+  it("review c573d0d #3: a-rollback with .env already on 57591eb but containers on the new tag recreates them (containers only)", () => {
+    const { t, p } = deployA();
+    writeFileSync(join(p, ".env"), TSENV);
+    const r = go(t, "a-rollback");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("containers only");
+    expect(ups(r.calls)).toEqual(["docker compose -p dailybot up -d --no-deps engine api liquidations"]);
+    fresh(t); expect(go(t, "a-rollback").out).toContain("RESULT: ALREADY ROLLED BACK");
   });
 
   it("rollback order: ts-rollback is refused while A is on the new tag; a-rollback then ts-rollback restores the pre-deploy files", () => {
@@ -1597,7 +1632,7 @@ esac
 
   it("each runner content has its own OPS_VERSION (a change without a version bump fails here)", () => {
     // When the runner changes: raise OPS_VERSION in deploy/ops/dailybot-ops and add its sha256 here.
-    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce", 6: "d39e427f2882a308d08372ea59d682064d171227a501150a3a0c56dd1b505442", 7: "d41be3f5f9ed0b31d4aad201dab46d9fa4cfec0292e55f972d7982fa73322479", 8: "2ef8ca44cfae3658c9587d5072b78e70fac94e8062a9f84226016da02e9d9188" };
+    const VERSIONS: Record<number, string> = { 2: "e06f6c9e82b1bfb8f5db80d620e2252dd4ffa6467ba676897c5066a6273e082a", 3: "a57c5eda79e7e8235ec6781f70bda880ea06943b9757cd57de6a927f267999fc", 4: "9e08908090e42d799b708c2a94820f2387e1578af9ba75082a25a92e1360ec7f", 5: "ebf7ebe12389a86ec787d337591499de0952bb494f9007542c0c2773451a68ce", 6: "d39e427f2882a308d08372ea59d682064d171227a501150a3a0c56dd1b505442", 7: "d41be3f5f9ed0b31d4aad201dab46d9fa4cfec0292e55f972d7982fa73322479", 8: "eb74372abf61b0abfafc4cab1dd43ec817ee811b1e20e798d032a89b2d127b93" };
     const v = Number(readFileSync(RUNNER, "utf8").match(/^OPS_VERSION=(\d+)/m)![1]);
     expect(VERSIONS[v], `OPS_VERSION ${v} not recorded`).toBe(sha(RUNNER));
     expect(v).toBe(Math.max(...Object.keys(VERSIONS).map(Number)));

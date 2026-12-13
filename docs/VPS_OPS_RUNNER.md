@@ -109,7 +109,13 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
     running; a missing or stopped one is never started). `repair` and `report` are one-shot jobs (restart "no"): recreating
     them would run them, so they are never touched. Waits healthy, checks images and that GC, TS and
     all other containers are identical. Already on APP_TAG: ALREADY DEPLOYED.
-  - `a-rollback`: IMAGE_TAG APP_TAG -> 57591eb (only that line), same recreate set, no time window, no pull.
+  - `a-rollback`: IMAGE_TAG APP_TAG -> 57591eb (only that line), recreates engine and api WITHOUT a
+    "running" precondition (a crash-looping new image must still roll back) and liquidations whenever its
+    container runs APP_TAG; no time window, no pull. If .env is already 57591eb but containers still run
+    APP_TAG (an interrupted run), it recreates them only ("containers only").
+  - Interrupted runs (security review c573d0d): ts-deploy moves the compose before .env; ts-rollback restores
+    each half (compose, TS_IMAGE_TAG line) only if still needed and recreates TS while its containers run
+    APP_TAG, so a re-run of the rollback finishes any half-switched state.
   - Rollback order: **a-rollback, then ts-rollback** (ts-rollback refuses while IMAGE_TAG is moved). A failed
     step after the switch prints which rollback to run; nothing rolls back by itself.
   - gc-deploy and gc-rollback know only the GC compose: as soon as the live compose is the ts-deploy

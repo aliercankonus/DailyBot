@@ -478,12 +478,20 @@ ts-deploy|ts-rollback|a-deploy|a-rollback)
       [ "$img" = "ghcr.io/aliercankonus/dailybot:$tag" ] || stop "dailybot-$c-1 runs $img, not ${tag:0:7}; $hint"
     done
     svcstate "$@"; apis after; }
+  # a-deploy: engine and api must be running; liquidations only if running. a-rollback (review c573d0d #1/#2):
+  # no running precondition (a crash-looping new image must still roll back); liquidations whenever its
+  # container runs the new image, whatever its state.
   a_set() { local st c; A_SET=(engine api)
-    for c in engine api; do st=$(docker inspect -f '{{.State.Status}}' "dailybot-$c-1" 2>/dev/null || true)
-      [ "$st" = running ] || stop "dailybot-$c-1 is not running (${st:-absent}); nothing changed"; done
-    st=$(docker inspect -f '{{.State.Status}}' dailybot-liquidations-1 2>/dev/null || true)
-    case "$st" in running) A_SET+=(liquidations);; "") say "liquidations: no container, not started";; *) say "liquidations: container is $st, left alone";; esac
+    if [ "$OP" = a-deploy ]; then
+      for c in engine api; do st=$(docker inspect -f '{{.State.Status}}' "dailybot-$c-1" 2>/dev/null || true)
+        [ "$st" = running ] || stop "dailybot-$c-1 is not running (${st:-absent}); nothing changed"; done
+      st=$(docker inspect -f '{{.State.Status}}' dailybot-liquidations-1 2>/dev/null || true)
+      case "$st" in running) A_SET+=(liquidations);; "") say "liquidations: no container, not started";; *) say "liquidations: container is $st, left alone";; esac
+    elif on_tag "$APP_TAG" liquidations; then A_SET+=(liquidations)
+    else say "liquidations: not on ${APP_TAG:0:7}, left alone"; fi
     say "repair, report: one-shot jobs, never recreated here"; }
+  on_tag() { local t=$1 c; shift; for c in "$@"; do
+      [ "$(docker inspect -f '{{.Config.Image}}' "dailybot-$c-1" 2>/dev/null || true)" = "ghcr.io/aliercankonus/dailybot:$t" ] && return 0; done; return 1; }
   # IMAGE_TAG $1 -> $2 in .env.new (only that line); same checks as gc_tag_step.
   swap_itag() {
     [ "$n_i" -eq 1 ] && [ "$(grep -cx "IMAGE_TAG=$1" "$EF" || true)" -eq 1 ] || stop "expected exactly one line IMAGE_TAG=${1:0:7} in .env; nothing changed"
@@ -525,33 +533,39 @@ ts-deploy|ts-rollback|a-deploy|a-rollback)
     dc -f docker-compose.yml.new --env-file .env.new pull -q "${TS_SVCS[@]}" 2>&1 | redact || stop "image pull failed; live files unchanged"
     [ "$(sha256sum "$EF" | cut -d' ' -f1)" = "$esha" ] && [ "$(sha256sum "$CF" | cut -d' ' -f1)" = "$GC_COMPOSE_SHA" ] \
       || stop "live .env or compose changed during the deploy; nothing switched"
-    mv "$EF.new" "$EF"; mv "$CF.new" "$CF"
+    mv "$CF.new" "$CF"; mv "$EF.new" "$EF" # compose first: a stop in between is recoverable by ts-rollback (review c573d0d #4)
     say "live compose and .env switched to the target (TS_IMAGE_TAG added)"
     dc up -d --no-deps "${TS_SVCS[@]}" 2>&1 | redact || stop "docker compose up failed (output above); run ts-rollback"
     finish "$APP_TAG" "run ts-rollback" "${TS_SVCS[@]}"
     say "RESULT: TS DEPLOYED (${APP_TAG:0:7}); A, GC and all other containers unchanged"
     audit "ts deployed ${APP_TAG:0:7}"; exit 0 ;;
   ts-rollback)
-    if [ "$cur" = "$GC_COMPOSE_SHA" ] && [ "$n_t" -eq 0 ]; then
+    # Each half (compose, TS_IMAGE_TAG line) is restored only if still needed, so a run stopped between the two
+    # moves, or one that switched the files but not the containers, is finished by a re-run (review c573d0d #3/#4).
+    if [ "$cur" = "$GC_COMPOSE_SHA" ] && [ "$n_t" -eq 0 ] && ! on_tag "$APP_TAG" "${TS_SVCS[@]}"; then
       svcstate "${TS_SVCS[@]}"; say "RESULT: ALREADY ROLLED BACK (no TS_IMAGE_TAG, GC compose live); nothing changed"; audit "already rolled back ts"; exit 0; fi
-    [ "$cur" = "$TS_COMPOSE_SHA" ] || stop "live compose is not the ts-deploy target; nothing changed"
-    [ "$n_t" -eq 1 ] || stop "expected exactly one TS_IMAGE_TAG line in .env; nothing changed"
+    [ "$cur" = "$TS_COMPOSE_SHA" ] || [ "$cur" = "$GC_COMPOSE_SHA" ] || stop "live compose is neither the ts-deploy target nor the GC compose; nothing changed"
+    [ "$n_t" -le 1 ] || stop "more than one TS_IMAGE_TAG line in .env; nothing changed"
     [ "$itag" = "$OLD_TAG" ] && [ "$n_i" -eq 1 ] || stop "IMAGE_TAG is not 57591eb: run a-rollback first (order: a-rollback, then ts-rollback); nothing changed"
     L=$BK/ts-latest
-    [ -f "$L/docker-compose.yml" ] && [ -f "$L/.env" ] || stop "no kept copy in $BK/ts-latest; nothing changed"
-    [ "$(sha256sum "$L/docker-compose.yml" | cut -d' ' -f1)" = "$GC_COMPOSE_SHA" ] || stop "kept compose copy has an unexpected sha256; nothing changed"
     esha=$(sha256sum "$EF" | cut -d' ' -f1)
-    # .env: only the TS_IMAGE_TAG line is removed, so later owner edits (e.g. rotated secrets) stay.
-    cp -p "$EF" "$EF.new"; rc=0; grep -v '^TS_IMAGE_TAG=' "$EF" >"$EF.new" || rc=$?
-    [ "$rc" -le 1 ] || stop "cannot read .env; nothing changed"
-    [ -s "$EF.new" ] && [ "$(wc -l <"$EF.new")" -eq $(( $(wc -l <"$EF") - 1 )) ] && grep -q '^IMAGE_TAG=' "$EF.new" || stop "rebuilt .env failed its checks; nothing changed"
-    cp -p "$L/docker-compose.yml" "$CF.new"
+    if [ "$cur" = "$TS_COMPOSE_SHA" ]; then
+      [ -f "$L/docker-compose.yml" ] || stop "no kept compose copy in $BK/ts-latest; nothing changed"
+      [ "$(sha256sum "$L/docker-compose.yml" | cut -d' ' -f1)" = "$GC_COMPOSE_SHA" ] || stop "kept compose copy has an unexpected sha256; nothing changed"
+      cp -p "$L/docker-compose.yml" "$CF.new"
+    fi
+    if [ "$n_t" -eq 1 ]; then
+      # .env: only the TS_IMAGE_TAG line is removed, so later owner edits (e.g. rotated secrets) stay.
+      cp -p "$EF" "$EF.new"; rc=0; grep -v '^TS_IMAGE_TAG=' "$EF" >"$EF.new" || rc=$?
+      [ "$rc" -le 1 ] || stop "cannot read .env; nothing changed"
+      [ -s "$EF.new" ] && [ "$(wc -l <"$EF.new")" -eq $(( $(wc -l <"$EF") - 1 )) ] && grep -q '^IMAGE_TAG=' "$EF.new" || stop "rebuilt .env failed its checks; nothing changed"
+    fi
     before=$(snapall)
-    [ "$(sha256sum "$EF" | cut -d' ' -f1)" = "$esha" ] && [ "$(sha256sum "$CF" | cut -d' ' -f1)" = "$TS_COMPOSE_SHA" ] \
+    [ "$(sha256sum "$EF" | cut -d' ' -f1)" = "$esha" ] && [ "$(sha256sum "$CF" | cut -d' ' -f1)" = "$cur" ] \
       || stop "live .env or compose changed during the rollback; nothing switched"
-    mv "$EF.new" "$EF"; mv "$CF.new" "$CF"
-    say "live compose restored from $(readlink -f "$L" 2>/dev/null || echo "$L"); TS_IMAGE_TAG removed from .env"
-    dc up -d --no-deps "${TS_SVCS[@]}" 2>&1 | redact || stop "docker compose up failed during rollback (output above)"
+    [ -f "$CF.new" ] && { mv "$CF.new" "$CF"; say "live compose restored from $(readlink -f "$L" 2>/dev/null || echo "$L")"; }
+    [ -f "$EF.new" ] && { mv "$EF.new" "$EF"; say "TS_IMAGE_TAG removed from .env"; }
+    dc up -d --no-deps "${TS_SVCS[@]}" 2>&1 | redact || stop "docker compose up failed during rollback (output above); run ts-rollback again"
     finish "$OLD_TAG" "check the services by hand" "${TS_SVCS[@]}"
     say "RESULT: TS ROLLED BACK to 57591eb (GC compose live again); A, GC and all other containers unchanged"
     audit "ts rolled back"; exit 0 ;;
@@ -582,17 +596,24 @@ ts-deploy|ts-rollback|a-deploy|a-rollback)
     audit "a deployed ${APP_TAG:0:7}"; exit 0 ;;
   a-rollback)
     [ "$cur" = "$TS_COMPOSE_SHA" ] || stop "live compose is not the ts-deploy target; nothing changed"
-    if [ "$itag" = "$OLD_TAG" ] && [ "$n_i" -eq 1 ]; then
+    if [ "$itag" = "$OLD_TAG" ] && [ "$n_i" -eq 1 ] && ! on_tag "$APP_TAG" engine api liquidations; then
       svcstate engine api; say "RESULT: ALREADY ROLLED BACK (IMAGE_TAG is 57591eb); nothing changed"; audit "already rolled back a"; exit 0; fi
-    [ "$itag" = "$APP_TAG" ] || stop "IMAGE_TAG is neither 57591eb nor ${APP_TAG:0:7}; nothing changed"
+    [ "$n_i" -eq 1 ] && { [ "$itag" = "$APP_TAG" ] || [ "$itag" = "$OLD_TAG" ]; } || stop "IMAGE_TAG is neither 57591eb nor ${APP_TAG:0:7}; nothing changed"
     a_set
+    if [ "$itag" = "$OLD_TAG" ]; then # .env already switched by an interrupted run: only the containers (review c573d0d #3)
+      before=$(snapall)
+      dc up -d --no-deps "${A_SET[@]}" 2>&1 | redact || stop "docker compose up failed during rollback (output above); run a-rollback again"
+      finish "$OLD_TAG" "check the services by hand" "${A_SET[@]}"
+      say "RESULT: A ROLLED BACK to 57591eb (containers only; .env already 57591eb); GC, TS and all other containers unchanged"
+      audit "a rolled back (containers only)"; exit 0
+    fi
     swap_itag "$APP_TAG" "$OLD_TAG"
     dc --env-file .env.new config -q 2>&1 | redact || stop "compose does not validate with the old IMAGE_TAG; nothing changed"
     keep_env
     before=$(snapall)
     mv "$EF.new" "$EF"
     say "IMAGE_TAG ${APP_TAG:0:7} -> ${OLD_TAG:0:7} in .env (compose unchanged)"
-    dc up -d --no-deps "${A_SET[@]}" 2>&1 | redact || stop "docker compose up failed during rollback (output above)"
+    dc up -d --no-deps "${A_SET[@]}" 2>&1 | redact || stop "docker compose up failed during rollback (output above); run a-rollback again"
     finish "$OLD_TAG" "check the services by hand" "${A_SET[@]}"
     say "RESULT: A ROLLED BACK to 57591eb; GC, TS and all other containers unchanged"
     audit "a rolled back"; exit 0 ;;
