@@ -806,12 +806,22 @@ export class Engine {
   private lastPnlSweep = 0;
   /** Set when an exchange read for the PnL failed: the sweep stops for this round (no load during a rate limit). */
   private pnlReadFailed = false;
+  private expiredReported = new Set<string>();
   private async bookPendingPnl(): Promise<void> {
     if (this.now() - this.lastPnlSweep < PNL_SWEEP_MS) return;
     this.lastPnlSweep = this.now();
     const closed = await this.d.repo.listClosedSince(this.now() - PNL_RETRY_WINDOW_MS);
     const all = [...closed, ...(await this.d.repo.listOpenPositions())];
     this.pnlReadFailed = false;
+    // Owner 2026-12-13: a trade whose PnL never got its proof stays pending and is never booked by default;
+    // once it leaves the retry window it is reported (once per position and process), so it is not forgotten.
+    {
+      const inWindow = new Set(closed.map((p) => p.id));
+      for (const p of (await this.d.repo.listClosedSince(0)).filter((x) => x.realizedPnl === null && !inWindow.has(x.id) && !this.expiredReported.has(x.id))) {
+        this.expiredReported.add(p.id);
+        await this.event("warn", "PNL_PENDING_EXPIRED", p.symbol, `position ${p.id}: PENDING_RECONCILIATION past the ${PNL_RETRY_WINDOW_MS / 86_400_000}-day retry window; PnL not booked, not retried, needs a manual check against the exchange`);
+      }
+    }
     for (const p of closed.filter((x) => x.realizedPnl === null)) {
       if (this.pnlReadFailed) break;
       // Bounded by the next position's entry on the symbol: its fills never complete this row.

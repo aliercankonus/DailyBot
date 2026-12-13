@@ -500,6 +500,21 @@ describe("owner 2026-12-02 A: one missing link of the exchange chain keeps the P
     expect(repo.events.some((e) => e.kind === "PNL_BOOKED")).toBe(true);
   });
 
+  it("a pending trade past the 14-day retry window is reported once (PNL_PENDING_EXPIRED), never booked", async () => {
+    const repo = await stopOut((ex) => {
+      const f = ex.fills.BTCUSDT!.at(-1)!;
+      delete f.algoId;
+      (ex as any).describeStop = async (_s: string, id: string) => ({ id, clientId: f.clientOrderId, status: "NEW", triggeredOrderId: null });
+    });
+    expect(repo.positions[0]!.realizedPnl).toBeNull();
+    repo.ex.now += 15 * 86_400_000;
+    await repo.engine.tick();
+    repo.ex.now += 10 * 60_000;
+    await repo.engine.tick();
+    expect(repo.positions[0]!.realizedPnl).toBeNull();
+    expect(repo.events.filter((e) => e.kind === "PNL_PENDING_EXPIRED")).toHaveLength(1);
+  });
+
   it("security review e247eef: stop-like exit while the stop record cannot be read (trade ids reported) -> pending, not booked", async () => {
     const repo = await stopOut((ex) => {
       ex.fills.BTCUSDT!.forEach((f, i) => { f.tradeId = String(i + 1); });
