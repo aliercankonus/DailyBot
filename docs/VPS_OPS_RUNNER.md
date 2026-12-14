@@ -24,7 +24,7 @@ Sources: GitHub "Deployments and environments" docs; OpenSSH authorized_keys `co
 ```
 agent --gh api workflow_dispatch--> GitHub Actions job "vps-ops"
         (operation = status | backup-logs | backup-start | backup-update | gc-precheck | compose-diff
-                     | gc-deploy | gc-rollback | ops-update | gc-health | account-summary | restore-test)
+                     | gc-deploy | gc-rollback | ts-deploy | ts-rollback | a-deploy | a-rollback | ops-update | gc-health | account-summary | restore-test)
             | waits for the OWNER's approval (environment vps-ops, required reviewer, branch main only)
             | only then gets secret VPS_OPS_SSH_KEY; no checkout, permissions {}
             v
@@ -83,6 +83,47 @@ VPS sshd -> user dailybot-ops (no docker group, no shell access: key is restrict
   a second gc-rollback then continues to 57591eb (the output says so). On the a211a67 state, as before: only when the live compose is the gc-deploy target and a kept copy exists; restores
   the kept compose, removes only the GC_IMAGE_TAG line from .env (later owner edits stay; the rebuilt file is checked: non-empty, line count, IMAGE_TAG present) and
   recreates the same four services on 57591eb (the dashboard has no login again).
+- `ts-deploy`, `ts-rollback`, `a-deploy`, `a-rollback` (added 2026-12-13, OPS_VERSION 8; D-1 step 2 of
+  docs/GC_PAPER_DEPLOYMENT_PLAN.md sections 2 and 15, same discipline as gc-deploy: each run approved by the
+  owner, fail-closed, nothing changed on any STOP before the switch). Target image `APP_TAG` = main 3398364
+  (CI-built). No migration: src/db is unchanged between 5f10001 and 3398364, `migrate` stays on
+  GC_IMAGE_TAG and is never recreated by these ops. The compose has a third required tag
+  `TS_IMAGE_TAG` (engine-gls, api-gls); IMAGE_TAG keeps A, liquidations, repair, report.
+  - `ts-deploy` (TS paper first): accepts only live compose sha256 5d63acee… (GC state),
+    IMAGE_TAG = 57591eb, GC_IMAGE_TAG = 5f10001 and no TS_IMAGE_TAG line; same time windows and a
+    working TS api. Downloads docker-compose.vps.yml from ref `main` (the merge commit sha is unknown in
+    advance) and accepts it ONLY with the pinned sha256 8908fca9… (a later change on main makes the run STOP; then
+    the pin is bumped in a new runner version). Appends exactly one line `TS_IMAGE_TAG=<APP_TAG>` to .env (checked), validates
+    with `config -q`, keeps the live compose and .env in /root/dailybot-deploy-backup/ts-<stamp> (`ts-latest`
+    link; gc-rollback's `latest` copy is untouched), pulls only engine-gls and api-gls, re-checks that the
+    live files did not change, switches, `up -d --no-deps engine-gls api-gls`, waits healthy, checks the
+    image and that every other container (A, GC, dashboard, db, backup, traefik) is identical, prints the
+    A/GC/TS api summaries before and after. Already deployed: RESULT: ALREADY DEPLOYED.
+  - `ts-rollback`: only from the ts-deploy state, only while IMAGE_TAG is still 57591eb (run a-rollback
+    first), with the kept compose copy matching the pinned GC compose sha. Restores that compose, removes
+    only the TS_IMAGE_TAG line (later owner edits stay), recreates engine-gls and api-gls on 57591eb.
+  - `a-deploy` (A testnet, only after TS): requires the new compose, TS_IMAGE_TAG = APP_TAG, IMAGE_TAG =
+    57591eb, GC_IMAGE_TAG = 5f10001, a working A api, same time windows. Changes ONLY the IMAGE_TAG
+    line (57591eb -> APP_TAG; gc tag-step pattern, rebuilt file differs in exactly that line), keeps a copy of
+    .env in .../a-<stamp>-XXXXXX, pulls and recreates `engine`, `api` and `liquidations` (only if its container is
+    running; a missing or stopped one is never started). `repair` and `report` are one-shot jobs (restart "no"): recreating
+    them would run them, so they are never touched. Waits healthy, checks images and that GC, TS and
+    all other containers are identical. Already on APP_TAG: ALREADY DEPLOYED.
+  - `a-rollback`: IMAGE_TAG APP_TAG -> 57591eb (only that line), recreates engine and api WITHOUT a
+    "running" precondition (a crash-looping new image must still roll back) and liquidations whenever its
+    container runs APP_TAG; no time window, no pull. If .env is already 57591eb but containers still run
+    APP_TAG (an interrupted run), it recreates them only ("containers only").
+  - Interrupted runs (security review c573d0d): ts-deploy moves the compose before .env; ts-rollback restores
+    each half (compose, TS_IMAGE_TAG line) only if still needed and recreates TS while its containers run
+    APP_TAG, so a re-run of the rollback finishes any half-switched state.
+  - Rollback order: **a-rollback, then ts-rollback** (ts-rollback refuses while IMAGE_TAG is moved). A failed
+    step after the switch prints which rollback to run; nothing rolls back by itself.
+  - gc-deploy and gc-rollback know only the GC compose: as soon as the live compose is the ts-deploy
+    target or a TS_IMAGE_TAG line exists they STOP at the start ("gc ops are closed until a-rollback and
+    ts-rollback", nothing changed). After ts-rollback the GC ops work again on the restored state
+    (gc-rollback stays blocked while the TS tag is present). hPanel's Update must not be pressed in between.
+  - The live compose after ts-deploy is the repo file of main: gc-precheck names it ("ts-deploy target") and
+    prints TS_IMAGE_TAG.
 - gc-deploy, gc-rollback and ops-update ignore SIGHUP/SIGPIPE and write their output through tee to
   /var/log/dailybot-ops-last.log, so a cancelled job or dropped SSH session cannot stop them half way
   (security review SEC-02); the log keeps the full result.
