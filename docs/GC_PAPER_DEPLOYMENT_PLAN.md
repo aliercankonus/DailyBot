@@ -163,7 +163,7 @@ The rollback itself is a VPS action and needs owner approval (or the owner does 
   (OOS PF 1.54, E 0.434R, win rate 30.5 %, ~164 trades / 2 years ≈ 1.6 per week).
 - Signal comparison: for every closed candle, the paper decision against a backtest on the same
   candles, so a mismatch is attributed to timing and not to luck.
-- **Minimum before TS/A:** owner review after ≥ 4 weeks AND ≥ 20 closed GC trades (whichever is later),
+- **Minimum before TS/A:** (superseded for the TS/A rollout by the owner decision of 2026-12-14, see PROGRESS.md; it remains the GC strategy-evaluation minimum) owner review after ≥ 4 weeks AND ≥ 20 closed GC trades (whichever is later),
   with zero rollback criteria hit. PF from 20 trades is noise. The review checks process health and
   backtest agreement, not profitability.
 
