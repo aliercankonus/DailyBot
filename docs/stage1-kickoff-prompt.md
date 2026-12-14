@@ -18,6 +18,7 @@ You are starting **Stage 1: the multi-agent engineering platform**. It is a sepa
   - `docs/PLAN.md` → "Stage 1": goal and gate.
   - `docs/AI_ENGINEERING_PLATFORM.md`: the recorded platform design.
   - Use branch `claude/final-candle-confirm` for the newest PLAN text.
+  - `docs/research/2026-12-multi-agent-benchmark/` and `PROGRESS.md`: earlier multi-agent research and its conclusion (one implementer plus independent reviewers). Read these first; do not redo them.
 - **`aliercankonus/agent-benchmark`:** private, Stage A of the benchmark. The Claude App has no access to it.
   - Read its state through `aliercankonus/agent-benchmark-work`, refs `bot/status` (status.txt) and `mirror/stage-a`.
   - Agents deliver by pushing `ready/<name>` to the work repo. The bot imports it to `bot/import/<name>`. The owner approves by creating `approved/<name>`, and the bot then merges it.
